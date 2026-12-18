@@ -1,0 +1,385 @@
+//! Initial and incoming-letter thoughts share the same Core request loop.
+use super::*;
+#[path = "wire.rs"]
+mod wire;
+use std::io::Write;
+fn event(e: &ResponseEvent) -> Value {
+    match e {
+        ResponseEvent::Created { response_id } => json!(["created", response_id]),
+        ResponseEvent::ServerModel(m) => json!(["model", m]),
+        ResponseEvent::OutputTextDelta(t) => json!(["text", t]),
+        ResponseEvent::ToolCallInputDelta {
+            item_id,
+            call_id,
+            delta,
+        } => json!(["arguments", item_id, call_id, delta]),
+        ResponseEvent::OutputItemAdded(i) => json!(["added", i.item_type()]),
+        ResponseEvent::OutputItemDone(i) => json!(["item", i.item_type()]),
+        ResponseEvent::RateLimits(r) => json!(["limits", r]),
+        ResponseEvent::Completed {
+            response_id,
+            token_usage,
+            end_turn,
+            ..
+        } => json!(["completed", response_id, token_usage, end_turn]),
+        ResponseEvent::ReasoningSummaryDone { text, .. } => json!(["summary", text]),
+        _ => Value::Null,
+    }
+}
+use codex_core::CodexResponsesMetadata;
+use codex_protocol::openai_models::ModelInfo;
+use lingyu_step::letter::Incoming;
+use lingyu_step::mind::{Action, Thinking};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+const ROOT: &str = "../灵域·AI";
+
+pub struct Initial {
+    pub thread: ThreadId,
+    baseline: Option<Value>,
+    variant: bool,
+    timeout_secs: u64,
+    path: PathBuf,
+    dir: PathBuf,
+    prompt: String,
+    people: Vec<String>,
+    letter: Option<Incoming>,
+}
+
+fn spirit(name: &str) -> Result<PathBuf> {
+    if name.is_empty()
+        || name == "默认"
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_-· ".contains(c))
+    {
+        return Err("invalid spirit");
+    }
+    Ok(Path::new(ROOT).join("灵").join(name).join("思维/初念"))
+}
+
+fn save(path: &Path, value: &Value) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(value).unwrap())
+        .and_then(|_| fs::rename(tmp, path))
+        .map_err(|_| "evidence write")
+}
+
+impl Initial {
+    pub fn open(args: &[String], id: ThreadId) -> Result<Self> {
+        let base = Path::new(ROOT).join("设计记录/Core/证据");
+        let mut thread = id;
+        let mut baseline = None;
+        let mut variant = false;
+        let mut timeout_secs = 90;
+        let mut people = vec![];
+        let mut letter = None;
+        let (path, dir, prompt) = if args[0] == "--workbench" {
+            let key = &args[1];
+            if key.len() != 36 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+                return Err("invalid trial");
+            }
+            let receive = base.join(format!("收信-{key}"));
+            let path = if receive.is_dir() {
+                receive
+            } else {
+                base.join(format!("初念-{key}"))
+            };
+            let spec: Value = serde_json::from_slice(
+                &fs::read(path.join("行动.json")).map_err(|_| "missing action")?,
+            )
+            .map_err(|_| "invalid action")?;
+            timeout_secs = spec["timeout"].as_u64().unwrap_or(90);
+            if !(1..=90).contains(&timeout_secs) {
+                return Err("invalid timeout");
+            }
+            if let Some(names) = spec.get("people") {
+                people = serde_json::from_value(names.clone()).map_err(|_| "invalid recipients")?;
+            }
+            let dir = match spec["mode"].as_str() {
+                Some("letter") => {
+                    let name = spec["name"].as_str().ok_or("missing spirit")?;
+                    let initial = spirit(name)?;
+                    letter = Some(read_letter(key, name, spec["letterInSystem"] == true)?);
+                    initial.with_file_name(key)
+                }
+                Some("trial") => path.join("思维/初念"),
+                Some("first") => spirit(spec["name"].as_str().ok_or("missing spirit")?)?,
+                _ => return Err("invalid action mode"),
+            };
+            let prompt = fs::read_to_string(path.join("系统提示词.txt"))
+                .map_err(|_| "missing system text")?;
+            if !info_matches(args, &spec)
+                || path.join("请求-01.json").exists()
+                || fs::read(path.join("原点.md")).map_err(|_| "missing origin")?
+                    != fs::read(dir.join("../../原点.md")).map_err(|_| "missing spirit origin")?
+            {
+                return Err("changed or repeated action");
+            }
+            variant = spec["variantOf"].is_string();
+            if let Some(previous) = spec["variantOf"].as_str().or(spec["retryOf"].as_str()) {
+                let round = if variant { 1 } else { spec["retryRound"].as_u64().ok_or("missing retry round")? };
+                if spec["mode"] != "trial" || !(1..=10).contains(&round)
+                    || previous.len() != 36 || !previous.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+                    return Err("invalid retry source");
+                }
+                let source = base.join(format!("初念-{previous}/请求-{round:02}.json"));
+                let prior: Value = serde_json::from_slice(&fs::read(source)
+                    .map_err(|_| "missing retry request")?).map_err(|_| "invalid retry request")?;
+                // Older requests only expose the originating thread in the wire trace.
+                let recorded = prior["thread_id"].as_str();
+                let observed = spec["retryThread"].as_str();
+                if recorded.is_some() && observed.is_some() && recorded != observed {
+                    return Err("retry thread mismatch");
+                }
+                if let Some(original) = recorded.or(observed) {
+                    thread = ThreadId::from_string(original).map_err(|_| "invalid retry thread")?;
+                }
+                if variant && recorded.or(observed).is_none() {
+                    return Err("missing comparison thread");
+                }
+                baseline = Some(prior);
+            }
+            (path, dir, prompt)
+        } else {
+            let path = base.join(format!("初念-{id}"));
+            let real = if args.len() > 1 {
+                spirit(&args[1])?
+            } else {
+                Path::new(ROOT).join("灵/默认/思维/初念")
+            };
+            let dir = if args.len() == 2 {
+                real.clone()
+            } else {
+                path.join("思维/初念")
+            };
+            let prompt = args.get(2).cloned().unwrap_or_default();
+            fs::create_dir_all(&path).map_err(|_| "create evidence")?;
+            if dir != real {
+                fs::create_dir_all(&dir).map_err(|_| "create trial")?;
+            }
+            fs::copy(real.join("../../原点.md"), path.join("原点.md"))
+                .map_err(|_| "copy origin")?;
+            fs::write(path.join("系统提示词.txt"), &prompt).map_err(|_| "save system")?;
+            (path, dir, prompt)
+        };
+        if !dir.is_dir() || dir.join("心思.json").exists() != (baseline.is_some() && !variant) {
+            return Err("not a fresh thought");
+        }
+        Ok(Self {
+            thread,
+            baseline,
+            variant,
+            timeout_secs,
+            path,
+            dir,
+            prompt,
+            people,
+            letter,
+        })
+    }
+
+    pub async fn run(
+        self,
+        client: &ModelClient,
+        info: &ModelInfo,
+        effort: ReasoningEffort,
+        telemetry: &SessionTelemetry,
+        meta: &CodexResponsesMetadata,
+    ) -> Result<()> {
+        let mut mind = Thinking::open_with_letters(&self.dir, self.people, self.letter)
+            .map_err(|_| "open thought")?;
+        let mut session = client.new_session();
+        let mut seen = std::collections::HashSet::new();
+        let start = Instant::now();
+        let stop = self.path.join("停止.json");
+        for n in 1..=10 {
+            if stop.exists() { return Err("stopped before request"); }
+            let action = Action::new(&mind, &self.prompt);
+            let preview = action.input().step(info, effort.clone());
+            let input =
+                json!({"base":preview.prompt.base_instructions.text,"input":preview.prompt.input});
+            if !seen.insert(input.to_string()) {
+                println!("repeated input");
+                return Ok(());
+            }
+            let since = Instant::now();
+            let request = json!({"at":now(),"thread_id":self.thread,"model":info.slug,"effort":effort,
+                "timeout_seconds":self.timeout_secs,"stage":"before_core","lite":info.use_responses_lite,"context_window":info.context_window,
+                "modalities":info.input_modalities,"summary":preview.summary,"service_tier":preview.service_tier,
+                "thought":mind.path().file_name().unwrap().to_string_lossy(),
+                "keys":action.input().context().parts.keys().collect::<Vec<_>>(),
+                "base":input["base"],"input":input["input"]});
+            if n == 1 && let Some(previous) = &self.baseline {
+                for key in ["model","effort","summary","service_tier","lite","base","keys","input"] {
+                    if self.variant && key == "base" { continue; }
+                    if request.get(key) != previous.get(key) {
+                        eprintln!("恢复后与原请求不一致：{key}");
+                        return Err("retry mismatch");
+                    }
+                }
+            }
+            save(&self.path.join(format!("请求-{n:02}.json")), &request)?;
+            let mut file = fs::File::create(self.path.join(format!("事件-{n:02}.jsonl")))
+                .map_err(|_| "event file")?;
+            let failed = std::cell::Cell::new(false);
+            let mut record = |data: Value| {
+                if !data.is_null() {
+                    let line = json!({"at":now(),"ms":since.elapsed().as_millis(),"event":data})
+                        .to_string()
+                        + "\n";
+                    if file.write_all(line.as_bytes()).is_err() { failed.set(true); }
+                }
+            };
+            record(json!(["prepared"]));
+            println!("request={n}");
+            let capture = wire::Capture::new(&self.path, n, &info.slug)?;
+            let trace = capture.context();
+            let result = tokio::select! {
+                biased;
+                _ = async {
+                    while !stop.exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    }
+                } => Err("手动停止".to_string()),
+                response = tokio::time::timeout(
+                std::time::Duration::from_secs(self.timeout_secs),
+                action.run(
+                    info,
+                    effort.clone(),
+                    &mut session,
+                    telemetry,
+                    meta,
+                    &trace,
+                    |e| {
+                        record(event(e));
+                        if let ResponseEvent::OutputTextDelta(text) = e {
+                            println!("delta={}", json!(text))
+                        }
+                    },
+                ),
+            )
+            => response.unwrap_or_else(|_| {
+                Err(format!(
+                    "单次推理超时（{} 秒），未自动重试",
+                    self.timeout_secs
+                ))
+            }),
+            };
+            drop(trace);
+            if result.is_err() {
+                record(json!(["local_end"]));
+            }
+            match capture.read(result.is_err()).await {
+                Ok(rows) => {
+                    for row in rows {
+                        record(row)
+                    }
+                }
+                Err(reason) => record(json!(["trace_error", reason])),
+            }
+            let reply = result.map_err(|e| {
+                record(json!(["failed", e.chars().take(230).collect::<String>()]));
+                eprintln!("{}", e.chars().take(230).collect::<String>());
+                "sampling failed"
+            })?;
+            let report = json!({"at":now(),"elapsed_ms":start.elapsed().as_millis(),"duration_ms":since.elapsed().as_millis(),
+                "model":info.slug,"server_model":reply.server_model,"effort":effort,"response_id":reply.response_id,
+                "end_turn":reply.end_turn,"usage":reply.usage,"items":reply.items});
+            save(&self.path.join(format!("回执-{n:02}.json")), &report)?;
+            record(json!(["receipt_saved"]));
+            if failed.get() {
+                return Err("incomplete event log");
+            }
+            println!("round={n} usage={}", report["usage"]);
+            if reply.end_turn == Some(false)
+                && !reply
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ResponseItem::FunctionCall { .. }))
+            {
+                return Err("incomplete response");
+            }
+            if stop.exists() { return Err("stopped before tools"); }
+            let call = reply.items.iter().find_map(|item| match item {
+                ResponseItem::FunctionCall { call_id, name, .. } => Some((call_id, name)),
+                _ => None,
+            });
+            if let Some((id, name)) = call {
+                record(json!(["tool_begin", id, name]));
+            }
+            let result = mind.apply_with_sender(&reply, Some(&mut send_letter));
+            if let Some((id, name)) = call {
+                record(json!(["tool_end", id, name, result.is_ok()]));
+            }
+            if let Ok(Some(next)) = &result && next.path() != mind.path() {
+                record(json!(["branch", mind.path().file_name().unwrap().to_string_lossy(), next.path().file_name().unwrap().to_string_lossy()]));
+            }
+            drop(record);
+            if failed.get() { return Err("incomplete event log"); }
+            let Some(next) = result.map_err(|e| {
+                eprintln!("{e}");
+                "compose failed"
+            })? else { return Ok(()); };
+            mind = next;
+        }
+        println!("10 calls reached");
+        Ok(())
+    }
+}
+
+fn now() -> u128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+fn info_matches(args: &[String], spec: &Value) -> bool {
+    spec["model"] == args[2] && spec["effort"] == args[3]
+}
+
+// The ID is the server-issued job ID. No path from model arguments is used.
+fn read_letter(id: &str, recipient: &str, in_system: bool) -> Result<Incoming> {
+    let dir = Path::new(ROOT).join("往来/信件").join(id);
+    let info: Value =
+        serde_json::from_slice(&fs::read(dir.join("信封.json")).map_err(|_| "missing envelope")?)
+            .map_err(|_| "invalid envelope")?;
+    if info["id"] != id || info["to"] != recipient {
+        return Err("wrong recipient");
+    }
+    let key = format!("../../往来/信件/{id}/正文.md");
+    if info["link"] != key {
+        return Err("wrong letter link");
+    }
+    Ok(Incoming {
+        in_system,
+        key,
+        from: info["from"].as_str().ok_or("missing sender")?.to_owned(),
+        summary: info["summary"]
+            .as_str()
+            .ok_or("missing summary")?
+            .to_owned(),
+        body: fs::read_to_string(dir.join("正文.md")).map_err(|_| "missing letter")?,
+    })
+}
+
+fn send_letter(call: &str, args: Value) -> std::result::Result<Value, String> {
+    use std::io::{self, Write};
+    println!("send_letter={}", json!({"call":call,"args":args}));
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut reply = String::new();
+    io::stdin()
+        .read_line(&mut reply)
+        .map_err(|e| e.to_string())?;
+    let ack: Value =
+        serde_json::from_str(&reply).map_err(|_| "missing delivery receipt".to_owned())?;
+    if ack["call"] != call {
+        return Err("wrong delivery receipt".into());
+    }
+    Ok(ack["result"].clone())
+}

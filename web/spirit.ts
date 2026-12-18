@@ -1,0 +1,68 @@
+import type {Profile,State} from '../server/store.ts'
+import {area,btn,esc,help,item,modal,opt,sep} from './ui'
+import {icon} from './marks'
+import {fold,model,pre,prose} from './records'
+import {act} from './client'
+
+const field=(key:string,label:string,value='',required=false)=>`<label class="grow">${label}<input name="${key}" autocomplete="off" value="${esc(value)}" maxlength="64" ${required?'required':''}></label>`
+export function create(done:(name:string)=>Promise<void>){
+  modal('新建灵',field('name','名字','',true)+
+    '<div class="row">'+field('domain','诞生的域')+field('by','唤醒者','羽')+'</div>'+
+    area('idea','最初的念头','',32000,false,'',3)+area('wish','唤醒祈愿','',32000,false,'',2)+
+    fold('初始关系',area('relations','关系原文','',32000,false,'',2))+
+    help('使用默认灵的初始结构。保存后可再开启初念，不会自动调用模型。'),'创建',async data=>{
+      const name=String(data.get('name')).trim()
+      const fields=Object.fromEntries(data) as Record<string,string>
+      await act({op:'create',name,fields})
+      await done(name)
+    })
+}
+export function edit(p:Profile,done:(name:string)=>Promise<void>){
+  modal('编辑原点','<div class="editor">'+area('text','原点.md','',250000,true,p.origin,18)+
+    help('保存到这个灵的原点，已留存的思考和试跑记录保持原样。')+'</div>','保存原点',async data=>{
+      await act({op:'edit',name:p.name,previous:p.origin,origin:String(data.get('text'))})
+      await done(p.name)
+    })
+}
+
+export function images(p:Profile){
+  const rows=p.images.split(/\r?\n/).filter(line=>line.startsWith('|')).slice(2)
+  modal('初始意象',rows.map(r=>{
+    const [,word,meaning]=r.split('|')
+    return `<div class="term"><b>${esc(word)}</b><span>${esc(meaning)}</span></div>`
+  }).join('')+fold('Markdown 原文',pre(p.images)))
+}
+export function origin(p:Profile){
+  const section=(heading:string)=>p.origin.split('## '+heading)[1]?.split(/\n## /)[0].trim()
+  const {domain,by,method}=p.birth
+  const rows=[['诞生的域',domain],['唤醒者',by],['唤醒方式',method]]
+  const thoughts=p.minds.reduce((a,m)=>a+m.thoughts.length,0)
+  return `<div class="birth">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v||'—')}</strong></div>`).join('')}</div>
+    <h3>最初的念头</h3>${prose(section('最初的念头'))}
+    <h3>唤醒祈愿</h3><div class="wish">${icon('lotus',20)}<span>${esc(section('唤醒祈愿')||'（空）')}</span></div>
+    ${section('初始关系')?'<h3>初始关系</h3>'+prose(section('初始关系')):''}
+    ${sep}
+    <div class="list">${item('images','box','初始意象','意象与对应含义')}
+    ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
+    ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
+}
+export type Draft={timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export function launch(p:Profile,state:State,draft:Draft){
+  const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='初念'&&m.heart)
+  if(!fresh)draft.mode='trial'
+  const modes=fresh?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first','写入本体的初念',draft.mode==='first')}</select></label>`:''
+  return `<div class="line"><strong>被唤醒 · 本次</strong><div>${btn('systems','系统上下文','under','settings')}${btn('clear','清空','under')}</div></div>
+    <textarea aria-label="系统上下文" id="system" spellcheck="false" rows="6" placeholder="留空时不添加系统文本">${esc(draft.system)}</textarea>
+    <div class="hint" id="charCount">${draft.system.length} 字符 · 每次请求使用同一份文本</div>
+    <label>模型与思考强度<select id="preset">${state.presets.map((x,i)=>opt(String(i),model(x.model)+' · '+x.effort,i===draft.preset)).join('')}</select></label>
+    ${fold('本机模型目录 · 窗口与输入能力',state.capabilities.map(m=>help([m.model,m.window??'容量未知',m.inputs?.join(' / '),m.lite==null?'':m.lite?'Lite':'Responses',m.efforts.join(' / ')].filter(Boolean).join(' · '))).join('')||help('无本机目录，仅显示预设'))}
+    <label>单次推理超时（秒）<input type="number" min="1" max="90" step="1" id="timeout" value="${draft.timeout??90}"></label>
+    ${help('整次行动仍有 90 秒上限。超时后停止，不自动重试。')}
+    ${modes}<div class="hint" id="modeHint"></div>
+    ${p.name==='默认'?'':help('独立试跑也会真实寄信。收件灵会在下个批次自动思考，使用本机订阅。')}${sep}
+    <div class="line"><strong>初念中的材料</strong>${btn('raw','查看原点','under','eye')}</div>
+    <pre>[原点](原点.md)</pre>
+    ${fold('构思 · 工具说明',pre(state.skill))}
+    ${p.name==='默认'?'':fold('寄信 · send_letter',help('收件灵、短讯和 Markdown 正文。当前灵为寄信人。'))}
+    ${help('模型调用工具时自动续发。没有工具调用、输入重复或达到 10 次推理时停止。')}`
+}

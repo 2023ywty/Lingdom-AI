@@ -1,0 +1,4 @@
+interface:
+  display_name: "构思"
+  short_description: "查看、选取、编辑、比较、分支和恢复当前思维的上下文"
+  default_prompt: "使用 $select-context 查看构思的操作方法。"

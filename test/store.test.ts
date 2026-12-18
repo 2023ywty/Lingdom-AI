@@ -1,0 +1,320 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {cpSync,mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
+import {join,resolve} from 'node:path'
+import {spawn} from 'node:child_process'
+import {setTimeout as pause} from 'node:timers/promises'
+import {nextBatch} from '../server/letters.ts'
+import {root,runtime,ticket,valid} from '../server/entry.ts'
+import {storage,validName,presets,type Run} from '../server/store.ts'
+import {actions} from '../server/actions.ts'
+
+function sample(t: test.TestContext){
+  mkdirSync(runtime,{recursive:true})
+  const dir=mkdtempSync(join(runtime,'fixture-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const evidence=join(dir,'设计记录/Core/证据')
+  mkdirSync(evidence,{recursive:true})
+  for(const file of ['灵/默认','.agents/skills/select-context'])
+    cpSync(join(root,file),join(dir,file),{recursive:true})
+  const store=storage(dir)
+  const name='单元测试'
+  const {act}=actions(store,dir)
+  act({op:'create',name,fields:{domain:'测试域',by:'羽',idea:'原文 $&',wish:'第一行\n第二行'}})
+  const input:Run={name,mode:'trial',model:presets[0].model,effort:'low',origin:store.profile(name).origin,system:'\n原文\n'}
+  return {dir,store,act,name,evidence,input}
+}
+
+test('new spirit copies the template and retains exact text, without starting a run',t=>{
+  const {dir,name,store,act}=sample(t)
+  const p=store.profile(name)
+  assert.deepEqual(p.birth,{name,domain:'测试域',by:'羽',method:'祈愿'})
+  assert.match(p.origin,/原文 \$&/)
+  assert.match(p.origin,/第一行\n第二行/)
+  assert.equal(p.minds[0].heart,null)
+  assert.ok(existsSync(join(dir,'灵',name,'往来/消息')))
+  assert.equal(store.state().records.length,0)
+  assert.throws(()=>act({op:'create',name,fields:{}}),/同名/)
+  assert.throws(()=>act({op:'edit',name:'默认',previous:'',origin:p.origin}))
+  assert.equal(store.profile('默认').origin,readFileSync(join(root,'灵/默认/原点.md'),'utf8'))
+})
+
+test('origin edit checks concurrent edits and the name, rejects filesystem escapes',t=>{
+  const {store,act,name,input}=sample(t)
+  const previous=input.origin,origin=previous.replace('原文','修改')
+  act({op:'edit',previous,name,origin})
+  assert.equal(store.profile(name).origin,origin)
+  assert.throws(()=>act({op:'edit',previous,name,origin}),/别处/)
+  assert.throws(()=>act({op:'edit',previous:origin,name,origin:origin.replace(name,'别的名字')}),/名字/)
+  assert.throws(()=>store.prepare(input),/变动/)
+  for(const bad of ['默认','CON','../x','x:y','..','a/b','a\\b',' a','a.','']){
+    assert.equal(validName(bad),false)
+    assert.throws(()=>act({op:'create',name:bad,fields:{}}))
+  }
+  assert.throws(()=>store.detail('../'))
+  assert.throws(()=>store.profile('..'))
+})
+
+test('independent run keeps origin, prompt, request, receipt and latest heart distinct',t=>{
+  const {store,evidence,name,input}=sample(t)
+  const id=store.prepare(input)
+  const path=join(evidence,'初念-'+id)
+  const write=(key:string,data:unknown)=>writeFileSync(join(path,key),JSON.stringify(data))
+  const request={input:[],base:input.system,thought:'初念'}
+  write('请求-01.json',request)
+  write('思维/初念/心思.json',{parts:[],base:input.system})
+  assert.equal(store.detail(id,id).summary.status,'running')
+  assert.equal(store.detail(id).summary.status,'interrupted')
+  assert.equal(store.profile(name).minds[0].heart,null)
+  write('回执-01.json',{elapsed_ms:123,items:[{type:'message',content:[{text:'示例'}]}],usage:{total_tokens:8}})
+  store.finish(id,'done')
+  store.edit(name,input.origin,input.origin+'\n变更')
+  const d=store.detail(id)
+  assert.equal(d.summary.total,8)
+  assert.equal(d.summary.final,'示例')
+  assert.equal(d.origin,input.origin)
+  assert.deepEqual(d.requests,[request])
+  assert.equal(d.summary.system,input.system)
+  assert.equal(store.state().records[0].status,'done')
+})
+
+test('first thought runs only once and cannot use the template',t=>{
+  const {dir,store,input,act,name}=sample(t)
+  const first={...input,mode:'first' as const}
+  assert.throws(()=>store.prepare({...first,name:'默认',origin:store.profile('默认').origin}))
+  assert.throws(()=>store.prepare({...first,model:'not-available'}))
+  assert.throws(()=>act({op:'run',...first}),/找不到 Core/)
+  const id=store.prepare(first)
+  writeFileSync(join(dir,'灵',name,'思维/初念/心思.json'),'{"base":"","parts":[]}')
+  store.finish(id,'stopped')
+  assert.throws(()=>store.prepare(first),/已有初念/)
+  assert.equal(store.detail(id).summary.status,'stopped')
+  assert.ok(store.prepare(input))
+  assert.throws(()=>act({op:'stop',id}),/不在运行/)
+})
+
+test('browser pairing is scoped and expires',()=>{
+  const code=ticket('local')
+  assert.ok(valid('local',code))
+  assert.ok(!valid('other',code))
+  assert.ok(!valid('local',ticket('local',(Date.now()-121000).toString(36))))
+})
+
+
+test('duplicate starts and cross-run stops are rejected while a worker is active',async t=>{
+  const {dir,store,input}=sample(t)
+  const control=actions(store,dir,(_core,args)=>{
+    assert.equal(args[0],'--workbench')
+    assert.deepEqual(args.slice(2),[input.model,input.effort])
+    return spawn(process.execPath,['-e',`console.log('request=1'); console.log('delta="部分输出"'); setTimeout(()=>{},8000)`],
+      {windowsHide:true,stdio:['pipe','pipe','pipe']})
+  })
+  const id=control.act({op:'run',...input})
+  try{
+    assert.throws(()=>control.act({op:'run',...input}),/已有思维/)
+    assert.throws(()=>control.act({op:'stop',id:'not-this-one'}),/不在运行/)
+    for(let i=0;i<50&&!control.active()?.text;i++)await pause(50)
+    assert.equal(control.active()?.text,'部分输出')
+    assert.equal(control.active()?.round,1)
+    control.act({op:'stop',id})
+  }finally{await control.close()}
+  assert.equal(store.detail(id).summary.status,'stopped')
+  assert.equal(store.detail(id).stop?.text,'部分输出')
+  assert.equal(store.detail(id).forced,true)
+  assert.equal(control.active(),undefined)
+})
+
+const example={to:'乙',summary:'一行短讯 <test>',body:'# 只在正文出现\n\n第二段。\r\n'}
+test('one shared Markdown document, two indexes, metadata only and no unbound identity',t=>{
+  const {dir,store,act,name}=sample(t)
+  act({op:'create',name:'乙',fields:{}})
+  const send={op:'send_letter' as const,name,...example}
+  for(const bad of [{to:'默认'},{name:'默认'},{to:'../'},{summary:' '},{summary:'a\nb'},{body:''}])
+    assert.throws(()=>act({...send,...bad}))
+  assert.throws(()=>store.mail.open('../../'))
+  assert.deepEqual(store.mail.list(),[])
+  const id=act(send)
+  const [e]=store.state().letters
+  assert.equal(e.from,name)
+  assert.equal(e.id,id)
+  assert.equal(e.due,nextBatch(e.sent))
+  assert.equal('body' in e,false)
+  assert.equal(store.state().records.length,0)
+  assert.equal(store.mail.open(id).body,example.body)
+  for(const who of [name,'乙']){
+    const base=join(dir,'灵',who)
+    const index=join(base,'往来/信件')
+    const text=readFileSync(join(index,id+'.md'),'utf8')
+    assert.ok(!text.includes('只在正文出现'))
+    const target=resolve(index,text.match(/\]\((.+)\)/)![1])
+    assert.equal(target,resolve(base,e.link))
+    assert.equal(target,join(dir,'往来/信件',id,'正文.md'))
+    assert.equal(readFileSync(target,'utf8'),example.body)
+  }
+  const source={run:'a-run',call:'one'}
+  const saved=store.mail.send(name,example,source)
+  assert.deepEqual(store.mail.send(name,example,source),saved)
+  assert.equal(store.mail.list().length,2)
+  assert.throws(()=>act({op:'receive_model',model:'bogus',effort:'low'}))
+  assert.deepEqual(store.state().receiveModel,presets[0])
+})
+
+async function idle(control:ReturnType<typeof actions>){
+  for(let i=0;i<120&&control.active();i++)await pause(25)
+  assert.equal(control.active(),undefined)
+}
+test('trial tool and web send together, each gets a new thought, reply waits one more batch',async t=>{
+  const {dir,name,store,input,evidence}=sample(t)
+  let at=179000
+  const calls:string[][]=[]
+  const reply=(to:string)=>`
+    const args=${JSON.stringify({...example,from:'伪造',to})}
+    console.log('send_letter='+JSON.stringify({args,call:'test-call'}))
+    process.stdin.once('data',data=>{
+      const ack=JSON.parse(data.toString())
+      process.exit(ack.call==='test-call'&&ack.result.sent&&ack.result.to===args.to&&ack.result.link?0:1)
+    })`
+  const worker=(_core:string,args:string[])=>{
+    calls.push(args)
+    const code=calls.length===1?reply('乙'):calls.length===2?reply(name):'console.log("request=1")'
+    return spawn(process.execPath,['-e',code],{windowsHide:true,stdio:['pipe','pipe','pipe'] as const})
+  }
+  const engine=actions(store,dir,worker,()=>at)
+  t.after(()=>engine.close())
+  engine.act({op:'create',name:'乙',fields:{}})
+  const trial=engine.act({op:'run',...input})
+  await idle(engine)
+  assert.equal(store.detail(trial).summary.status,'done')
+  const spec=JSON.parse(readFileSync(join(evidence,'初念-'+trial,'行动.json'),'utf8'))
+  assert.ok(spec.people.includes('乙')&&!spec.people.includes('默认'))
+  const [first]=store.pending()
+  assert.equal(first.from,name)
+  assert.deepEqual(first.source,{run:trial,call:'test-call'})
+  const second=engine.act({op:'send_letter',name,...example})
+  engine.schedule()
+  assert.equal(calls.length,1)
+  assert.equal(first.due,180000)
+  assert.equal(nextBatch(first.due),360000)
+  assert.deepEqual(store.profile('乙').minds.map(m=>m.title),['初念'])
+  engine.act({op:'receive_model',...presets[1]})
+  await engine.close()
+  const recovered=storage(dir)
+  const service=actions(recovered,dir,worker,()=>at)
+  t.after(()=>service.close())
+  at=180000
+  service.schedule()
+  assert.equal(service.active()?.id,first.id)
+  assert.equal(service.active()?.mode,'letter')
+  assert.equal(service.active()?.name,'乙')
+  assert.deepEqual(calls[1].slice(2),['gpt-6-luna','high'])
+  service.schedule()
+  await idle(service)
+  assert.equal(calls.length,3)
+  for(const id of [first.id,second]){
+    const d=recovered.detail(id)
+    assert.equal(d.summary.mode,'letter')
+    assert.equal(d.summary.system,'')
+    assert.equal(d.summary.status,'done')
+    assert.deepEqual(d.history.map(h=>h.title),[id])
+    assert.ok(existsSync(join(dir,'灵/乙/思维',id,'思考')))
+  }
+  const [answer]=recovered.pending()
+  assert.equal(answer.due,360000)
+  assert.equal(answer.from,'乙')
+  assert.equal(answer.to,name)
+  assert.equal(recovered.profile(name).minds.length,1)
+  at=360000
+  service.schedule()
+  await idle(service)
+  assert.equal(calls.length,4)
+  assert.deepEqual(recovered.pending(),[])
+  assert.equal(recovered.profile(name).minds.length,2)
+  assert.throws(()=>recovered.receive(first),/已有/)
+  service.schedule()
+  assert.equal(calls.length,4)
+  assert.equal(recovered.state().records.length,4)
+})
+
+test('delivery rolls back the first index if the second cannot be written',t=>{
+  const {store,dir,name}=sample(t)
+  store.create('乙',{})
+  const path=join(dir,'灵/乙/往来/信件')
+  renameSync(path,path+'-missing')
+  assert.throws(()=>store.mail.send(name,example,{web:true}))
+  assert.deepEqual(readdirSync(join(dir,'灵',name,'往来/信件')),[])
+  assert.deepEqual(readdirSync(join(dir,'往来/信件')),[])
+  assert.deepEqual(store.pending(),[])
+})
+
+test('the clock wakes a spirit without web activity and a failed receipt is never retried',async t=>{
+  const {store,dir,name}=sample(t)
+  let at=179950,calls=0
+  const service=actions(store,dir,()=>{
+    calls++
+    return spawn(process.execPath,['-e','process.exit(1)'],{windowsHide:true,stdio:['pipe','pipe','pipe']})
+  },()=>at)
+  t.after(()=>service.close())
+  const id=service.act({op:'send_letter',name,...example,to:name})
+  service.schedule()
+  assert.equal(calls,0)
+  at=180000
+  for(let i=0;i<50&&!calls;i++)await pause(20)
+  await idle(service)
+  assert.equal(calls,1)
+  assert.equal(store.detail(id).summary.status,'failed')
+  assert.equal(store.mail.open(id).body,example.body)
+  service.schedule()
+  assert.equal(calls,1)
+})
+
+test('separate system texts persist and receipt uses its own snapshot',t=>{
+  const {dir,store,act,name,input}=sample(t)
+  for(const scene of ['被唤醒','收信寄信'] as const){
+    act({op:'system',scene,previous:'',text:'\n'+scene+'\n'})
+    assert.throws(()=>act({op:'system',scene,previous:'',text:'other'}))
+  }
+  const saved=storage(dir)
+  assert.equal(saved.state().systems.被唤醒,'\n被唤醒\n')
+  const id=act({op:'send_letter',name,...example,to:name})
+  saved.receive(saved.mail.envelope(id))
+  act({op:'system',scene:'收信寄信',previous:'\n收信寄信\n',text:''})
+  assert.equal(saved.detail(id).summary.system,'\n收信寄信\n')
+  assert.equal(store.state().systems.收信寄信,'')
+  assert.equal(store.detail(store.prepare(input)).summary.system,input.system)
+})
+
+test('personal correspondence has no model activity in either direction',t=>{
+  const {dir,store,act,name,input}=sample(t)
+  mkdirSync(join(dir,'往来'),{recursive:true})
+  writeFileSync(join(dir,'往来/亲自收发.json'),JSON.stringify([name]))
+  store.create('乙',{})
+  const id=act({op:'send_letter',name:'乙',...example,to:name})
+  assert.equal(store.mail.open(id).body,example.body)
+  assert.deepEqual(store.pending(),[])
+  assert.throws(()=>store.receive(store.mail.envelope(id)),/亲自/)
+  assert.throws(()=>store.prepare(input),/亲自/)
+  act({op:'send_letter',name,...example})
+  assert.equal(store.pending()[0].to,'乙')
+  assert.equal(store.state().records.length,0)
+})
+
+test('interrupted attempt retains complete events and never bills a partial sum as the total', t=>{
+  const {store,evidence,input}=sample(t)
+  const id=store.prepare(input), dir=join(evidence,'初念-'+id)
+  for(const i of ['01','02'])writeFileSync(join(dir,'请求-'+i+'.json'),JSON.stringify({thought:'初念',input:[]}))
+  writeFileSync(join(dir,'回执-01.json'),JSON.stringify({items:[],usage:{total_tokens:11}}))
+  writeFileSync(join(dir,'事件-02.jsonl'),'{"event":["created","r2"]}\n{"event":')
+  store.finish(id,'stopped')
+  const detail=store.detail(id)
+  assert.equal(detail.summary.total,null)
+  assert.equal(detail.summary.rounds,1)
+  assert.deepEqual(detail.events[1][0],{event:['created','r2']})
+  assert.match(JSON.stringify(detail.events[1][1]),/worker_exit.*stopped/)
+})
+
+test('试跑记录单次推理超时并拒绝越界值',t=>{
+  const {store,input}=sample(t)
+  for(const timeout of [0,91,1.5])assert.throws(()=>store.prepare({...input,timeout}),/超时/)
+  const id=store.prepare({...input,timeout:12})
+  assert.equal(store.detail(id,id).summary.timeout,12)
+})

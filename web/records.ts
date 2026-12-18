@@ -1,0 +1,140 @@
+import type {State,Detail,Entry,Heart,Live,Usage,Profile} from '../server/store.ts'
+import {btn,esc,help,json,modal,n,sep,time} from './ui'
+import {comparison,equality as change} from './compare'
+import {icon} from './marks'
+
+export const status={running:'运行中',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
+export const model=(name?:string)=>name==='gpt-6-luna'?'GPT-6 Luna':name==='gpt-6.2-sol'?'GPT-6.2 Sol':name||'—'
+export const seconds=(ms?:number)=>ms==null?'—':n(ms/1000)+' 秒'
+export const fold=(title:string,body:string)=>`<details><summary>${esc(title)}</summary>${body}</details>`
+export const prose=(s?:string)=>`<p class="prose">${esc(s||'（空）')}</p>`
+export const pre=(s:string)=>'<pre>'+esc(s)+'</pre>'
+const answer=(s:string)=>s.split(/\n\n+/).map(p=>prose(p).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')).join('')
+const meta=(t:string)=>'<div class="hint">'+esc(t)+'</div>'
+const metrics=(values:Record<string,string>)=>`<div class="measure">${Object.entries(values).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`
+const text=(entry:Entry)=>entry.content?.map(c=>c.text).join('\n')
+function tool(entry:Entry){
+  try{
+    const a=JSON.parse(entry.arguments??'{}')
+    if(entry.name==='send_letter')return '寄信 · '+a.to
+    if(entry.name!=='select_context')return entry.name
+    return ['构思',a.op??'append',...(a.keys??[])].join(' · ')
+  }catch{return entry.name}
+}
+export function entries(items:Entry[]){
+  return items.map(item=>{
+    switch(item.type){
+      case 'message':return meta(item.role??'message')+prose(text(item))
+      case 'function_call':return `<div class="call">${icon('settings',15)} ${esc(tool(item))}</div>`+pre(item.arguments??'')
+      case 'function_call_output':return meta('工具回执')+pre(item.output??'')
+      case 'additional_tools':return fold('developer · 工具声明',json(item))
+      case 'reasoning':return meta('推理项 · 详见原始记录')
+      default:return json(item)
+    }
+  }).join('')
+}
+function heart(m:Heart){
+  return meta(model(m.model)+' · '+m.effort)+
+    '<h3>系统上下文</h3>'+prose(m.base)+m.parts.map(p=>'<h3>'+esc(p.key)+'</h3>'+entries(p.items)).join('')+
+    fold('心思 JSON',json(m))
+}
+export function showMinds(history:Profile['minds']){
+  modal('思维',`<div class="mind-pane">${history.map(m=>`<h3>${esc(m.title)} · ${m.thoughts.length} 次思考</h3>
+    ${m.heart?fold('当前心思',heart(m.heart)):help('还没有保存心思')}
+    ${m.thoughts.map((t,i)=>fold('思考 '+(i+1),entries(t.items)+fold('原始输出',json(t)))).join('')}`).join(sep)||help('没有思维记录')}</div>`)
+}
+export function list(state:State,name:string){
+  const rows=state.records.filter(x=>x.name===name)
+  return rows.map((r,i)=>`<button class="record" data-do="detail" data-id="${r.id}">
+    <span class="ordinal">${String(rows.length-i).padStart(2,'0')}</span>
+    <span class="grow"><span class="row"><strong>${esc(model(r.model))} · ${esc(r.effort)}</strong>
+    <small>${r.started?time(r.started):''}</small></span>
+    <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||status[r.status])}</span>
+    <span class="hint">${r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
+}
+type Row={at:number,ms?:number,event:unknown[]}
+function incomplete(events:unknown[]=[],fallback=''){
+  const rows=(events as Row[]).map(row=>row.event).filter(Boolean)
+  const has=(key:string)=>rows.some(e=>e[0]===key)
+  const text=rows.filter(e=>e[0]==='text'&&typeof e[1]==='string').map(e=>e[1]).join('')||fallback
+  const state=has('completed')||has('wire_done')?'已观察到响应完成':
+    has('created')?'服务端已创建响应':'未观察到服务端创建响应'
+  const usage=rows.find(e=>e[0]==='completed')?.[2] as Usage|undefined
+  return help(state+'。'+(has('wire_cancelled')?'Core 已关闭本地响应流。':'')+
+    (has('completed')||has('wire_done')?'':'远端是否停止未知。')+
+    (usage?.total_tokens!=null?'完成事件报告 '+n(usage.total_tokens)+' Token。':'本次用量未知。'))+
+    (text?fold('已收到的文字 · 无完整回执',prose(text)):'')
+}
+function timeline(events:unknown[]=[]){
+  const rows=events as Row[]
+  const start=rows[0]?.at
+  if(!start)return ''
+  const labels:Record<string,string>={stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const seen=new Set<string>()
+  const steps=rows.flatMap(({at,event})=>{
+    if(!event)return []
+    const key=String(event[0])
+    const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
+      key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
+    if(!label)return []
+    const tool=key==='tool_begin'||key==='tool_end'?' · '+String(event[2])+(event[3]===false?' · 处理异常':''):''
+    if(['text','arguments'].includes(key)&&seen.has(key))return []
+    seen.add(key)
+    const stamp=key.startsWith('wire')?Number(event[2]):at
+    const detail=key==='wire'?fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
+    return [{stamp,html:meta((stamp>=start?'+':'')+(stamp-start)+' ms · '+label+tool)+detail}]
+  })
+  return fold('推理时间线 · '+steps.length+' 个节点',steps.sort((a,b)=>a.stamp-b.stamp).map(s=>s.html).join(''))
+}
+function contextStats(d:Detail,i:number){
+  const m=d.measurements?.[i]
+  if(!m)return ''
+  const c=m.comparison,u=d.receipts[i]?.usage
+  const identity=m.identity
+  const hit=u&&u.input_tokens>0&&u.cached_input_tokens!=null&&u.cached_input_tokens>=0&&u.cached_input_tokens<=u.input_tokens
+    ?'（'+n(100*u.cached_input_tokens/u.input_tokens)+'%） · 未命中 '+n(u.input_tokens-u.cached_input_tokens)+' Token':''
+  const prefix=c?meta('与'+(i?'上一次请求':d.variantOf?'对照来源':'重试来源')+'比较 · '+(c.prefix===m.items&&c.prefix===c.items?'input 全部相同':'连续相同 '+c.prefix+' 项，原有 '+c.items+' 项')
+    +' · 缓存键'+change(c.sameKey)):''
+  return fold('上下文占用 · '+m.items+' 项 · '+n(m.inputBytes)+' B',
+    meta('input 数组 '+n(m.inputBytes)+' B · 工具声明 '+n(m.declarationBytes)+' B')+prefix+
+    (identity?meta('线程'+change(identity.thread)+' · 会话'+change(identity.session)+' · 回合'+change(identity.turn)):'')+
+    (c?.changes.length?meta('input 变动 · '+c.changes.join(' / ')):'')+
+    meta('回执输入 '+n(u?.input_tokens)+' Token · 缓存命中 '+n(u?.cached_input_tokens)+' Token'+hit)+
+    comparison(d.summary.id+':'+(i+1))+help('按最后一次捕获的紧凑 JSON 计算 UTF-8 字节。声明包括 input 内的工具项与顶层工具列表。前缀仅比较 input 的完整项。'))
+}
+function usage(u?:Usage|null){
+  return u?`<div class="hint">输入 ${n(u.input_tokens)}（缓存 ${n(u.cached_input_tokens)} · 写入 ${u.cache_write_input_tokens==null?'—':n(u.cache_write_input_tokens)}） · 输出 ${n(u.output_tokens)}（推理 ${n(u.reasoning_output_tokens)}）</div>`:help('没有用量回执')
+}
+export function report(d:Detail,live?:Live){
+  const r=d.summary
+  const sum=(key:keyof Usage)=>r.total==null?'—':n(d.receipts.reduce((a,x)=>a+(x.usage?.[key]??0),0))
+  const rounds=Array.from({length:Math.max(d.requests.length,d.receipts.length)},(_,i)=>{
+    const req=d.requests[i],out=d.receipts[i]
+    const ms=out?.duration_ms??(out?out.elapsed_ms-(d.receipts[i-1]?.elapsed_ms??0):undefined)
+    const when=(t:number)=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
+    const timeLabel=req?when(req.at)+(out?.at?' → '+when(out.at):''):''
+    const lastHeart=!req&&i===d.receipts.length-1?d.history.find(m=>m.thoughts.at(-1)?.response_id===out?.response_id)?.heart:null
+    const input=req?meta('Core 调用前 · '+req.thought)+meta('系统上下文')+prose(req.base)+entries(req.input)+fold('请求 JSON',json(req)):
+      lastHeart?help('来自这段思维最后保存的心思。')+heart(lastHeart):help('当时未单独留存这一轮的请求。')
+    return `<section class="round-item"><div class="line"><strong>思考 ${i+1}</strong>
+      <small class="hint">${timeLabel?timeLabel+' · ':''}${seconds(ms)}${out?.usage?' · '+n(out.usage.total_tokens)+' Token':''}</small></div>
+      ${out&&i===d.receipts.length-1&&r.final?fold('输出原文',prose(r.final)):''}
+      ${out?entries(out.items.filter(x=>x.type!=='reasoning'&&!(x.type==='message'&&i===d.receipts.length-1&&r.final)))+usage(out.usage):help(live?'等待回执':'未收到完整回执')}
+      ${!out&&!live?incomplete(d.events?.[i],d.stop?.round===i+1?d.stop.text:''):''}
+      ${i>0&&req&&d.requests[i-1]?.thought!==req.thought?meta('分支思维 · '+req.thought):''}
+      ${contextStats(d,i)}${timeline(d.events?.[i])}${fold('请求上下文',input)}${d.events?.[i]?.length?fold('推理事件 · '+d.events[i].length,json(d.events[i])):''}${out?fold('原始回执',json(out)):''}</section>`
+  }).join('')
+  return `<div id="monitor">
+    <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
+    ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
+    ${live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
+    ${r.final?'<div class="answer">'+meta('最后一次思考')+answer(r.final)+'</div>':''}
+    ${r.error?`<p class="error">${esc(r.error)}</p>`:''}
+    ${metrics({'思考':r.rounds+' 次','总 Token':r.total==null?'—':n(r.total),'用时':seconds(r.elapsed),'输入':sum('input_tokens'),'输出':sum('output_tokens'),'其中推理':sum('reasoning_output_tokens')})}
+    ${r.total==null&&d.receipts.some(x=>x.usage)?help('已有用量回执合计 '+n(d.receipts.reduce((sum,x)=>sum+(x.usage?.total_tokens??0),0))+' Token，行动总量未知。'):''}
+    ${fold('系统上下文',r.system===undefined?help('未记录'):prose(r.system))}
+    ${fold('运行时的原点',d.origin==null?help('缺少独立原点副本，未用当前内容代替。'):pre(d.origin))}
+    ${rounds}
+    ${meta(r.id)}
+  </div>`
+}

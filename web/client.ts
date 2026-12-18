@@ -1,0 +1,32 @@
+import type {Envelope} from '../server/letters.ts'
+import type {Command} from '../server/actions.ts'
+import type {Detail,Profile,State,Store} from '../server/store.ts'
+
+const storageKey='lingyu.core.access'
+const ticket=new URLSearchParams(location.hash.slice(1)).get('token')
+if(ticket)history.replaceState(null,'',location.pathname+location.search)
+let access=localStorage.getItem(storageKey)??''
+
+async function request<T>(path:string,input?:unknown,key=access):Promise<T>{
+  const headers:Record<string,string>={authorization:'Bearer '+key}
+  if(input)headers['content-type']='application/json'
+  const response=await fetch('/api/'+path,{method:input?'POST':'GET',headers,body:input?JSON.stringify(input):undefined,redirect:'error',cache:'no-store'})
+  const data=await response.json()
+  if(!response.ok)throw Error(data.error??'未收到有效回执')
+  return data.value
+}
+export async function pair(code:string){
+  access=await request<string>('pair',{},code.trim())
+  localStorage.setItem(storageKey,access)
+}
+export async function enter(){
+  if(ticket)try{await pair(ticket)}catch(e){if(!access)throw e}
+  return sync()
+}
+export const sync=()=>request<State>('state')
+export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
+export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
+export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
+export const act=(action:Command)=>request<string>('action',action)
+
+export const letter=(id:string)=>request<Envelope & {body:string}>('letter?id='+encodeURIComponent(id))

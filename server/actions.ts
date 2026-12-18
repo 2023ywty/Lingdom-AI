@@ -1,0 +1,130 @@
+import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
+import {existsSync} from 'node:fs'
+import {join} from 'node:path'
+import type {Live, Mode, Model, Run, Scene, Status, Store} from './store.ts'
+import {nextBatch,type Letter,type Source} from './letters.ts'
+
+export const binary='target/dev-small/context-skill.exe'
+export type Command=
+  | {op:'create',name:string,fields:Record<string,string>}
+  | {op:'edit',name:string,previous:string,origin:string}
+  | {op:'stop',id:string}
+  | {op:'retry',id:string}
+  | {op:'variant',id:string,system:string}
+  | ({op:'send_letter',name:string}&Letter)
+  | ({op:'receive_model'}&Model)
+  | {op:'system',scene:Scene,previous:string,text:string}
+  | ({op:'run',system?:string}&Omit<Run,'system'>)
+
+function launch(core:string,args:string[]){
+  return spawn(join(core,binary),args,{cwd:core,windowsHide:true,stdio:['pipe','pipe','pipe']})
+}
+export function actions(store:Store,core:string,workerFactory=launch,now=Date.now){
+  let job:{live:Live,stop:()=>void,done:Promise<void>}|undefined
+  let timer:NodeJS.Timeout|undefined,closing=false
+  function send(name:string,args:Letter,source:Source){
+    return store.mail.send(name,args,source,now())
+  }
+  // The envelope is also the durable queue entry. A started action is never billed a second time.
+  function drain(){
+    if(job||closing)return
+    try{
+      for(const letter of store.pending()){
+        if(letter.due>now())continue
+        try{return start(store.receive(letter))}
+        catch(error){console.error('无法启动收信',letter.id,error)}
+      }
+    }catch(error){console.error('无法读取待收信件',error)}
+  }
+  function schedule(){
+    if(closing)return
+    clearTimeout(timer)
+    const at=now()
+    timer=setTimeout(schedule,nextBatch(at)-at)
+    timer.unref()
+    drain()
+  }
+  function start(input:Model & {id:string,name:string,mode:Mode}){
+    const {id,name,mode}=input
+    const live:Live={id,name,mode,round:0,text:'',stopping:false}
+    const worker=workerFactory(core,['--workbench',id,input.model,input.effort])
+    let deadline:NodeJS.Timeout|undefined,forced=false
+    let error='',status:Status='done'
+    const lines=createInterface({input:worker.stdout})
+    lines.on('line',line=>{
+      if(line.startsWith('request=')){live.round=Number(line.slice(8));live.text=''}
+      if(line.startsWith('delta=')){
+        try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
+      }
+      if(line.startsWith('send_letter=')&&!live.stopping){
+        let call='',result
+        try{
+          const request=JSON.parse(line.slice('send_letter='.length))
+          if(typeof request.call!=='string'||!request.call)throw Error('缺少寄信调用编号')
+          call=request.call
+          const letter=send(name,request.args,{run:id,call})
+          result={sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due}
+        }catch(e){result={sent:false,error:e instanceof Error?e.message:'寄信失败'}}
+        worker.stdin.write(JSON.stringify({call,result})+'\n')
+      }
+      if(line==='repeated input')status='repeated'
+      if(line==='10 calls reached')status='limited'
+    })
+    worker.stdin.on('error',e=>{error=e.message})
+    worker.stderr.setEncoding('utf8').on('data',str=>{error=(error+str).slice(-1000)})
+    worker.on('error',e=>{error=e.message})
+    const done=new Promise<void>(resolve=>worker.once('close',code=>{
+      clearTimeout(deadline)
+      if(live.stopping)status='stopped'
+      else if(code!==0)status='failed'
+      try{
+        store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced)
+      }catch(e){console.error('无法更新行动状态',id,e)}
+      job=undefined
+      resolve()
+      drain()
+    }))
+    job={live,done,stop(){
+      if(live.stopping)return
+      live.stopping=true
+      const terminate=()=>{forced=worker.kill()}
+      try{
+        store.requestStop(live)
+        deadline=setTimeout(terminate,2000)
+      }catch(e){console.error('停止记录写入失败',e);terminate()}
+    }}
+    return id
+  }
+  function act(input:Command){
+    switch(input.op){
+      case 'create':return store.create(input.name,input.fields)
+      case 'edit':
+        if(job?.live.name===input.name)throw Error('运行期间暂不能改写此灵的原点')
+        store.edit(input.name,input.previous,input.origin)
+        return input.name
+      case 'system':store.saveSystem(input.scene,input.previous,input.text);return input.scene
+      case 'variant':
+      case 'retry':
+      case 'run':
+        if(job)throw Error('已有思维在运行')
+        if(workerFactory===launch&&!existsSync(join(core,binary)))throw Error('找不到 Core 调用程序，请重新启动灵域')
+        if(input.op==='variant')return start(store.variant(input.id,input.system))
+        if(input.op==='retry')return start(store.retry(input.id))
+        return start({...input,id:store.prepare({...input,system:input.system??store.systemFor('被唤醒')})})
+      case 'send_letter':return send(input.name,input,{web:true}).id
+      case 'receive_model':store.configure(input);return input.model
+      case 'stop':
+        if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
+        job.stop()
+        return input.id
+      default:throw Error('未知操作')
+    }
+  }
+  return {act,schedule,active:()=>job?.live,async close(){
+    closing=true
+    clearTimeout(timer)
+    job?.stop()
+    await job?.done
+  }}
+}

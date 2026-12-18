@@ -1,0 +1,305 @@
+import {existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
+import {measure,textDifference} from './context.ts'
+import {isDeepStrictEqual} from 'node:util'
+import {homedir} from 'node:os'
+import {join} from 'node:path'
+import {randomUUID, randomUUIDv7} from 'node:crypto'
+
+import {batchMinutes,letterLink,letters,type Envelope} from './letters.ts'
+
+const defaults = [
+  {model:'gpt-6-luna', effort:'low'},
+  {model:'gpt-6-luna', effort:'high'},
+  {model:'gpt-6.2-sol', effort:'high'}
+]
+type CatalogItem={slug:string,visibility:string,context_window?:number,input_modalities?:string[],use_responses_lite?:boolean,supported_reasoning_levels:{effort:string}[]}
+function catalog():CatalogItem[]{
+  try{
+    const data=json<{models:CatalogItem[]}>(join(process.env.CODEX_HOME||join(homedir(),'.codex'),'models_cache.json'))
+    return data.models.filter(m=>m.visibility==='list'&&/^[a-zA-Z0-9_.-]+$/.test(m.slug)&&Array.isArray(m.supported_reasoning_levels))
+  }catch{return []}
+}
+const models=catalog()
+const capabilities=models.map(m=>({model:m.slug,window:m.context_window,inputs:m.input_modalities,lite:m.use_responses_lite,efforts:m.supported_reasoning_levels.map(r=>r.effort)}))
+export const presets=[...defaults,...capabilities.flatMap(m=>m.efforts.map(effort=>({model:m.model,effort}))).filter(p=>!defaults.some(d=>d.model===p.model&&d.effort===p.effort))]
+export type Scene='被唤醒'|'收信寄信'
+export type Model={model:string,effort:string}
+export type Mode = 'trial'|'first'|'letter'
+export type Run = Model & {timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
+export type Status = 'running'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
+type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
+type Spec = Model & {variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+export type Live = {id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
+export type Entry = {type:string, role?:string, name?:string,arguments?:string,content?:{text:string}[],output?:string}
+export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
+export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
+export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
+export type Request = {at:number,thought:string,base:string,keys:string[],input:Entry[]}
+const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
+export const validName=(s:string)=>typeof s==='string' && s===s.trim() && /^[\p{L}\p{N}· _-]{1,64}$/u.test(s) && !/^(默认|CON|AUX|NUL|PRN|COM\d|LPT\d)$/i.test(s)
+const files=(p:string)=>readdirSync(p,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.name).sort()
+const folders=(p:string)=>readdirSync(p,{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>e.name).sort()
+function read(path:string){
+  if(!lstatSync(path).isFile()) throw Error('无法读取文件')
+  return readFileSync(path,'utf8')
+}
+function json<T>(path:string):T {return JSON.parse(read(path))}
+function put(path:string,value:string){
+  const tmp=path+'.'+randomUUID()+'.tmp'
+  writeFileSync(tmp,value,{flag:'wx'})
+  try {renameSync(tmp,path)} finally {rmSync(tmp,{force:true})}
+}
+
+export function birth(text:string){
+  const row=text.split(/^## 诞生\s*$/m)[1]?.split(/^## /m)[0].trim().split(/\r?\n/)[2]
+  const [,name,domain,by,method]=row?.split('|').map(v=>v.trim())??[]
+  return {name,domain,by,method}
+}
+function createOrigin(template:string,name:string,fields:Record<string,string>){
+  const {domain='',by='',idea='',wish='',relations=''}=fields
+  if([domain,by].some(s=>/[|\r\n]/.test(s)))throw Error('域和唤醒者请各填一行，不含竖线')
+  let text=template.replace('| | | | 祈愿 |',()=>['',name,domain,by,'祈愿',''].join(' | ').trim())
+  for(const [heading,content] of [['最初的念头',idea],['唤醒祈愿',wish],['初始关系',relations]]){
+    if(content)text=text.replace('## '+heading, title=>title+'\n\n'+content)
+  }
+  if(birth(text).name!==name)throw Error('默认原点的诞生表已改变')
+  return text
+}
+
+export function storage(root:string){
+  const spirits=join(root,'灵'), evidence=join(root,'设计记录/Core/证据')
+  const source=join(spirits,'默认')
+  const names=()=>folders(spirits).filter(name=>validName(name)&&existsSync(join(spirits,name,'原点.md')))
+  const spirit=(name:string)=>{
+    if(name!=='默认'&&!names().includes(name))throw Error('找不到这个灵')
+    return join(spirits,name)
+  }
+  const origin=(name:string)=>read(join(spirit(name),'原点.md'))
+  const mail=letters(root,names)
+  const contexts=join(root,'系统上下文')
+  function systemFor(scene:Scene){
+    if(scene!=='被唤醒'&&scene!=='收信寄信')throw Error('未知系统上下文')
+    const file=join(contexts,scene+'.md')
+    return existsSync(file)?read(file):''
+  }
+  function saveSystem(scene:Scene,previous:string,text:string){
+    if(typeof text!=='string'||systemFor(scene)!==previous)throw Error('请重新打开，核对系统上下文')
+    mkdirSync(contexts,{recursive:true})
+    put(join(contexts,scene+'.md'),text)
+  }
+  const manualFile=join(root,'往来/亲自收发.json')
+  const manual=()=>existsSync(manualFile)?json<string[]>(manualFile):[]
+  const settings=join(root,'往来/收信设置.json')
+  function modelFor(input:Model){
+    const preset=presets.find(p=>p.model===input.model&&p.effort===input.effort)
+    if(!preset)throw Error('请检查模型和思考强度')
+    return preset
+  }
+  const receiveModel=()=>existsSync(settings)?modelFor(json<Model>(settings)):presets[0]
+  function configure(input:Model){
+    const preset=modelFor(input)
+    mkdirSync(join(root,'往来'),{recursive:true})
+    put(settings,JSON.stringify(preset))
+  }
+  const receiptDir=(id:string)=>join(evidence,'收信-'+id)
+  const pending=()=>{
+    const personal=manual()
+    return mail.list(id=>!existsSync(join(receiptDir(id),'行动.json'))).filter(e=>!personal.includes(e.to)).reverse()
+  }
+  const path=(id:string)=>{
+    if(typeof id!=='string'||!uuid.test(id))throw Error('记录编号无效')
+    const dir=existsSync(receiptDir(id))?receiptDir(id):join(evidence,'初念-'+id)
+    if(!lstatSync(dir).isDirectory())throw Error('找不到记录')
+    return dir
+  }
+  const ids=()=>folders(evidence).filter(s=>/^(初念|收信)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
+  function minds(base:string,requested?:Set<string>){
+    const dir=join(base,'思维')
+    if(!existsSync(dir))return []
+    return folders(dir).filter(f=>(!requested||requested.has(f))&&(f==='初念'||uuid.test(f))).map(title=>{
+      const file=join(dir,title,'心思.json'), outputs=join(dir,title,'思考')
+      return {title,heart:existsSync(file)?json<Heart>(file):null,
+        thoughts:existsSync(outputs)?files(outputs).filter(f=>f.endsWith('.json')).map(f=>json<Pick<Receipt,'response_id'|'items'>>(join(outputs,f))):[]}
+    })
+  }
+  function profile(name:string){
+    const dir=spirit(name),text=origin(name)
+    return {name,origin:text,birth:birth(text),images:read(join(dir,'意象/初始意象.md')),minds:minds(dir)}
+  }
+  function create(name:string,fields:Record<string,string>){
+    if(!validName(name))throw Error('名字可用文字、数字、空格、·、_、-，最长 64 字，不能用保留名')
+    if(existsSync(join(spirits,name)))throw Error('已有同名的灵')
+    if(Object.values(fields).some(v=>typeof v!=='string'))throw Error('原点字段必须是文本')
+    const text=createOrigin(origin('默认'),name,fields)
+    const stage=join(spirits,'.new-'+randomUUID())
+    try {
+      cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')})
+      writeFileSync(join(stage,'原点.md'),text)
+      renameSync(stage,join(spirits,name))
+    }finally{rmSync(stage,{recursive:true,force:true})}
+    return name
+  }
+  function edit(name:string,was:string,text:string){
+    if(!validName(name)||typeof text!=='string'||birth(text).name!==name)throw Error('请保留诞生表与灵的名字')
+    if(origin(name)!==was)throw Error('原点已在别处修改，请重新打开后核对')
+    put(join(spirit(name),'原点.md'),text)
+  }
+
+  function prepare(input:Run,baseline?:Baseline){
+    const {name,mode,system}=input
+    if(manual().includes(name))throw Error("此灵只用于亲自收发信件")
+    if(!['trial','first'].includes(mode)||typeof system!=='string')throw Error('请检查运行方式和系统上下文')
+    const text=origin(name)
+    if(text!==input.origin)throw Error('原点已变动，请刷新后确认')
+    if(mode==='first'&&(name==='默认'||existsSync(join(spirit(name),'思维/初念/心思.json'))))throw Error('已有初念或当前为模板，请选独立试跑')
+    const timeout=input.timeout??90
+    if(!Number.isInteger(timeout)||timeout<1||timeout>90)throw Error('单次推理超时须为 1 到 90 秒的整数')
+    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline)
+  }
+  function receive(letter:Envelope){
+    if(manual().includes(letter.to))throw Error("此灵只用于亲自收发信件")
+    const model=receiveModel()
+    const template=systemFor('收信寄信')
+    const inline=/^信件地址：$/m.test(template)&&/^对方留言：$/m.test(template)
+    const system=inline?template.replace(/^(信件地址：|对方留言：)$/gm,label=>
+      label+(label==='信件地址：'?`[${letter.from}的来信](${letter.link})`:letter.summary)):template
+    const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline)
+    return {id,name:letter.to,...model,mode:'letter' as const}
+  }
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline){
+    const dir=mode==='letter'?receiptDir(id):join(evidence,'初念-'+id)
+    if(mode==='letter'){
+      if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
+      mkdirSync(join(spirit(name),'思维',id,'思考'),{recursive:true})
+    }
+    mkdirSync(dir,{recursive:mode==='letter'})
+    if(mode==='trial')mkdirSync(join(dir,'思维/初念/思考'),{recursive:true})
+    writeFileSync(join(dir,'原点.md'),text)
+    writeFileSync(join(dir,'系统提示词.txt'),system)
+    if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
+    const spec:Spec={variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+      retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
+    put(join(dir,'行动.json'),JSON.stringify(spec))
+    return id
+  }
+  function requestStop(live:Live){
+    put(join(path(live.id),'停止.json'),JSON.stringify({at:Date.now(),round:live.round,text:live.text}))
+  }
+  function finish(id:string,status:Status,error?:string,forced=false){
+    const file=join(path(id),'行动.json')
+    put(file,JSON.stringify({...json<Spec>(file),status,ended:Date.now(),error,forced}))
+  }
+  function rows(folder:string,round:number){
+    const file=join(folder,'事件-'+String(round).padStart(2,'0')+'.jsonl')
+    if(!existsSync(file))return []
+    return read(file).split('\n').slice(0,-1).map(line=>{
+      try{return JSON.parse(line) as unknown}catch{return {error:'事件损坏'}}
+    })
+  }
+  function compare(against:string,id:string){
+    function sample(ref:string){
+      const [run,no,...extra]=ref.split(':')
+      if(extra.length||!no||!/^([1-9]|10)$/.test(no))throw Error('请求轮次无效')
+      const dir=path(run),round=Number(no)
+      const key=no.padStart(2,'0')
+      const request=json<Request & Model>(join(dir,'请求-'+key+'.json'))
+      const file=join(dir,'回执-'+key+'.json')
+      const usage=existsSync(file)?json<Receipt>(file).usage:null
+      return {base:request.base,events:rows(dir,round),info:{ref,model:request.model,effort:request.effort,thought:request.thought,usage}}
+    }
+    const a=sample(against),b=sample(id)
+    const [before,after]=measure([a.events,b.events])
+    if(!before||!after)throw Error('请选择两次已有编码请求记录的推理')
+    return {system:textDifference(a.base,b.base),before:{...a.info,...before},after:{...b.info,...after}}
+  }
+  function detail(id:string,active?:string,includeEvents=true){
+    const dir=path(id), list=files(dir)
+    const spec=list.includes('行动.json')?json<Spec>(join(dir,'行动.json')):null
+    const receipts=list.filter(f=>/^回执-\d+\.json$/.test(f)).map(f=>json<Receipt>(join(dir,f)))
+    const requests=list.filter(f=>/^请求-\d+\.json$/.test(f)).map(f=>json<Request>(join(dir,f)))
+    const text=list.includes('原点.md')?read(join(dir,'原点.md')):null
+    // The original named first run stored only receipts. Match its real response ID to a spirit.
+    let name=spec?.name||birth(text??'').name||'默认'
+    if(!spec&&!text&&receipts.length)name=names().find(s=>minds(spirit(s)).some(m=>m.thoughts.some(r=>r.response_id===receipts[0].response_id)))||'未关联'
+    const mode:Mode=spec?.mode??(existsSync(join(dir,'思维'))?'trial':'first')
+    const initial=mode==='letter'?id:'初念'
+    const requested=new Set([initial,...requests.map(r=>r.thought)])
+    const history=mode!=='trial'&&names().includes(name)?minds(spirit(name),requested):minds(dir)
+    const heart=history.find(h=>h.title===(requests.at(-1)?.thought??initial))?.heart
+    const system=list.includes('系统提示词.txt')?read(join(dir,'系统提示词.txt')):heart?.base
+    const last=receipts.at(-1)
+    const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
+    const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
+    const bodyAt=mode==='letter'?requests.findIndex(r=>r.keys?.includes(letterLink(id)))+1:0
+    const summary={id,name,mode,status,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+      model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
+      rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
+      final}
+    const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
+    let source:unknown[]=[]
+    const sourceId=spec?.variantOf??spec?.retryOf,sourceRound=spec?.variantOf?1:spec?.retryRound
+    if(includeEvents&&sourceId&&sourceRound&&Number.isInteger(sourceRound)){
+      try{source=rows(path(sourceId),sourceRound)}catch{/* source may have been archived */}
+    }
+    const measurements=measure(events,source)
+    if(includeEvents&&spec?.ended&&requests.length>receipts.length){
+      events.at(-1)?.push({at:spec.ended,event:['worker_exit',status,spec.error??null]})
+    }
+    const stop=list.includes('停止.json')?json<{at:number,round:number,text:string}>(join(dir,'停止.json')):null
+    if(stop&&includeEvents){
+      events[stop.round-1]?.push({at:stop.at,event:['stop_requested']})
+      if(spec?.forced)events.at(-1)?.push({at:spec.ended,event:['forced_exit']})
+    }
+    const lastRequest=requests.at(-1)
+    const compatible=includeEvents&&!!spec&&mode==='trial'&&text!==null&&system!=null
+      &&(name==='默认'||names().includes(name))&&text===origin(name)
+      &&isDeepStrictEqual(spec.people,name==='默认'?[]:names())
+    const canVary=compatible&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,['tool','origin-link'])
+      &&uuid.test(measurements[0]?.thread??'')
+    const retryable=compatible&&['failed','stopped','interrupted'].includes(status)
+      &&!!lastRequest&&requests.length===receipts.length+1&&requests.length<=10
+      &&requests.every((_,i)=>list.includes('请求-'+String(i+1).padStart(2,'0')+'.json'))
+      &&receipts.every((_,i)=>list.includes('回执-'+String(i+1).padStart(2,'0')+'.json'))
+      &&!!heart&&heart.model===spec.model&&heart.effort===spec.effort&&heart.base===system&&lastRequest.base===system
+      &&isDeepStrictEqual(heart.parts.map(p=>p.key),lastRequest.keys)
+      &&isDeepStrictEqual(heart.parts.flatMap(p=>p.items),lastRequest.input)
+    return {measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
+  }
+  const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
+  function state(active?:Live){
+    const records=ids().map(id=>{
+      if(id!==active?.id&&summaries.has(id))return summaries.get(id)!
+      try{
+        const s=detail(id,active?.id,false).summary
+        if(id!==active?.id&&s.status==='done')summaries.set(id,s)
+        return s
+      }catch{return {id,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
+    })
+    records.sort((a,b)=>b.started-a.started)
+    const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
+    return {people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(root,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+  }
+  function variant(id:string,system:string){
+    const {summary:r,origin,measurements,canVary}=detail(id)
+    const thread=measurements[0]?.thread
+    if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
+    const {model,effort,name,timeout}=r
+    const run={model,effort,name,timeout,system,mode:'trial' as const,origin}
+    return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread})}
+  }
+  function retry(id:string){
+    const {summary:r,origin,retryable,requests,measurements}=detail(id)
+    if(!retryable||origin==null||r.system==null||!r.model||!r.effort)throw Error('无法恢复，请核对原点、名单、末次请求、心思与回执')
+    const {model,effort,name,timeout,system}=r
+    const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
+    const thread=measurements.at(-1)?.thread
+    const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system},retry)}
+  }
+  return {state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+}
+export type Store=ReturnType<typeof storage>
+export type State=ReturnType<Store['state']>
+export type Profile=ReturnType<Store['profile']>
+export type Detail=ReturnType<Store['detail']>
+

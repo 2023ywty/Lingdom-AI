@@ -1,0 +1,27 @@
+{
+  "name": "lingyu-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "vite build web --outDir ../dist --emptyOutDir",
+    "start": "node server/start.ts",
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit",
+    "test:browser": "node test/browser.ts",
+    "test:mail": "node test/mail-flow.ts"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/three": "0.187.0",
+    "playwright-core": "1.66.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
+  }
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#08151e">
+<link rel="icon" type="image/svg+xml" href="./sigil.svg">
+<title>灵域</title>
+</head>
+<body>
+<main id="map">
+  <div id="field"></div>
+  <div id="vignette"></div>
+  <header id="mast">
+    <button class="brand" data-do="home" title="返回全景"><img alt="" src="./sigil.svg"><span>灵域</span></button>
+    <nav id="navigation" aria-label="灵域"></nav>
+    <div id="account"></div>
+  </header>
+  <div id="welcome"></div>
+  <div id="corner"></div>
+  <div id="lens" aria-label="镜头"></div>
+  <section id="sheet" hidden></section>
+</main>
+<dialog id="popup" aria-labelledby="popup-title"></dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
