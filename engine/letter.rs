@@ -1,6 +1,6 @@
 //! The local service owns delivery. Identity comes from the running spirit, never from tool arguments.
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub(crate) const NAME: &str = "send_letter";
 
@@ -10,6 +10,8 @@ use crate::{
 };
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
+    label: "寄信",
+    initial: true,
     batch: false,
     enabled: |menu| !menu.people.is_empty(),
     declare: |menu| spec(&menu.people),
@@ -30,7 +32,7 @@ pub(crate) const TOOL: Tool = Tool {
                 json!({"sent":false,"error":"invalid letter arguments or recipient"}),
             ));
         }
-        let receipt = call.send.ok_or("letter service unavailable")?(call.id, args.clone())?;
+        let receipt = call.host.ok_or("letter service unavailable")?(NAME, call.id, args)?;
         match receipt["sent"].as_bool() {
             Some(true) => Ok(Effect::Append(receipt, Context::default(), false)),
             Some(false) => Ok(Effect::Failed(receipt)),
@@ -59,5 +61,3 @@ pub struct Incoming {
     pub summary: String,
     pub body: String,
 }
-
-pub(crate) type SendLetter<'a> = dyn FnMut(&str, Value) -> Result<Value, String> + 'a;

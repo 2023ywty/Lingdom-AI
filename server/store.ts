@@ -25,16 +25,24 @@ export const presets=[...defaults,...capabilities.flatMap(m=>m.efforts.map(effor
 export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
-export type Run = Model & {timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
+export type ToolMode='initial'|'deferred'|'off'
+export type ToolAccess=Record<'clock_now'|'send_letter',ToolMode>
+function accessFor(name:string,input:Partial<ToolAccess>={}):ToolAccess{
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
+    !['clock_now','send_letter'].includes(k)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
+  if(name==='默认'&&input.send_letter&&input.send_letter!=='off')throw Error('默认模板不能寄信')
+  return {clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+}
+export type Run = Model & {toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type Spec = Model & {variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+type Spec = Model & {toolAccess?:ToolAccess,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:{type?:string,text?:string,detail?:string}[],output?:string}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
 export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
-export type Request = {at:number,tools?:{registered:string[],visible:string[]},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
+export type Request = {at:number,tools?:{registered:string[],visible:string[],access?:Record<string,ToolMode>},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export const validName=(s:string)=>typeof s==='string' && s===s.trim() && /^[\p{L}\p{N}· _-]{1,64}$/u.test(s) && !/^(默认|CON|AUX|NUL|PRN|COM\d|LPT\d)$/i.test(s)
 const files=(p:string)=>readdirSync(p,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.name).sort()
@@ -155,7 +163,7 @@ export function storage(root:string,assets:string){
     if(mode==='first'&&(name==='默认'||existsSync(join(spirit(name),'思维/初念/心思.json'))))throw Error('已有初念或当前为模板，请选独立试跑')
     const timeout=input.timeout??90
     if(!Number.isInteger(timeout)||timeout<1||timeout>90)throw Error('单次推理超时须为 1 到 90 秒的整数')
-    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline)
+    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline,accessFor(name,input.toolAccess))
   }
   function receive(letter:Envelope){
     if(manual().includes(letter.to))throw Error("此灵只用于亲自收发信件")
@@ -167,7 +175,7 @@ export function storage(root:string,assets:string){
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline)
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline){
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name)){
     const dir=mode==='letter'?receiptDir(id):join(evidence,'初念-'+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
@@ -178,7 +186,7 @@ export function storage(root:string,assets:string){
     writeFileSync(join(dir,'原点.md'),text)
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
-    const spec:Spec={variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+    const spec:Spec={toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
@@ -233,7 +241,7 @@ export function storage(root:string,assets:string){
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
     const bodyAt=mode==='letter'?requests.findIndex(r=>r.keys?.includes(letterLink(id)))+1:0
-    const summary={id,name,mode,status,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const summary={id,name,mode,status,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -294,7 +302,7 @@ export function storage(root:string,assets:string){
     const thread=measurements[0]?.thread
     if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
     const {model,effort,name,timeout}=r
-    const run={model,effort,name,timeout,system,mode:'trial' as const,origin}
+    const run={model,effort,name,timeout,toolAccess:r.toolAccess,system,mode:'trial' as const,origin}
     return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread})}
   }
   function retry(id:string){
@@ -304,9 +312,16 @@ export function storage(root:string,assets:string){
     const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
-    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system},retry)}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,toolAccess:r.toolAccess},retry)}
   }
-  return {state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  function authorize(live:Live,tool:keyof ToolAccess,to?:string){
+    const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
+    if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
+       (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
+    const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
+    if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
+  }
+  return {authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

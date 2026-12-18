@@ -1,8 +1,8 @@
 //! One registry for Lite declarations and native function dispatch.
 use crate::{
-    Reply,
+    Reply, clock,
     context::{Context, Part, Snapshot},
-    letter::{self, SendLetter},
+    letter,
     mind::Archive,
     select_context::{self, Selector},
 };
@@ -17,21 +17,25 @@ use codex_tools::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+pub type Host<'a> = dyn FnMut(&str, &str, &Value) -> Result<Value, String> + 'a;
+
 pub(crate) struct Tool {
+    pub label: &'static str,
+    pub initial: bool,
     pub name: &'static str,
     pub enabled: fn(&Selector) -> bool,
     pub batch: bool,
     pub declare: fn(&Selector) -> DynamicToolFunctionSpec,
     pub run: fn(&Selector, Call<'_, '_>) -> Result<Effect, String>,
 }
-const TOOLS: &[Tool] = &[select_context::TOOL, letter::TOOL];
+const TOOLS: &[Tool] = &[select_context::TOOL, letter::TOOL, clock::TOOL];
 
 pub(crate) struct Call<'a, 'b> {
     pub id: &'a str,
     pub args: &'a Value,
     pub current: &'a Context,
     pub archive: Option<&'a Archive>,
-    pub send: Option<&'a mut SendLetter<'b>>,
+    pub host: Option<&'a mut Host<'b>>,
 }
 
 pub(crate) enum Effect {
@@ -44,10 +48,74 @@ pub fn registered() -> Vec<&'static str> {
     TOOLS.iter().map(|t| t.name).collect()
 }
 
-pub(crate) fn declaration(menu: &Selector) -> serde_json::Result<ResponseItem> {
-    let list = TOOLS
+impl Tool {
+    fn mode(&self, menu: &Selector) -> &'static str {
+        if !(self.enabled)(menu) {
+            return "off";
+        }
+        match menu.access.get(self.name).and_then(Value::as_str) {
+            Some("off") => "off",
+            Some("deferred") => "deferred",
+            Some("initial") => "initial",
+            None if self.initial => "initial",
+            None => "deferred",
+            _ => "off",
+        }
+    }
+}
+
+pub fn inventory(menu: &Selector, input: &Snapshot) -> Value {
+    let modes: serde_json::Map<String, Value> = TOOLS
         .iter()
-        .filter(|t| (t.enabled)(menu))
+        .map(|t| (t.name.into(), json!(t.mode(menu))))
+        .collect();
+    json!({"registered":registered(),"visible":visible(input.context()),"access":modes})
+}
+
+pub(crate) fn discover(
+    menu: &Selector,
+    current: &Context,
+    keys: Option<Vec<&str>>,
+) -> Result<Effect, String> {
+    let loaded = visible(current);
+    let mut additions = Context::default();
+    let receipt = if let Some(keys) = keys {
+        let mut added = Vec::new();
+        for key in keys {
+            let t = TOOLS
+                .iter()
+                .find(|t| t.name == key && t.mode(menu) != "off")
+                .ok_or("tool unavailable")?;
+            if loaded.contains(&key) || added.contains(&key) {
+                continue;
+            }
+            let item = encode(menu, std::iter::once(t)).map_err(|e| e.to_string())?;
+            additions
+                .parts
+                .insert(format!("tool/{key}"), Part::new(key, [item]));
+            added.push(key);
+        }
+        json!({"loaded":added})
+    } else {
+        let catalog: serde_json::Map<String, Value> = TOOLS
+            .iter()
+            .filter(|t| t.mode(menu) != "off")
+            .map(|t| (t.name.into(), json!(t.label)))
+            .collect();
+        json!({"available":catalog,"loaded":loaded})
+    };
+    Ok(Effect::Append(receipt, additions, false))
+}
+
+pub(crate) fn declaration(menu: &Selector) -> serde_json::Result<ResponseItem> {
+    encode(menu, TOOLS.iter().filter(|t| t.mode(menu) == "initial"))
+}
+
+fn encode<'a>(
+    menu: &Selector,
+    tools: impl Iterator<Item = &'a Tool>,
+) -> serde_json::Result<ResponseItem> {
+    let list = tools
         .map(|t| {
             let spec = (t.declare)(menu);
             debug_assert_eq!(spec.name, t.name);
@@ -62,9 +130,9 @@ pub(crate) fn declaration(menu: &Selector) -> serde_json::Result<ResponseItem> {
 }
 
 // Read the actual snapshot, including restored declarations, independently of today's registry.
-pub fn visible(input: &Snapshot) -> Vec<&str> {
+fn visible(input: &Context) -> Vec<&str> {
     let mut names = Vec::new();
-    for entry in input.context().entries() {
+    for entry in input.entries() {
         if let ResponseItem::AdditionalTools { tools, .. } = entry.item {
             for group in tools
                 .iter()
@@ -164,7 +232,7 @@ pub(crate) fn dispatch(
     fixed: &Snapshot,
     reply: &Reply,
     archive: Option<&Archive>,
-    mut send: Option<&mut SendLetter<'_>>,
+    mut host: Option<&mut Host<'_>>,
     observe: &mut dyn FnMut(Value) -> Result<(), String>,
 ) -> Result<Option<(Snapshot, bool)>, String> {
     let calls: Vec<_> = reply
@@ -200,7 +268,7 @@ pub(crate) fn dispatch(
             return Err("empty or reused call ID".into());
         }
     }
-    let declared = visible(fixed);
+    let declared = visible(fixed.context());
     let mut plan = Composition {
         next: fixed.context().clone(),
         exchange_at: fixed.context().parts.len(),
@@ -210,8 +278,15 @@ pub(crate) fn dispatch(
     for &(id, name, item) in &calls {
         let parsed = TOOLS
             .iter()
-            .find(|t| t.name == name && (t.enabled)(menu) && declared.contains(&t.name))
-            .ok_or_else(|| "tool unavailable".to_owned())
+            .find(|t| t.name == name)
+            .ok_or_else(|| "unknown tool".to_owned())
+            .and_then(|t| match t.mode(menu) {
+                "off" => Err("tool disabled for this action".to_owned()),
+                _ if !declared.contains(&t.name) => {
+                    Err("tool not loaded in this request".to_owned())
+                }
+                _ => Ok(t),
+            })
             .and_then(|t| arguments(item, t.name).map(|args| (t, args)));
         let receipt = match parsed {
             Err(error) => {
@@ -231,7 +306,7 @@ pub(crate) fn dispatch(
                         args,
                         current: &plan.next,
                         archive,
-                        send: send.as_deref_mut(),
+                        host: host.as_deref_mut(),
                     };
                     if batch {
                         observe(json!(["tool_step", id, name, i]))?;

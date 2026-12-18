@@ -82,6 +82,9 @@ function show(view:Page){
     const timeout=el<HTMLInputElement>('timeout')
     timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
     preset.onchange=()=>{a.preset=Number(preset.value)}
+    for(const field of sheet.querySelectorAll<HTMLSelectElement>('select[data-tool]')){
+      field.onchange=()=>{a.toolAccess={...a.toolAccess,[field.dataset.tool!]:field.value}}
+    }
     const mode=el<HTMLSelectElement>('mode')
     function hint(){
       el('modeHint').textContent=a.mode==='trial'?'独立试跑会从空白初念开始，记录单独保存。':'心思和每次思考将写入这个灵的初念。'
@@ -137,7 +140,7 @@ async function run(){
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
-    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,timeout:a.timeout,mode:a.mode,...state.presets[a.preset]})
+    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,timeout:a.timeout,toolAccess:a.toolAccess,mode:a.mode,...state.presets[a.preset]})
     await inspect(id)
   }finally{busy=false}
 }
@@ -150,6 +153,7 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'clock':notify('服务器 UTC · '+await act({op:'clock_now'}));return
     case 'compose':compose(state,p.name,()=>select(p.name,'mail'));return
     case 'systems':{
       const current=await sync()
@@ -208,7 +212,7 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      drafts.set(p.name,{preset,timeout:r.timeout,mode:'trial',system:r.system})
+      drafts.set(p.name,{preset,timeout:r.timeout,toolAccess:r.toolAccess,mode:'trial',system:r.system})
       show('launch')
       notify(d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return

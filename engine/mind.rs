@@ -87,6 +87,15 @@ impl Thinking {
         people: Vec<String>,
         incoming: Option<crate::letter::Incoming>,
     ) -> Result<Self, String> {
+        Self::open_with_access(dir, people, incoming, Value::Null)
+    }
+
+    pub fn open_with_access(
+        dir: &Path,
+        people: Vec<String>,
+        incoming: Option<crate::letter::Incoming>,
+        access: Value,
+    ) -> Result<Self, String> {
         let dir = dir.canonicalize().map_err(|e| e.to_string())?;
         let root = dir
             .parent()
@@ -95,6 +104,7 @@ impl Thinking {
         let text = fs::read_to_string(root.join("原点.md")).map_err(|e| e.to_string())?;
         let mut menu = Selector::default();
         menu.people = people;
+        menu.access = access;
         menu.offer("原点.md", "原点", Part::text("原点.md", "user", text))?;
         if let Some(letter) = incoming {
             menu.incoming(letter)?;
@@ -123,19 +133,19 @@ impl Thinking {
         &self.archive.0
     }
     pub fn apply(&self, reply: &Reply) -> Result<Option<Self>, String> {
-        self.apply_with_sender(reply, None)
+        self.apply_with_host(reply, None)
     }
-    pub fn apply_with_sender(
+    pub fn apply_with_host(
         &self,
         reply: &Reply,
-        send: Option<&mut crate::letter::SendLetter<'_>>,
+        host: Option<&mut crate::tools::Host<'_>>,
     ) -> Result<Option<Self>, String> {
-        self.dispatch(reply, send, &mut |_| Ok(()))
+        self.dispatch(reply, host, &mut |_| Ok(()))
     }
     pub fn dispatch(
         &self,
         reply: &Reply,
-        send: Option<&mut crate::letter::SendLetter<'_>>,
+        host: Option<&mut crate::tools::Host<'_>>,
         observe: &mut dyn FnMut(Value) -> Result<(), String>,
     ) -> Result<Option<Self>, String> {
         let Some((current, branch)) = crate::tools::dispatch(
@@ -143,7 +153,7 @@ impl Thinking {
             &self.current,
             reply,
             Some(&self.archive),
-            send,
+            host,
             observe,
         )?
         else {

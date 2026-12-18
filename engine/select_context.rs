@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 const NAME: &str = "select_context";
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
+    label: "构思",
+    initial: true,
     batch: true,
     enabled: |_| true,
     declare: Selector::spec,
@@ -25,6 +27,7 @@ const SKILL: &str = include_str!("../.agents/skills/select-context/SKILL.md");
 pub struct Selector {
     available: Context,
     pub(crate) people: Vec<String>,
+    pub(crate) access: Value,
     labels: serde_json::Map<String, Value>,
 }
 
@@ -33,6 +36,7 @@ impl Default for Selector {
         let mut menu = Self {
             available: Context::default(),
             people: Vec::new(),
+            access: Value::Null,
             labels: serde_json::Map::new(),
         };
         menu.register(
@@ -48,6 +52,7 @@ impl Selector {
     pub fn offer(&mut self, key: &str, label: &str, part: Part) -> Result<(), String> {
         if matches!(key, "" | "tool" | "origin-link" | "letter-link")
             || key.starts_with("call/")
+            || key.starts_with("tool/")
             || self.available.parts.contains_key(key)
         {
             return Err(format!("empty or repeated catalog key {key:?}"));
@@ -88,7 +93,7 @@ impl Selector {
             .trim();
 
         let mut schema = json!({"type":"object","properties":{
-                "op":{"type":"string","enum":["inspect","set","append","compare","restore","branch"]},
+                "op":{"type":"string","enum":["inspect","set","append","compare","restore","branch","tools"]},
                 "keys":{"type":"array","items":{"type":"string"}}
             },"additionalProperties":false});
         schema["properties"]["batch"] = json!({"type":"array","minItems":1,"items":schema});
@@ -156,6 +161,13 @@ impl Selector {
         };
         let history = || archive.ok_or("missing thinking directory".to_string());
         let saved = || history()?.load();
+        if op == "tools" {
+            return tools::discover(
+                self,
+                current,
+                args.get("keys").map(|_| Self::keys(args)).transpose()?,
+            );
+        }
         if args.get("keys").is_some() && !matches!(op, "set" | "append") {
             return Err("unexpected composition parameter".into());
         }
@@ -163,22 +175,36 @@ impl Selector {
         let receipt = match op {
             "set" | "append" => {
                 let keys = Self::keys(args)?;
+                let mut next = Context::default();
+                for (key, p) in &current.parts {
+                    if key == "tool" || key.starts_with("tool/") {
+                        next.parts.insert(key.clone(), p.clone());
+                    }
+                }
+                if !next.parts.contains_key("tool") {
+                    next = self.frame()?;
+                }
+                let declarations = next.parts.len();
                 if keys.is_empty() {
-                    return Ok(Effect::Replace(self.initial()?));
+                    next.parts
+                        .extend(self.available.select(&["origin-link"])?.parts);
+                    return Ok(Effect::Replace(next.snapshot()));
                 }
                 if op == "set" {
                     let mut pool = self.available.clone();
                     for (k, p) in &current.parts {
                         pool.parts.insert(k.clone(), p.clone());
                     }
-                    let mut next = self.frame()?;
+
                     for (k, p) in pool.select(&keys)?.parts {
-                        if k != "tool" {
+                        if k != "tool" && !k.starts_with("tool/") {
                             next.parts.insert(k, p);
                         }
                     }
-                    if next.parts.len() == 1 {
-                        return Ok(Effect::Replace(self.initial()?));
+                    if next.parts.len() == declarations {
+                        next.parts
+                            .extend(self.available.select(&["origin-link"])?.parts);
+                        return Ok(Effect::Replace(next.snapshot()));
                     }
                     return Ok(Effect::Replace(next.snapshot()));
                 }

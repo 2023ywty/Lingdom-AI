@@ -25,7 +25,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch'][runs++]}
+    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -221,7 +221,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter'],visible:['select_context','send_letter']})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -237,6 +238,22 @@ try{
   assert.deepEqual(events.filter(e=>e[0]==='tool_step_end').map(e=>[e[3],e[4]]),[[0,true],[1,false],[2,true]])
   assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===batchId).map(l=>l.id),[results[3].id])
   console.log('同一响应 6 个调用，5 个进入处理，1 个未执行，按编号返回 6 份结果。批内 3 步有 2 步成功。成功投递 1 次。')
+  const found=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+    toolAccess:{send_letter:'deferred',clock_now:'off'}})
+  for(let i=0;i<150&&control.active();i++)await pause(50)
+  const discovered=store.detail(found)
+  assert.equal(discovered.summary.status,'done',discovered.summary.error)
+  const [unloaded,after]=discovered.requests
+  assert.deepEqual(unloaded.tools?.visible,['select_context'])
+  assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
+  assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
+  const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(i.output!))
+  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['select_context','send_letter'])
+  assert.ok(outputs2[1].error)
+  assert.deepEqual(outputs2[2].loaded,['send_letter'])
+  assert.match(outputs2[3].error,/not loaded/)
+  assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===found).map(l=>l.source),[{run:found,call:'delivered'}])
+  console.log('按需寄信保留原前缀，关闭的时钟不入目录，同轮提前使用寄信被拒，下一轮投递一次。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{

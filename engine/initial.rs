@@ -48,6 +48,7 @@ pub struct Initial {
     dir: PathBuf,
     prompt: String,
     people: Vec<String>,
+    access: Value,
     letter: Option<Incoming>,
 }
 
@@ -78,6 +79,7 @@ impl Initial {
         let mut variant = false;
         let mut timeout_secs = 90;
         let mut people = vec![];
+        let mut access = Value::Null;
         let mut letter = None;
         let (path, dir, prompt) = if args[0] == "--workbench" {
             let key = &args[1];
@@ -94,6 +96,7 @@ impl Initial {
                 &fs::read(path.join("行动.json")).map_err(|_| "missing action")?,
             )
             .map_err(|_| "invalid action")?;
+            access = spec["toolAccess"].clone();
             timeout_secs = spec["timeout"].as_u64().unwrap_or(90);
             if !(1..=90).contains(&timeout_secs) {
                 return Err("invalid timeout");
@@ -180,6 +183,7 @@ impl Initial {
             dir,
             prompt,
             people,
+            access,
             letter,
         })
     }
@@ -192,7 +196,7 @@ impl Initial {
         telemetry: &SessionTelemetry,
         meta: &CodexResponsesMetadata,
     ) -> Result<()> {
-        let mut mind = Thinking::open_with_letters(&self.dir, self.people, self.letter)
+        let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, self.access)
             .map_err(|_| "open thought")?;
         let mut session = client.new_session();
         let mut seen = std::collections::HashSet::new();
@@ -213,7 +217,7 @@ impl Initial {
                 "timeout_seconds":self.timeout_secs,"stage":"before_core","lite":info.use_responses_lite,"context_window":info.context_window,
                 "modalities":info.input_modalities,"summary":preview.summary,"service_tier":preview.service_tier,
                 "thought":mind.path().file_name().unwrap().to_string_lossy(),
-                "tools":{"registered":lingyu_step::tools::registered(),"visible":lingyu_step::tools::visible(action.input())},
+                "tools":lingyu_step::tools::inventory(&mind.menu, action.input()),
                 "keys":action.input().context().parts.keys().collect::<Vec<_>>(),
                 "parts":action.input().context().parts.iter().map(|(key,p)|
                     json!({"key":key,"source":p.source,"count":p.items.len()})).collect::<Vec<_>>(),
@@ -310,7 +314,7 @@ impl Initial {
                 return Err("incomplete response");
             }
             if stop.exists() { return Err("stopped before tools"); }
-            let result = mind.dispatch(&reply, Some(&mut send_letter), &mut |event| {
+            let result = mind.dispatch(&reply, Some(&mut host_tool), &mut |event| {
                 if (event[0] == "tool_begin" || event[0] == "tool_step") && stop.exists() {
                     record(json!(["tool_rejected",event[1],"stopped",event[2]]));
                     return Err("stopped before tool".into());
@@ -370,18 +374,18 @@ fn read_letter(id: &str, recipient: &str, in_system: bool) -> Result<Incoming> {
     })
 }
 
-fn send_letter(call: &str, args: Value) -> std::result::Result<Value, String> {
+fn host_tool(tool: &str, call: &str, args: &Value) -> std::result::Result<Value, String> {
     use std::io::{self, Write};
-    println!("send_letter={}", json!({"call":call,"args":args}));
+    println!("tool={}", json!({"tool":tool,"call":call,"args":args}));
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut reply = String::new();
     io::stdin()
         .read_line(&mut reply)
         .map_err(|e| e.to_string())?;
     let ack: Value =
-        serde_json::from_str(&reply).map_err(|_| "missing delivery receipt".to_owned())?;
-    if ack["call"] != call {
-        return Err("wrong delivery receipt".into());
+        serde_json::from_str(&reply).map_err(|_| "missing tool receipt".to_owned())?;
+    if ack["call"] != call || ack["tool"] != tool {
+        return Err("wrong tool receipt".into());
     }
     Ok(ack["result"].clone())
 }

@@ -167,13 +167,15 @@ test('trial tool and web send together, each gets a new thought, reply waits one
   const calls:string[][]=[]
   const reply=(to:string)=>`
     const args=${JSON.stringify({...example,from:'伪造',to})}
-    console.log('send_letter='+JSON.stringify({args,call:'test-call'}))
+    console.log('request=1');console.log('tool='+JSON.stringify({tool:'send_letter',args,call:'test-call'}))
     process.stdin.once('data',data=>{
       const ack=JSON.parse(data.toString())
       process.exit(ack.call==='test-call'&&ack.result.sent&&ack.result.to===args.to&&ack.result.link?0:1)
     })`
   const worker=(_core:string,args:string[])=>{
     calls.push(args)
+    const folder=join(evidence,(calls.length===1?'初念-':'收信-')+args[1])
+    if(calls.length<=2)writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['send_letter']},thought:calls.length===1?'初念':args[1],input:[]}))
     const code=calls.length===1?reply('乙'):calls.length===2?reply(name):'console.log("request=1")'
     return spawn(process.execPath,['-e',code],{windowsHide:true,stdio:['pipe','pipe','pipe'] as const})
   }
@@ -315,4 +317,23 @@ test('试跑记录单次推理超时并拒绝越界值',t=>{
   for(const timeout of [0,91,1.5])assert.throws(()=>store.prepare({...input,timeout}),/超时/)
   const id=store.prepare({...input,timeout:12})
   assert.equal(store.detail(id,id).summary.timeout,12)
+})
+
+test('本次工具设置校验，服务再次核对行动权限、声明和名单',t=>{
+  const {store,name,input,act,evidence}=sample(t)
+  assert.match(act({op:'clock_now'}),/T.*Z$/)
+  assert.throws(()=>store.prepare({...input,toolAccess:{clock_now:'wrong' as 'off'}}),/工具设置/)
+  assert.throws(()=>store.prepare({...input,name:'默认',origin:store.profile('默认').origin,toolAccess:{send_letter:'initial'}}),/不能寄信/)
+  const id=store.prepare({...input,toolAccess:{send_letter:'deferred',clock_now:'off'}})
+  const live={id,name,round:1,mode:input.mode,text:'',stopping:false}
+  const stamp=(visible:string[])=>writeFileSync(join(evidence,'初念-'+id,'请求-01.json'),JSON.stringify({tools:{visible}}))
+  stamp(['clock_now'])
+  assert.throws(()=>store.authorize(live,'clock_now'),/无权/)
+  assert.throws(()=>store.authorize(live,'send_letter',name),/没有声明/)
+  stamp(['send_letter'])
+  assert.throws(()=>store.authorize(live,'send_letter','未知'),/无权/)
+  store.authorize(live,'send_letter',name)
+  assert.throws(()=>store.authorize({...live,stopping:true},'send_letter',name),/无权/)
+  store.finish(id,'done')
+  assert.throws(()=>store.authorize(live,'send_letter',name),/无权/)
 })

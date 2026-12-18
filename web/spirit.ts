@@ -1,4 +1,4 @@
-import type {Profile,State} from '../server/store.ts'
+import type {Profile,State,ToolAccess} from '../server/store.ts'
 import {area,btn,esc,help,item,modal,opt,sep} from './ui'
 import {icon} from './marks'
 import {fold,model,pre,prose} from './records'
@@ -46,8 +46,13 @@ export function origin(p:Profile){
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }
-export type Draft={timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export type Draft={toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
 export function launch(p:Profile,state:State,draft:Draft){
+  const choice=(name:keyof ToolAccess,title:string,initial:string)=>{
+    const mode=draft.toolAccess?.[name]??initial
+    return '<label>'+title+' · '+name+'<select data-tool="'+name+'">'+
+      opt('initial','起始加载',mode==='initial')+opt('deferred','按需加载',mode==='deferred')+opt('off','关闭',mode==='off')+'</select></label>'
+  }
   const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='初念'&&m.heart)
   if(!fresh)draft.mode='trial'
   const modes=fresh?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first','写入本体的初念',draft.mode==='first')}</select></label>`:''
@@ -59,7 +64,11 @@ export function launch(p:Profile,state:State,draft:Draft){
     <label>单次推理超时（秒）<input type="number" min="1" max="90" step="1" id="timeout" value="${draft.timeout??90}"></label>
     ${help('整次行动仍有 90 秒上限。超时后停止，不自动重试。')}
     ${modes}<div class="hint" id="modeHint"></div>
-    ${p.name==='默认'?'':help('独立试跑也会真实寄信。收件灵会在下个批次自动思考，使用本机订阅。')}${sep}
+    ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
+      choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+
+      (p.name==='默认'?help('默认模板不能寄信。'):choice('send_letter','寄信','initial')))}
+
+    ${p.name==='默认'?'':help('允许寄信时，独立试跑也会真实投递。自动收信会使用本机订阅。')}${sep}
     <div class="line"><strong>初念中的材料</strong>${btn('raw','查看原点','under','eye')}</div>
     <pre>[原点](原点.md)</pre>
     ${fold('构思 · 工具说明',pre(state.skill))}

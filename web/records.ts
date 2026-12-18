@@ -65,9 +65,12 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[]){
   const events=rows.map(r=>r.event).filter(Array.isArray)
   const started=events.filter(e=>e[0]==='tool_begin')
   const list=(names:string[])=>names.join('、')||'无'
-  const {registered,visible}=req.tools
+  const {registered,visible,access}=req.tools
+  const modes=access?Object.entries(access).map(([name,mode])=>name+' · '+(
+    mode==='off'?'本次关闭':mode==='initial'?'起始加载':visible.includes(name)?'按需已加载':'可按需加载'
+  )):[]
   return fold('工具 · 声明 '+visible.length+' 项 · 已调用 '+started.length+' 次',
-    meta('已注册 · '+list(registered))+meta('调用前声明 · '+list(visible))+
+    meta('已注册 · '+list(registered))+modes.map(meta).join('')+meta('调用前声明 · '+list(visible))+
     (calls?.length?calls.map(call=>{
       const id=call.call_id
       const matches=events.filter(e=>e[1]===id)

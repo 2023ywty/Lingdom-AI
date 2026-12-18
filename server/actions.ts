@@ -10,6 +10,7 @@ export type Command=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
   | {op:'stop',id:string}
+  | {op:'clock_now'}
   | {op:'retry',id:string}
   | {op:'variant',id:string,system:string}
   | ({op:'send_letter',name:string}&Letter)
@@ -23,6 +24,7 @@ function launch(core:string,args:string[]){
 export function actions(store:Store,core:string,workerFactory=launch,now=Date.now){
   let job:{live:Live,stop:()=>void,done:Promise<void>}|undefined
   let timer:NodeJS.Timeout|undefined,closing=false
+  const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
     return store.mail.send(name,args,source,now())
   }
@@ -57,16 +59,23 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       if(line.startsWith('delta=')){
         try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
       }
-      if(line.startsWith('send_letter=')&&!live.stopping){
-        let call='',result
+      if(line.startsWith('tool=')){
+        let call='',tool='',result
         try{
-          const request=JSON.parse(line.slice('send_letter='.length))
-          if(typeof request.call!=='string'||!request.call)throw Error('缺少寄信调用编号')
+          const request=JSON.parse(line.slice(5))
+          if(typeof request.call!=='string'||!request.call)throw Error('缺少工具调用编号')
           call=request.call
-          const letter=send(name,request.args,{run:id,call})
-          result={sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due}
-        }catch(e){result={sent:false,error:e instanceof Error?e.message:'寄信失败'}}
-        worker.stdin.write(JSON.stringify({call,result})+'\n')
+          tool=request.tool
+          if(tool==='clock_now'){
+            store.authorize(live,tool)
+            result={utc:clock()}
+          }else if(tool==='send_letter'){
+            store.authorize(live,tool,request.args.to)
+            const letter=send(name,request.args,{run:id,call})
+            result={sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due}
+          }else throw Error('未知工具')
+        }catch(e){result={...(tool==='send_letter'?{sent:false}:{}),error:e instanceof Error?e.message:'工具执行失败'}}
+        worker.stdin.write(JSON.stringify({tool,call,result})+'\n')
       }
       if(line==='repeated input')status='repeated'
       if(line==='10 calls reached')status='limited'
@@ -112,6 +121,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(input.op==='variant')return start(store.variant(input.id,input.system))
         if(input.op==='retry')return start(store.retry(input.id))
         return start({...input,id:store.prepare({...input,system:input.system??store.systemFor('被唤醒')})})
+      case 'clock_now':return clock()
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
       case 'stop':
