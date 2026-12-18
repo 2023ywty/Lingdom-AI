@@ -6,7 +6,7 @@ import {act,detail,enter,pair,spirit,sync} from './client'
 import {create,edit,images,launch,origin,type Draft} from './spirit'
 import {mailbox,openLetter,refreshLetter,compose,configure} from './mail'
 import {list,pre,report,showMinds} from './records'
-import type {State,Profile,Detail} from '../server/store.ts'
+import type {State,Profile,Detail,HostTool} from '../server/store.ts'
 
 let map:ReturnType<typeof import('./map').worldMap>|undefined
 const sheet=el('sheet'),popup=el<HTMLDialogElement>('popup')
@@ -29,7 +29,7 @@ function header(){
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
   el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))
   const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
+  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
     <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
 }
@@ -83,7 +83,7 @@ function show(view:Page){
     timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
     preset.onchange=()=>{a.preset=Number(preset.value)}
     for(const field of sheet.querySelectorAll<HTMLSelectElement>('select[data-tool]')){
-      const name=field.dataset.tool as 'clock_now'|'send_letter'
+      const name=field.dataset.tool as HostTool
       const confirm=sheet.querySelector<HTMLInputElement>('[data-confirm="'+name+'"]')!
       confirm.onchange=()=>{
         const selected=new Set(a.confirmTools)
@@ -213,6 +213,13 @@ async function doAction(op:string,id:string){
       try{await inspect(await act({op:'retry',id}))}finally{busy=false}
       return
     case 'run':return run()
+    case 'answer':case 'skip':{
+      const live=state.active
+      if(!live||live.pending?.token!==id)throw Error('这次输入已结束')
+      const text=op==='answer'?el<HTMLTextAreaElement>('toolInput').value:null
+      await act({op:'input',id:live.id,token:id,text})
+      return inspect(live.id)
+    }
     case 'allow':case 'deny':{
       const live=state.active
       if(!live||live.pending?.token!==id)throw Error('这次确认已结束')
@@ -257,7 +264,8 @@ async function refresh(){
     const changed=systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
     if(!online){online=true;header()}
     if(!changed)return
-    if(s.active?.pending&&s.active.pending.token===state.active?.pending?.token&&!mailChanged&&!systemChanged)return
+    const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
+    if(sameWait&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
     const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
@@ -270,7 +278,10 @@ async function refresh(){
     refreshLetter(state)
     if(record)d=record
     if(record||page==='mail'||page==='records'||page==='launch'&&(toggle||systemChanged)||page==='origin'&&toggle){
+      const draft=sameWait&&el<HTMLTextAreaElement>('toolInput')
       show(page)
+      const field=el<HTMLTextAreaElement>('toolInput')
+      if(draft&&field)field.value=draft.value
       sheet.querySelectorAll('details').forEach((x,i)=>x.open=folds[i]??false)
       el('body').scrollTop=scroll
     }else header()

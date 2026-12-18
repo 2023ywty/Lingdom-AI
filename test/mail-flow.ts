@@ -25,7 +25,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm'][runs++]}
+    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -221,8 +221,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -292,6 +292,40 @@ try{
     }
   }
   console.log('独立时钟和心思对照并行分发，模型回执有序。寄信逐次确认、刷新后拒绝、停止及过期凭据检查通过。')
+  for(const decision of ['answer','skip','stop']){
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      toolAccess:{request_input:'initial'}})
+    for(let i=0;i<100&&!control.active()?.pending;i++)await pause(30)
+    const token=control.active()?.pending?.token
+    assert.ok(token,JSON.stringify(store.detail(id).summary))
+    assert.throws(()=>control.act({op:'decide',id,token,allow:true}))
+    assert.throws(()=>control.act({op:'input',id,token,text:' '}))
+    assert.throws(()=>control.act({op:'input',id:id+'x',token,text:'x'}))
+    assert.throws(()=>control.act({op:'input',id,token:token+'x',text:'x'}))
+    await page.reload()
+    await page.locator('#toolInput').waitFor()
+    assert.match(await page.locator('.approval').innerText(),/<b>颜色<\/b>/)
+    const text='  青\n<b>绿</b>  '
+    if(decision==='answer'){
+      await page.locator('#toolInput').fill(text)
+      await pause(850)
+      assert.equal(await page.locator('#toolInput').inputValue(),text)
+    }
+    await page.locator('[data-do='+decision+']').first().click()
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    assert.throws(()=>control.act({op:'input',id,token,text}))
+    const d=store.detail(id)
+    assert.equal(d.summary.status,decision==='stop'?'stopped':'done',d.summary.error)
+    const log=d.events[0].map(e=>(e as {event:unknown[]}).event)
+    assert.deepEqual(log.filter(e=>e[0]==='input').map(e=>e[3]),['waiting',decision==='answer'?'answered':decision==='skip'?'skipped':'cancelled'])
+    if(decision==='stop')assert.equal(d.requests.length,1)
+    else{
+      const item=d.requests[1].input.at(-1)!
+      assert.equal(item.call_id,'question')
+      assert.deepEqual(JSON.parse(item.output!),decision==='answer'?{text}:{error:'已跳过本次问题'})
+    }
+  }
+  console.log('刷新后输入、多行原文、跳过、停止与过期标识通过。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{

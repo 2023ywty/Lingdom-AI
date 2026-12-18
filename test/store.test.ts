@@ -8,6 +8,8 @@ import {nextBatch} from '../server/letters.ts'
 import {root,runtime,ticket,valid} from '../server/entry.ts'
 import {storage,validName,presets,type Run} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
+import {task} from '../server/task.ts'
+import {createInterface} from 'node:readline'
 import {execution} from '../server/execution.ts'
 import type {Live} from '../server/store.ts'
 
@@ -376,4 +378,78 @@ test('确认只放行原调用，批准时重查权限，超时取消等待',asy
   assert.equal(reads,1)
   assert.equal(replies.length,3)
   assert.match(readFileSync(join(folder,'授权.jsonl'),'utf8'),/expired/)
+})
+
+test('persistent pipe accepts two writes or stops while waiting for the second', {timeout:8000},async t=>{
+  for(const cancel of [false,true]){
+    const child=spawn(process.execPath,['-e',
+      "let n=0;require('node:readline').createInterface({input:process.stdin}).on('line',s=>{console.log(++n+':'+s);if(n===2)process.stdin.destroy()})"
+    ],{windowsHide:true,stdio:'pipe'})
+    const closed=new Promise(resolve=>child.once('close',resolve))
+    t.after(()=>{child.kill()})
+    const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]()
+    const prompts:string[]=[]
+    const job=task(async({signal,ask})=>{
+      signal.addEventListener('abort',()=>child.kill(),{once:true})
+      const rows:string[]=[]
+      for(const label of ['a','b']){
+        child.stdin.write(await ask(label)+'\n')
+        const row=await lines.next()
+        assert.ok(!row.done)
+        rows.push(row.value)
+      }
+      return rows
+    },q=>prompts.push(q))
+    assert.deepEqual(prompts,['a'])
+    job.input('青')
+    assert.throws(()=>job.input('duplicate'))
+    for(let i=0;i<200&&prompts.length===1;i++)await pause(10)
+    assert.deepEqual(prompts,['a','b'])
+    if(cancel){
+      job.cancel(Error('cancelled'))
+      await assert.rejects(job.done,/cancelled/)
+    }else{
+      job.input('蓝')
+      assert.deepEqual(await job.done,['1:青','2:蓝'])
+    }
+    await closed
+    assert.throws(()=>job.input('late'))
+  }
+})
+
+test('programmatic calls and Core share authorization, input, timeouts and close',async t=>{
+  const {store,input,evidence,name}=sample(t)
+  const id=store.prepare({...input,confirmTools:['request_input'],toolAccess:{request_input:'initial',clock_now:'off'}})
+  const folder=join(evidence,'初念-'+id)
+  const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
+  const ack:unknown[]=[]
+  const reply=(r:unknown)=>ack.push(r)
+  const env=execution(store,live,()=>'',()=>{throw Error('unexpected mail')},reply,()=>{ack.push('stop');env.cancel()})
+  const send={tool:'request_input' as const,args:{question:'颜色'},call:'first'}
+  writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['request_input','clock_now']}}))
+  env.invoke({call:'off',tool:'clock_now',args:{}},reply)
+  assert.match(JSON.stringify(ack.pop()),/无权/)
+  env.invoke(send,reply)
+  const token=live.pending!.token
+  assert.throws(()=>env.input(token,'x'))
+  env.decide(token,true)
+  assert.throws(()=>env.input(token,'x'))
+  const next=live.pending!.token
+  env.input(next,'蓝')
+  assert.throws(()=>env.input(next,'重复'))
+  await pause(5)
+  assert.deepEqual(ack,[{call:'first',tool:'request_input',result:{text:'蓝'}}])
+  env.request(JSON.stringify({...send,call:'second'}))
+  env.decide(live.pending!.token,true)
+  env.close()
+  await pause(5)
+  assert.equal(ack.length,1)
+  assert.equal(live.pending,undefined)
+  const file=join(folder,'行动.json')
+  writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,'utf8')),confirmTools:[],started:Date.now()-91000}))
+  env.request(JSON.stringify({...send,call:'late'}))
+  await pause(15)
+  assert.equal(ack[1],'stop')
+  assert.equal(ack.length,3)
+  assert.match(readFileSync(join(folder,'交互.jsonl'),'utf8'),/expired/)
 })

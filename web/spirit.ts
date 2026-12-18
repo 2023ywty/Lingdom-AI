@@ -66,6 +66,7 @@ export function launch(p:Profile,state:State,draft:Draft){
     ${help('整次行动仍有 90 秒上限。超时后停止，不自动重试。')}
     ${modes}<div class="hint" id="modeHint"></div>
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
+      choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本次行动的 90 秒。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+
       (p.name==='默认'?help('默认模板不能寄信。'):choice('send_letter','寄信','initial')))}
 

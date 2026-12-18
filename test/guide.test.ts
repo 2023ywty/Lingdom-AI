@@ -21,7 +21,7 @@ test('使用说明中的请求路径与操作表覆盖本机服务',()=>{
 
 test('说明里的模型工具与构思技能覆盖本机声明',()=>{
   const selector=read('engine/select_context.rs')
-  const tools=names(selector+read('engine/letter.rs')+read('engine/clock.rs'),/const NAME: &str = "([a-z_]+)";/g)
+  const tools=names(selector+read('engine/letter.rs')+read('engine/clock.rs')+read('engine/input.rs'),/const NAME: &str = "([a-z_]+)";/g)
   assert.deepEqual(tools,names(guide.split('## 运行')[0],/^\| `([a-z_]+)` \|/gm))
   const values=selector.match(/"enum"\s*:\s*(\[[^\]]+\])/)?.[1]
   assert.ok(values)

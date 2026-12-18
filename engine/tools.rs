@@ -34,7 +34,12 @@ pub(crate) struct Tool {
     pub declare: fn(&Selector) -> DynamicToolFunctionSpec,
     pub run: fn(&Selector, Call<'_, '_>) -> Result<Effect, String>,
 }
-pub(crate) const TOOLS: &[Tool] = &[select_context::TOOL, letter::TOOL, clock::TOOL];
+pub(crate) const TOOLS: &[Tool] = &[
+    select_context::TOOL,
+    letter::TOOL,
+    clock::TOOL,
+    crate::input::TOOL,
+];
 
 pub(crate) struct Call<'a, 'b> {
     pub id: &'a str,

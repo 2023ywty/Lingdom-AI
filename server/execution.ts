@@ -1,35 +1,79 @@
+import {task,type Handler} from './task.ts'
 import {randomUUID} from 'node:crypto'
 import type {Live,Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
 export function execution(store:Store,live:Live,clock:()=>string,
   send:(name:string,args:Letter,source:Source)=>Envelope,reply:(ack:unknown)=>void,stop:()=>void){
   let finish:((state:Decision)=>void)|undefined
+  let submit:((text:string|null)=>void)|undefined
   function request(line:string){
     let r:Request
     try{
       r=JSON.parse(line)
-      if(!r?.call||typeof r.call!=='string'||!['clock_now','send_letter'].includes(r.tool))throw Error()
     }catch{return reply({error:'无效的工具请求'})}
-    const {call,tool,args}=r
-    const answer=(result:unknown)=>reply({call,tool,result})
+    invoke(r,reply)
+  }
+  // Programmatic callers use the same declaration, actor and per-call checks as worker RPC.
+  function invoke(r:Request,receive:(ack:unknown)=>void){
+    if(typeof r?.call!=='string'||!r.call.trim()||!['clock_now','send_letter','request_input'].includes(r.tool))
+      return receive({error:'无效的工具请求'})
+    const {call,tool,args}=structuredClone(r)
+    const answer=(result:unknown)=>receive({call,tool,result})
     const fail=(e:unknown)=>answer({...(tool==='send_letter'?{sent:false}:{}),error:e instanceof Error?e.message:String(e)})
-    const check=()=>store.authorize(live,tool,args.to)
-    function execute(){
+    const check=()=>store.authorize(live,tool,tool==='send_letter'?args.to:undefined)
+    function runTask(handler:Handler<unknown>,expires:number){
+      let settled=false
+      const job=task(handler,question=>{
+        const p={call,tool,args,token:randomUUID(),expires,question}
+        store.toolEvent(live,p,'waiting')
+        live.pending=p
+      })
+      const timer=setTimeout(expire,Math.max(0,expires-Date.now()))
+      function clear(){
+        settled=true
+        clearTimeout(timer)
+        delete live.pending
+        finish=submit=undefined
+      }
+      finish=state=>{
+        const p=live.pending
+        clear()
+        job.cancel(Error('本次调用已取消'))
+        try{if(p)store.toolEvent(live,p,state)}
+        catch(e){console.error('无法写入交互结束记录',e)}
+        if(state!=='closed')fail('本次调用已取消')
+      }
+      submit=text=>{
+        check()
+        store.toolEvent(live,live.pending!,text===null?'skipped':'answered')
+        delete live.pending
+        if(text===null){clear();job.cancel(Error('已跳过'));fail('已跳过本次问题')}
+        else job.input(text)
+      }
+      job.done.then(result=>{if(!settled){clear();answer(result)}},e=>{
+        if(!settled){clear();fail(e)}
+      })
+    }
+    function execute(expires:number){
       if(tool==='clock_now')return answer({utc:clock()})
+      if(tool==='request_input')return runTask(async({ask})=>({text:await ask(args.question)}),expires)
       const letter=send(live.name,args,{run:live.id,call})
       answer({sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due})
     }
     try{
-      if(finish)throw Error('上一条工具请求仍在等待确认')
+      if(finish)throw Error('上一条工具请求仍在等待处理')
+      if(!args||typeof args!=='object'||Array.isArray(args)||
+        (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
+        (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
       const {confirm,expires}=check()
-      if(!confirm)return execute()
+      if(!confirm)return execute(expires)
       const pending={tool,call,args,token:randomUUID(),expires}
-      store.approvalEvent(live,pending,'waiting')
+      store.toolEvent(live,pending,'waiting')
       live.pending=pending
       const timer=setTimeout(expire,Math.max(0,expires-Date.now()))
       finish=state=>{
@@ -37,11 +81,10 @@ export function execution(store:Store,live:Live,clock:()=>string,
         finish=undefined
         delete live.pending
         try{
-          store.approvalEvent(live,pending,state)
+          store.toolEvent(live,pending,state)
           if(state==='closed')return
           if(state!=='allowed')return fail(state==='denied'?'本次调用未获允许':'本次调用已取消')
-          check()
-          execute()
+          execute(check().expires)
         }catch(e){if(state!=='closed')fail(e)}
       }
     }catch(e){fail(e)}
@@ -56,9 +99,16 @@ export function execution(store:Store,live:Live,clock:()=>string,
   }
   function decide(token:string,allow:boolean){
     const p=live.pending
-    if(!finish||!p||live.stopping||token!==p.token||typeof allow!=='boolean')throw Error('确认请求无效或已经处理')
+    if(!finish||submit||!p||live.stopping||token!==p.token||typeof allow!=='boolean')throw Error('确认请求无效或已经处理')
     if(Date.now()>=p.expires){expire();throw Error('确认已超时')}
     finish(allow?'allowed':'denied')
   }
-  return {request,decide,cancel:()=>finish?.('cancelled'),close:()=>finish?.('closed')}
+  function input(token:string,text:string|null){
+    const p=live.pending
+    if(!submit||!p||live.stopping||token!==p.token)throw Error('输入请求无效或已经处理')
+    if(Date.now()>=p.expires){expire();throw Error('答复已超时')}
+    if(text!==null&&(typeof text!=='string'||!text.trim()))throw Error('请填写答复或跳过')
+    submit(text)
+  }
+  return {request,invoke,input,decide,cancel:()=>finish?.('cancelled'),close:()=>finish?.('closed')}
 }

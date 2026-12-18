@@ -11,6 +11,7 @@ export type Command=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
   | {op:'stop',id:string}
+  | {op:'input',id:string,token:string,text:string|null}
   | {op:'decide',id:string,token:string,allow:boolean}
   | {op:'clock_now'}
   | {op:'retry',id:string}
@@ -112,6 +113,10 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'clock_now':return clock()
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
+      case 'input':
+        if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
+        job.tools.input(input.token,input.text)
+        return input.id
       case 'decide':
         if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
         job.tools.decide(input.token,input.allow)

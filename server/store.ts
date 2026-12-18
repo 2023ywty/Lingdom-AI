@@ -26,17 +26,17 @@ export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export type ToolAccess=Record<'clock_now'|'send_letter',ToolMode>
+export type ToolAccess=Record<'clock_now'|'send_letter'|'request_input',ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={}):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
-    !['clock_now','send_letter'].includes(k)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
+    !['clock_now','send_letter','request_input'].includes(k)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
   if(name==='默认'&&input.send_letter&&input.send_letter!=='off')throw Error('默认模板不能寄信')
-  return {clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  return {request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
-export type Approval={token:string,call:string,tool:HostTool,args:unknown,expires:number}
+export type Approval={question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
 function confirmations(names:HostTool[]=[]){
-  if(!Array.isArray(names)||names.some(name=>!['clock_now','send_letter'].includes(name)))throw Error('无效的确认设置')
+  if(!Array.isArray(names)||names.some(name=>!['clock_now','send_letter','request_input'].includes(name)))throw Error('无效的确认设置')
   return [...new Set(names)]
 }
 export type Run = Model & {confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
@@ -197,9 +197,10 @@ export function storage(root:string,assets:string){
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
   }
-  function approvalEvent(live:Live,request:Approval,state:string){
-    const event=['approval',request.call,request.tool,state,request.token,request.expires]
-    appendFileSync(join(path(live.id),'授权.jsonl'),JSON.stringify({round:live.round,at:Date.now(),event})+'\n')
+  function toolEvent(live:Live,request:Approval,state:string){
+    const input=request.question!=null
+    const event=[input?'input':'approval',request.call,request.tool,state,request.token,request.expires]
+    appendFileSync(join(path(live.id),input?'交互.jsonl':'授权.jsonl'),JSON.stringify({round:live.round,at:Date.now(),event})+'\n')
   }
   function requestStop(live:Live){
     put(join(path(live.id),'停止.json'),JSON.stringify({at:Date.now(),round:live.round,text:live.text}))
@@ -258,8 +259,9 @@ export function storage(root:string,assets:string){
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
     const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
-    if(includeEvents&&list.includes('授权.jsonl')){
-      for(const row of lines(join(dir,'授权.jsonl')) as {round:number,event:unknown[]}[]){
+    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl']){
+      if(!list.includes(file))continue
+      for(const row of lines(join(dir,file)) as {round:number,event:unknown[]}[]){
         const group=events[row.round-1]
         if(!group||!Array.isArray(row.event))continue
         const end=group.findIndex(r=>{
@@ -340,12 +342,13 @@ export function storage(root:string,assets:string){
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
+       (tool==='request_input'&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
     return {confirm:!!spec.confirmTools?.includes(tool),expires:spec.started+90_000}
   }
-  return {approvalEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>
