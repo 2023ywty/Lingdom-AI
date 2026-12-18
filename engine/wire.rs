@@ -5,6 +5,20 @@ use codex_rollout_trace::{
 };
 use std::sync::Arc;
 
+// Local alignment, outside the captured body. Only compare full HTTP input arrays.
+pub(super) fn annotate(row: &mut Value, snapshot: &lingyu_step::context::Snapshot) {
+    if row[0] != "wire" { return; }
+    let Some(items) = row[3]["input"].as_array() else { return };
+    let Ok(changes) = snapshot.compare_input(items) else { return };
+    let ranges = changes.into_iter().map(|c| json!({
+        "planned":[c.planned.start,c.planned.end],
+        "encoded":[c.received.start,c.received.end]
+    })).collect();
+    if let Some(fields) = row.as_array_mut() {
+        fields.push(Value::Array(ranges));
+    }
+}
+
 pub(super) struct Capture {
     writer: Arc<TraceWriter>,
     dir: tempfile::TempDir,

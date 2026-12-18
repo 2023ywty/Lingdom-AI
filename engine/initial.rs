@@ -214,6 +214,8 @@ impl Initial {
                 "modalities":info.input_modalities,"summary":preview.summary,"service_tier":preview.service_tier,
                 "thought":mind.path().file_name().unwrap().to_string_lossy(),
                 "keys":action.input().context().parts.keys().collect::<Vec<_>>(),
+                "parts":action.input().context().parts.iter().map(|(key,p)|
+                    json!({"key":key,"source":p.source,"count":p.items.len()})).collect::<Vec<_>>(),
                 "base":input["base"],"input":input["input"]});
             if n == 1 && let Some(previous) = &self.baseline {
                 for key in ["model","effort","summary","service_tier","lite","base","keys","input"] {
@@ -277,7 +279,8 @@ impl Initial {
             }
             match capture.read(result.is_err()).await {
                 Ok(rows) => {
-                    for row in rows {
+                    for mut row in rows {
+                        wire::annotate(&mut row, action.input());
                         record(row)
                     }
                 }

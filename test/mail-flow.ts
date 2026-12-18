@@ -85,6 +85,12 @@ try{
     assert.ok(names.includes('completed'))
     assert.ok(names.includes('wire'),names.join(','))
     assert.ok(names.includes('wire_done'),names.join(','))
+    const req=first.requests[i]
+    assert.deepEqual(req.parts?.map(p=>p.key),req.keys)
+    assert.equal(req.parts?.reduce((n,p)=>n+p.count,0),req.input.length)
+    const wire=(events[names.indexOf('wire')] as {event:unknown[]}).event
+    assert.deepEqual(wire[4],[{planned:[0,0],encoded:[0,1]}])
+    assert.equal((wire[3] as {parts?:unknown}).parts,undefined)
     assert.deepEqual(names.slice(i<2?-3:-1),i<2?['receipt_saved','tool_begin','tool_end']:['receipt_saved'])
   }
   assert.equal(first.requests[0].base,`${intro}\n信件地址：[甲的来信](../../往来/信件/${first.summary.id}/正文.md)\n对方留言：短讯甲`)
@@ -121,6 +127,13 @@ try{
   const body=JSON.parse(await round.locator('details[open] details[open] pre').innerText())
   assert.equal(body.parallel_tool_calls,false)
   assert.match(JSON.stringify(body.input),/正文甲/)
+  await round.getByText(/^Core 编码前后/).click()
+  await round.getByText(/编码后新增 第 1 项（developer message）/).waitFor()
+  await round.getByText('请求上下文',{exact:true}).click()
+  await round.locator('.hint').filter({hasText:'来源 · '+first.receipts[0].response_id}).waitFor()
+  const material=first.requests[1].parts!.find(p=>p.key.startsWith('call/'))
+  assert.equal(material?.source,first.receipts[0].response_id)
+  assert.equal(material?.count,first.receipts[0].items.length+1)
   await page.locator('#foot [data-do=letter]').click()
   await page.locator('#popup pre').getByText(/正文甲/).waitFor()
   let previous=''
@@ -176,6 +189,9 @@ try{
   assert.deepEqual(b.input.slice(0,a.input.length),a.input)
   assert.equal(JSON.parse(b.input.at(-1)!.output!).branched,true)
   assert.deepEqual(c.keys,['tool','原点.md'])
+  assert.deepEqual(b.parts!.slice(0,a.parts!.length),a.parts)
+  assert.equal(b.parts!.at(-1)?.source,branch.receipts[0].response_id)
+  assert.deepEqual(c.parts!.map(p=>p.source),['select-context','原点.md'])
   assert.deepEqual(branch.history.find(h=>h.title===a.thought)?.heart?.parts.map(p=>p.key),a.keys)
   assert.equal(branch.history.find(h=>h.title===b.thought)?.thoughts.length,2)
   assert.ok(JSON.stringify(branch.events[0]).includes(b.thought))

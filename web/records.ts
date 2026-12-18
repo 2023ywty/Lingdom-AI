@@ -1,4 +1,4 @@
-import type {State,Detail,Entry,Heart,Live,Usage,Profile} from '../server/store.ts'
+import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../server/store.ts'
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
 import {comparison,equality as change} from './compare'
 import {icon} from './marks'
@@ -12,7 +12,11 @@ export const pre=(s:string)=>'<pre>'+esc(s)+'</pre>'
 const answer=(s:string)=>s.split(/\n\n+/).map(p=>prose(p).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')).join('')
 const meta=(t:string)=>'<div class="hint">'+esc(t)+'</div>'
 const metrics=(values:Record<string,string>)=>`<div class="measure">${Object.entries(values).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`
-const text=(entry:Entry)=>entry.content?.map(c=>c.text).join('\n')
+function message(entry:Entry){
+  if(!entry.content?.length)return meta('无内容项')
+  return entry.content.map(c=>typeof c.text==='string'?prose(c.text):
+    meta((c.type??'未知内容类型')+(c.detail?' · '+c.detail:''))).join('')
+}
 function tool(entry:Entry){
   try{
     const a=JSON.parse(entry.arguments??'{}')
@@ -24,9 +28,9 @@ function tool(entry:Entry){
 export function entries(items:Entry[]){
   return items.map(item=>{
     switch(item.type){
-      case 'message':return meta(item.role??'message')+prose(text(item))
+      case 'message':return meta(item.role??'message')+message(item)
       case 'function_call':return `<div class="call">${icon('settings',15)} ${esc(tool(item))}</div>`+pre(item.arguments??'')
-      case 'function_call_output':return meta('工具回执')+pre(item.output??'')
+      case 'function_call_output':return meta('工具回执')+(typeof item.output==='string'?pre(item.output):json(item.output??null))
       case 'additional_tools':return fold('developer · 工具声明',json(item))
       case 'reasoning':return meta('推理项 · 详见原始记录')
       default:return json(item)
@@ -35,7 +39,7 @@ export function entries(items:Entry[]){
 }
 function heart(m:Heart){
   return meta(model(m.model)+' · '+m.effort)+
-    '<h3>系统上下文</h3>'+prose(m.base)+m.parts.map(p=>'<h3>'+esc(p.key)+'</h3>'+entries(p.items)).join('')+
+    '<h3>系统上下文</h3>'+prose(m.base)+m.parts.map(p=>'<h3>'+esc(p.key)+'</h3>'+meta('来源 · '+p.source)+entries(p.items)).join('')+
     fold('心思 JSON',json(m))
 }
 export function showMinds(history:Profile['minds']){
@@ -65,7 +69,37 @@ function incomplete(events:unknown[]=[],fallback=''){
     (usage?.total_tokens!=null?'完成事件报告 '+n(usage.total_tokens)+' Token。':'本次用量未知。'))+
     (text?fold('已收到的文字 · 无完整回执',prose(text)):'')
 }
-function timeline(events:unknown[]=[]){
+const position=(start:number,end:number)=>end===start+1?'第 '+end+' 项':'第 '+(start+1)+'–'+end+' 项'
+function materials(req:Request){
+  const parts=req.parts
+  if(!parts)return entries(req.input)
+  if(!Array.isArray(parts)||parts.some((p,i)=>!p||p.key!==req.keys?.[i]||!Number.isSafeInteger(p.count)||p.count<0)
+    ||parts.length!==req.keys?.length||parts.reduce((n,p)=>n+p.count,0)!==req.input.length)
+    return help('材料范围与输入不一致，按原始输入展示。')+entries(req.input)
+  let end=0
+  return parts.map(p=>{
+    const start=end
+    end+=p.count
+    return '<h3>'+esc(p.key)+'</h3>'+meta((p.count?position(start,end):'空材料')+' · 来源 · '+p.source)+entries(req.input.slice(start,end))
+  }).join('')
+}
+function alignment(event:unknown[],req?:Request){
+  const wire=(event[3] as {input?:Entry[]})?.input
+  if(!req||!Array.isArray(wire)||!Array.isArray(event[4]))return ''
+  const changes=event[4] as {planned:number[],encoded:number[]}[]
+  const describe=(items:Entry[],[a,b]:number[])=>position(a,b)+'（'+items.slice(a,b).map(x=>[x.role,x.type].filter(Boolean).join(' ')).join('、')+'）'
+  const rows=changes.map(change=>{
+    const {planned:a,encoded:b}=change
+    if(!Array.isArray(a)||!Array.isArray(b))return help('差异记录不完整')
+    if(a[0]===a[1])return meta('编码后新增 '+describe(wire,b))
+    if(b[0]===b[1])return meta('编码后移除原输入 '+describe(req.input,a))
+    return meta('原输入 '+describe(req.input,a)+' → 编码后 '+describe(wire,b))
+  })
+  return fold('Core 编码前后 · '+req.input.length+' → '+wire.length+' 项',
+    help('按完整 input 项比对。系统文字在调用前单列，可能由 Core 加入 input。')+
+    (rows.join('')||meta('输入项完全一致')))
+}
+function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
@@ -81,7 +115,7 @@ function timeline(events:unknown[]=[]){
     if(['text','arguments'].includes(key)&&seen.has(key))return []
     seen.add(key)
     const stamp=key.startsWith('wire')?Number(event[2]):at
-    const detail=key==='wire'?fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
+    const detail=key==='wire'?alignment(event,req)+fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
     return [{stamp,html:meta((stamp>=start?'+':'')+(stamp-start)+' ms · '+label+tool)+detail}]
   })
   return fold('推理时间线 · '+steps.length+' 个节点',steps.sort((a,b)=>a.stamp-b.stamp).map(s=>s.html).join(''))
@@ -114,7 +148,7 @@ export function report(d:Detail,live?:Live){
     const when=(t:number)=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
     const timeLabel=req?when(req.at)+(out?.at?' → '+when(out.at):''):''
     const lastHeart=!req&&i===d.receipts.length-1?d.history.find(m=>m.thoughts.at(-1)?.response_id===out?.response_id)?.heart:null
-    const input=req?meta('Core 调用前 · '+req.thought)+meta('系统上下文')+prose(req.base)+entries(req.input)+fold('请求 JSON',json(req)):
+    const input=req?meta('Core 调用前 · '+req.thought)+meta('系统上下文')+prose(req.base)+materials(req)+fold('请求 JSON',json(req)):
       lastHeart?help('来自这段思维最后保存的心思。')+heart(lastHeart):help('当时未单独留存这一轮的请求。')
     return `<section class="round-item"><div class="line"><strong>思考 ${i+1}</strong>
       <small class="hint">${timeLabel?timeLabel+' · ':''}${seconds(ms)}${out?.usage?' · '+n(out.usage.total_tokens)+' Token':''}</small></div>
@@ -122,7 +156,7 @@ export function report(d:Detail,live?:Live){
       ${out?entries(out.items.filter(x=>x.type!=='reasoning'&&!(x.type==='message'&&i===d.receipts.length-1&&r.final)))+usage(out.usage):help(live?'等待回执':'未收到完整回执')}
       ${!out&&!live?incomplete(d.events?.[i],d.stop?.round===i+1?d.stop.text:''):''}
       ${i>0&&req&&d.requests[i-1]?.thought!==req.thought?meta('分支思维 · '+req.thought):''}
-      ${contextStats(d,i)}${timeline(d.events?.[i])}${fold('请求上下文',input)}${d.events?.[i]?.length?fold('推理事件 · '+d.events[i].length,json(d.events[i])):''}${out?fold('原始回执',json(out)):''}</section>`
+      ${contextStats(d,i)}${timeline(d.events?.[i],req)}${fold('请求上下文',input)}${d.events?.[i]?.length?fold('推理事件 · '+d.events[i].length,json(d.events[i])):''}${out?fold('原始回执',json(out)):''}</section>`
   }).join('')
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
