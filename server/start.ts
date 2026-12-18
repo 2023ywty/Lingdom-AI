@@ -3,7 +3,7 @@ import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {execFileSync,execSync,spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
-import {root,access,core,secret,sign,ticket,url} from './entry.ts'
+import {data,root,access,core,secret,sign,ticket,url} from './entry.ts'
 import {binary} from './actions.ts'
 
 const args=process.argv.slice(2)
@@ -58,6 +58,8 @@ async function start(){
     if(!stopped)throw Error('仍在关闭，请稍后再试')
   }else if(mode==='--check')throw Error('灵域未启动')
   if(mode==='--stop')return console.log('灵域已停止')
+  if(!existsSync(data)&&['往来','系统上下文','设计记录/Core/证据'].some(name=>existsSync(join(root,name))))
+    throw Error('发现旧目录，未启动空白服务。请先核对数据迁移。')
   build()
   const {serve}=await import('./host.ts')
   const close=await serve(key)

@@ -3,7 +3,7 @@ import {readFileSync,existsSync} from 'node:fs'
 import {join,extname} from 'node:path'
 import {actions} from './actions.ts'
 import {storage,type Store,type Live} from './store.ts'
-import {core,root,host,port,url,sign,valid} from './entry.ts'
+import {core,data,root,host,port,url,sign,valid} from './entry.ts'
 
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript'}
 export function query(store:Store,live:Live|undefined,path:string,id:string,against=''){
@@ -16,7 +16,7 @@ export function query(store:Store,live:Live|undefined,path:string,id:string,agai
   }
 }
 export async function serve(key:string){
-  const store=storage(root),control=actions(store,core)
+  const store=storage(data,root),control=actions(store,core)
   const bearer='Bearer '+sign(key,'core-access')
   const server=createServer(async(req,res)=>{
     const reply=(status:number,data:unknown)=>{

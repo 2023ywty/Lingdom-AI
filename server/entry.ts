@@ -6,6 +6,7 @@ export const port=18768
 export const host='127.0.0.1:'+port
 export const url='http://'+host+'/'
 export const root=join(import.meta.dirname,'..')
+export const data=join(root,'../灵域·AI-数据')
 export const core=join(root,'../codex-core')
 export const runtime=join(root,'.runtime')
 export const access=join(runtime,'access.json')

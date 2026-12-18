@@ -1,6 +1,6 @@
 # 从一次模型调用开始
 
-2026-12-18（上海） · [Core 重构入口](../README.md) · [原生 Agent 对照](../设计记录/Core/08-实验与复查.md#L62) · [本次离线记录](../设计记录/Core/证据/single-step.log)
+2026-12-18（上海） · [Core 重构入口](../README.md) · [原生 Agent 对照](../设计记录/Core/08-实验与复查.md#L62) · [本次离线记录](../../灵域·AI-数据/实验/single-step.log)
 
 羽主导从 Codex Core 重构灵域。先实现上下文管理和 Agent 的底层能力，随后再接入灵域架构。[构思](选取上下文.md)已接入灵的思维目录。[执行器](initial.rs)编入同级 Core 订阅程序，初念与收信共用同一循环，处理构思和寄信回执。[本机服务](../server/README.md)负责网页、创建灵、信件投递、自动收信和运行记录。
 
@@ -18,7 +18,7 @@
 
 [旧订阅程序](../../codex-core/subscription.rs#L213)曾用 `gpt-6-luna`、`low` 和两句文字得到一次真实回复，[记录](../../codex-core/logs/subscription-live.log)共 25 Token。下面在[离线夹具](../../codex-core/研究/0.177.1/single_step.rs#L37)里重新使用这几个值，固定本地模型资料与 HTTP 路径。没有读取原账号的模型目录，也没有抓到当时的原始请求。
 
-| [本次实际请求体](../设计记录/Core/证据/single-step.log)中的内容 | 如何产生和控制 |
+| [本次实际请求体](../../灵域·AI-数据/实验/single-step.log)中的内容 | 如何产生和控制 |
 |---|---|
 | `model`、`reasoning.effort` | 调用方传入模型资料和强度。Core 按[模型定义](../../codex-core/upstream/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L10)解析强度。服务端另报模型名时才有 `server_model` |
 | `reasoning.summary`、`reasoning.context` | 初始沿用模型摘要设置，调用方可改。Core [按能力和协议筛选](../../codex-core/upstream/codex-rs/core/src/client.rs#L1239)。本次看到 `auto`，关闭摘要后该字段消失。模拟 Lite 分支还有 `all_turns` |
@@ -43,7 +43,7 @@
 
 ## 流结束时能知道什么
 
-- [工具样本](../../codex-core/研究/0.177.1/single_step.rs#L293)收到了 `read_sample({})`，调用编号 `tool_1`。接收端只收到一次 HTTP 请求。对照[原生 Agent 记录](../设计记录/Core/证据/agent-loop.log)，原生循环在收到工具结果后还会提交下一次模型请求。
+- [工具样本](../../codex-core/研究/0.177.1/single_step.rs#L293)收到了 `read_sample({})`，调用编号 `tool_1`。接收端只收到一次 HTTP 请求。对照[原生 Agent 记录](../../灵域·AI-数据/实验/agent-loop.log)，原生循环在收到工具结果后还会提交下一次模型请求。
 - [异常样本](../../codex-core/研究/0.177.1/single_step.rs#L335)覆盖收到完整项后断流、创建和完成编号不符、中途换编号、超出输出上限。前三者均报错，第四种返回的错误还携带 6 个模拟 Token。失败也可能有用量。
 - [Core 的事件转换](../../codex-core/upstream/codex-rs/codex-api/src/sse/responses.rs#L480)可把中断和正常的 `end_turn=false` 都交成 `Completed`。仅凭这一标志无法确认停止原因。若要区分，需要在转换前保留原始终态。
 - [服务端报告的推理项移除原因](../../codex-core/upstream/codex-rs/codex-api/src/sse/responses.rs#L384)保留为可选计数表。本例分别模拟了无报告、空表、一次前缀不匹配。不能由此推断某个真实模型如何处理历史。
@@ -56,4 +56,4 @@
 pwsh.exe -NoProfile -File ./研究/0.177.1/probe.ps1 -Name single_step -DirectLoopback
 ```
 
-[脚本](../../codex-core/研究/0.177.1/probe.ps1) · [输入与断言](../../codex-core/研究/0.177.1/single_step.rs) · [初版校验值](../设计记录/Core/证据/single-step.sha256)。初版单步测试覆盖 4 组、12 次本机 HTTP 请求。后续的订阅实测与当前复查范围见[选取上下文](选取上下文.md)。灵域网页接入仍为待端到端验收草稿。
+[脚本](../../codex-core/研究/0.177.1/probe.ps1) · [输入与断言](../../codex-core/研究/0.177.1/single_step.rs) · [初版校验值](../../灵域·AI-数据/实验/single-step.sha256)。初版单步测试覆盖 4 组、12 次本机 HTTP 请求。后续的订阅实测与当前复查范围见[选取上下文](选取上下文.md)。灵域网页接入仍为待端到端验收草稿。

@@ -2,10 +2,16 @@
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {runtime,secret,ticket,url} from '../server/entry.ts'
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
+import {storage,presets} from '../server/store.ts'
+import {actions} from '../server/actions.ts'
+import {query} from '../server/host.ts'
+import {runtime,secret,ticket,url,root} from '../server/entry.ts'
 
 const live=process.argv.includes('--live')
+mkdirSync(runtime,{recursive:true})
 const browser=await chromium.launch({channel:'msedge',headless:true})
+const dir=mkdtempSync(join(runtime,'browser-'))
 try{
   const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'})
   assert.equal((await page.request.get(url+'api/state')).status(),401)
@@ -21,36 +27,81 @@ try{
   }
   const click=(op:string,scope='')=>page.locator(scope+' [data-do="'+op+'"]').first().click()
   await page.goto(url+'#token='+ticket(secret()))
-  await page.locator('#sheet .birth').waitFor()
+  await page.locator('#account [data-do=people]').waitFor()
   assert.equal(page.url(),url)
   await page.reload()
+  await click('people','#account')
+  await page.locator('#popup [data-id="默认"]').click()
+  await page.locator('#account .name').filter({hasText:'默认'}).waitFor()
   await page.locator('#sheet .birth').waitFor()
-  await page.waitForTimeout(900)
+  if(live){
+    await click('launch','#navigation')
+    await page.locator('#preset').selectOption({label:'GPT-6 Luna · low'})
+    await page.locator('#system').fill('连接测试。只回复 CORE_OK，不调用工具。')
+    assert.equal(await page.locator('#foot [data-do=run]').innerText(),'独立试跑')
+    const action=page.waitForResponse(r=>r.url()===url+'api/action')
+    await click('run','#foot')
+    const {value:id}=await (await action).json()
+    assert.ok(id)
+    await page.locator('#monitor .tag').filter({hasText:'已结束'}).waitFor({timeout:95000})
+    await page.locator('#monitor .answer').getByText('CORE_OK',{exact:true}).waitFor()
+    await snap('result')
+    await page.reload()
+    await page.locator('.birth').waitFor()
+    await click('records','#navigation')
+    await page.locator('.record[data-id="'+id+'"]').waitFor()
+    console.log('live',id)
+  }
+  // Use deterministic, disposable records for the remaining UI checks.
+  const store=storage(dir,root)
+  const control=actions(store,dir,()=>{throw Error('fixture cannot start a worker')})
+  for(const name of ['甲','乙'])store.create(name,{wish:'页面测试'})
+  mkdirSync(join(dir,'往来'),{recursive:true})
+  writeFileSync(join(dir,'往来/亲自收发.json'),JSON.stringify(['乙']))
+  const testId=store.prepare({name:'甲',mode:'trial',origin:store.profile('甲').origin,system:'示例文字',...presets[1]})
+  const write=(file:string,o:unknown)=>writeFileSync(join(dir,'行动','初念-'+testId,file),JSON.stringify(o))
+  for(let i=1;i<=3;i++){
+    write('请求-0'+i+'.json',{thought:'初念',keys:[],base:'示例文字',input:[]})
+    write('回执-0'+i+'.json',{elapsed_ms:i*100,items:[{type:'message',content:[{text:'示例'+i}]}],usage:{total_tokens:10}})
+  }
+  write('思维/初念/心思.json',{...presets[1],base:'示例文字',parts:[]})
+  store.finish(testId,'done')
+  await page.route(url+'api/**',async route=>{
+    const req=route.request(),u=new URL(req.url())
+    try{
+      const value=req.method()==='POST'&&u.pathname==='/api/action'?control.act(req.postDataJSON()):
+        query(store,control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'')
+      assert.notEqual(value,undefined)
+      await route.fulfill({json:{value}})
+    }catch(e){await route.fulfill({status:400,json:{error:String(e instanceof Error?e.message:e)}})}
+  })
+  await page.reload()
+  await page.locator('#sheet .birth').waitFor()
   await snap('origin')
   await click('people','#account')
-  const yu=page.locator('#popup [data-id="羽灵"]')
-  if(await yu.count()){
+  const yu=page.locator('#popup [data-id="乙"]')
+  {
     await yu.click()
     await page.getByText('亲自收发 · 来信直接送达').waitFor()
     assert.equal(await page.locator('#navigation [data-do=launch]').count(),0)
     await click('compose')
-    await page.selectOption('#popup select[name=to]','匹诺曹灵')
+    await page.selectOption('#popup select[name=to]','甲')
     await click('close')
     await click('people','#account')
   }
-  await page.locator('#popup [data-id="匹诺曹灵"]').click()
-  await page.locator('#sheet .wish').getByText('混沌初开，我能为你做些什么').waitFor()
+  await page.locator('#popup [data-id="甲"]').click()
+  await page.locator('#sheet .wish').getByText('页面测试').waitFor()
   await click('images')
   await page.getByText('所有索引构成的结构',{exact:true}).waitFor()
   await click('close')
   await click('edit')
-  assert.match(await page.locator('#popup textarea').inputValue(),/匹诺曹灵/)
+  assert.match(await page.locator('#popup textarea').inputValue(),/甲/)
   await click('close')
   await click('minds')
-  await page.locator('#popup summary').first().click()
+  await page.getByText('还没有保存心思',{exact:true}).first().waitFor()
   await click('close')
   await click('create','#corner')
-  await page.locator('input[name=name]').fill('匹诺曹灵')
+  await page.locator('input[name=name]').fill('甲')
   await page.locator('#popup button[type=submit]').click()
   await page.locator('#popup .error').getByText('已有同名的灵').waitFor()
   assert.ok(errors.includes('400 /api/action'))
@@ -66,7 +117,7 @@ try{
   assert.ok(await page.locator('#popup select option').count()>=3)
   await click('close')
   await click('compose')
-  await page.locator('#popup select[name=to]').selectOption('匹诺曹灵')
+  await page.locator('#popup select[name=to]').selectOption('甲')
   assert.equal(await page.locator('#popup select[name=to] option[value=默认]').count(),0)
   await page.locator('#popup input[name=summary]').fill('查看寄信工具')
   await page.locator('#popup textarea[name=body]').fill('界面检查，不投递。')
@@ -74,31 +125,23 @@ try{
   await click('close')
   await click('records','#navigation')
   const count=await page.locator('.record').count()
-  assert.ok(count>=17)
+  assert.equal(count,1)
   await snap('history')
-  const recorded=page.locator('.record[data-id="01a28955-0399-70b9-b1fe-5f13c59652e2"]')
-  if(await recorded.count()){
-    await recorded.click()
-    await page.locator('#monitor .round-item').nth(2).waitFor()
-    assert.match(await page.locator('#monitor .answer').innerText(),/我叫匹诺曹灵/)
-    assert.equal(await page.locator('#monitor .measure strong').nth(1).innerText(),'1,504')
-    for(const block of await page.locator('#monitor .round-item').all()){
-      await block.getByText('请求上下文',{exact:true}).first().click()
-      assert.match(await block.innerText(),/Core 调用前/)
-    }
-    await click('records','#navigation')
-    console.log('captured live trial: 3 real inputs, final text, 1504 tokens OK')
-  }
-  await page.locator('.record[data-id="01a28948-06d1-7092-aff2-2013295fcca1"]').click()
+  await page.locator('.record[data-id="'+testId+'"]').click()
   await page.locator('#monitor .round-item').nth(2).waitFor()
-  assert.match(await page.locator('#monitor').innerText(),/谢谢你的唤醒/)
+  await page.locator('#monitor .answer').getByText('示例3',{exact:true}).waitFor()
+  assert.equal(await page.locator('#monitor .measure strong').nth(1).innerText(),'30')
+  for(const block of await page.locator('#monitor .round-item').all()){
+    await block.getByText('请求上下文',{exact:true}).first().click()
+    assert.match(await block.innerText(),/Core 调用前/)
+  }
   await snap('detail')
   await click('history')
   await page.locator('#popup summary').first().click()
   await click('close')
   await click('reuse')
   await page.locator('#system').waitFor()
-  assert.match(await page.locator('#system').inputValue(),/AI-native world/)
+  assert.match(await page.locator('#system').inputValue(),/示例文字/)
   assert.match(await page.locator('#preset option:checked').innerText(),/Luna · high/)
   await snap('launch')
   await click('systems')
@@ -119,22 +162,6 @@ try{
     }
   }
   await page.locator('#preset').selectOption({label:'GPT-6 Luna · low'})
-  if(live){
-    assert.equal(await page.locator('#foot [data-do=run]').innerText(),'独立试跑')
-    await click('run','#foot')
-    await page.locator('#sheet #monitor').waitFor()
-    const result=page.locator('#monitor .tag')
-    await page.waitForFunction(()=>document.querySelector('#monitor .tag')?.textContent!=='运行中',null,{timeout:105000})
-    console.log('live',await result.innerText(),await page.locator('#monitor>.hint').last().innerText())
-    await snap('result')
-    assert.equal(await result.innerText(),'已结束')
-    await page.locator('#monitor .round-item summary').first().click()
-    assert.match(await page.locator('#monitor').innerText(),/Core 调用前/)
-    await page.reload()
-    await page.locator('.birth').waitFor()
-    await click('records','#navigation')
-    assert.equal(await page.locator('.record').count(),count+1)
-  }
   assert.deepEqual(errors,[])
   console.log('Edge: paired, reload, origin, edit form, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
-}finally{await browser.close()}
+}finally{await browser.close();rmSync(dir,{recursive:true,force:true})}

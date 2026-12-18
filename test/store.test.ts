@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cpSync,mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
+import {mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as pause} from 'node:timers/promises'
@@ -13,11 +13,9 @@ function sample(t: test.TestContext){
   mkdirSync(runtime,{recursive:true})
   const dir=mkdtempSync(join(runtime,'fixture-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
-  const evidence=join(dir,'设计记录/Core/证据')
+  const evidence=join(dir,'行动')
   mkdirSync(evidence,{recursive:true})
-  for(const file of ['灵/默认','.agents/skills/select-context'])
-    cpSync(join(root,file),join(dir,file),{recursive:true})
-  const store=storage(dir)
+  const store=storage(dir,root)
   const name='单元测试'
   const {act}=actions(store,dir)
   act({op:'create',name,fields:{domain:'测试域',by:'羽',idea:'原文 $&',wish:'第一行\n第二行'}})
@@ -198,7 +196,7 @@ test('trial tool and web send together, each gets a new thought, reply waits one
   assert.deepEqual(store.profile('乙').minds.map(m=>m.title),['初念'])
   engine.act({op:'receive_model',...presets[1]})
   await engine.close()
-  const recovered=storage(dir)
+  const recovered=storage(dir,root)
   const service=actions(recovered,dir,worker,()=>at)
   t.after(()=>service.close())
   at=180000
@@ -273,7 +271,7 @@ test('separate system texts persist and receipt uses its own snapshot',t=>{
     act({op:'system',scene,previous:'',text:'\n'+scene+'\n'})
     assert.throws(()=>act({op:'system',scene,previous:'',text:'other'}))
   }
-  const saved=storage(dir)
+  const saved=storage(dir,root)
   assert.equal(saved.state().systems.被唤醒,'\n被唤醒\n')
   const id=act({op:'send_letter',name,...example,to:name})
   saved.receive(saved.mail.envelope(id))

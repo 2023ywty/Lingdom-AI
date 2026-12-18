@@ -37,7 +37,7 @@ use std::{
     time::SystemTime,
 };
 
-const ROOT: &str = "../灵域·AI";
+const ROOT: &str = "../灵域·AI-数据";
 
 pub struct Initial {
     pub thread: ThreadId,
@@ -72,7 +72,7 @@ fn save(path: &Path, value: &Value) -> Result<()> {
 
 impl Initial {
     pub fn open(args: &[String], id: ThreadId) -> Result<Self> {
-        let base = Path::new(ROOT).join("设计记录/Core/证据");
+        let base = Path::new(ROOT).join("行动");
         let mut thread = id;
         let mut baseline = None;
         let mut variant = false;
@@ -151,7 +151,7 @@ impl Initial {
             let real = if args.len() > 1 {
                 spirit(&args[1])?
             } else {
-                Path::new(ROOT).join("灵/默认/思维/初念")
+                Path::new("../灵域·AI/灵/默认/思维/初念").to_path_buf()
             };
             let dir = if args.len() == 2 {
                 real.clone()

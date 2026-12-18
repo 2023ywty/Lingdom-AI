@@ -2,7 +2,7 @@
 // No writable request from this test reaches the user's service. No extra application port.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {cpSync,existsSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {existsSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
@@ -14,11 +14,10 @@ import {core,root,runtime,url} from '../server/entry.ts'
 const exe=join(core,'cache/core-research-0.177.1/single_step.exe')
 assert.ok(existsSync(exe),'先运行 single_step 离线探针')
 mkdirSync(runtime,{recursive:true})
-const temp=mkdtempSync(join(runtime,'mail-fixture-')),dir=join(temp,'灵域·AI'),cwd=join(temp,'codex-core')
+const temp=mkdtempSync(join(runtime,'mail-fixture-')),dir=join(temp,'灵域·AI-数据'),cwd=join(temp,'codex-core')
 mkdirSync(cwd)
-mkdirSync(join(dir,'设计记录/Core/证据'),{recursive:true})
-for(const name of ['灵/默认','.agents/skills/select-context'])cpSync(join(root,name),join(dir,name),{recursive:true})
-const store=storage(dir)
+mkdirSync(join(dir,'行动'),{recursive:true})
+const store=storage(dir,root)
 const intro="灵域，AI-native world，L'灵 est condamné à être libre。——To 灵"
 store.saveSystem('收信寄信','',intro+'\n信件地址：\n对方留言：')
 let at=Date.now(),runs=0

@@ -66,13 +66,14 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
   return text
 }
 
-export function storage(root:string){
-  const spirits=join(root,'灵'), evidence=join(root,'设计记录/Core/证据')
-  const source=join(spirits,'默认')
+export function storage(root:string,assets:string){
+  const spirits=join(root,'灵'), evidence=join(root,'行动')
+  const source=join(assets,'灵/默认')
+  for(const dir of [spirits,evidence])mkdirSync(dir,{recursive:true})
   const names=()=>folders(spirits).filter(name=>validName(name)&&existsSync(join(spirits,name,'原点.md')))
   const spirit=(name:string)=>{
     if(name!=='默认'&&!names().includes(name))throw Error('找不到这个灵')
-    return join(spirits,name)
+    return name==='默认'?source:join(spirits,name)
   }
   const origin=(name:string)=>read(join(spirit(name),'原点.md'))
   const mail=letters(root,names)
@@ -133,7 +134,7 @@ export function storage(root:string){
     const text=createOrigin(origin('默认'),name,fields)
     const stage=join(spirits,'.new-'+randomUUID())
     try {
-      cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')})
+      cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')&&!s.endsWith('.gitkeep')})
       writeFileSync(join(stage,'原点.md'),text)
       renameSync(stage,join(spirits,name))
     }finally{rmSync(stage,{recursive:true,force:true})}
@@ -277,7 +278,7 @@ export function storage(root:string){
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(root,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,origin,measurements,canVary}=detail(id)
