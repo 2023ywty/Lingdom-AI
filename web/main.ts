@@ -29,7 +29,7 @@ function header(){
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
   el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))
   const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
+  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
     <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
 }
@@ -83,7 +83,18 @@ function show(view:Page){
     timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
     preset.onchange=()=>{a.preset=Number(preset.value)}
     for(const field of sheet.querySelectorAll<HTMLSelectElement>('select[data-tool]')){
-      field.onchange=()=>{a.toolAccess={...a.toolAccess,[field.dataset.tool!]:field.value}}
+      const name=field.dataset.tool as 'clock_now'|'send_letter'
+      const confirm=sheet.querySelector<HTMLInputElement>('[data-confirm="'+name+'"]')!
+      confirm.onchange=()=>{
+        const selected=new Set(a.confirmTools)
+        if(confirm.checked)selected.add(name)
+        else selected.delete(name)
+        a.confirmTools=[...selected]
+      }
+      field.onchange=()=>{
+        a.toolAccess={...a.toolAccess,[name]:field.value}
+        confirm.disabled=field.value==='off'
+      }
     }
     const mode=el<HTMLSelectElement>('mode')
     function hint(){
@@ -140,7 +151,7 @@ async function run(){
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
-    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,timeout:a.timeout,toolAccess:a.toolAccess,mode:a.mode,...state.presets[a.preset]})
+    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,timeout:a.timeout,toolAccess:a.toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
     await inspect(id)
   }finally{busy=false}
 }
@@ -202,6 +213,12 @@ async function doAction(op:string,id:string){
       try{await inspect(await act({op:'retry',id}))}finally{busy=false}
       return
     case 'run':return run()
+    case 'allow':case 'deny':{
+      const live=state.active
+      if(!live||live.pending?.token!==id)throw Error('这次确认已结束')
+      await act({op:'decide',id:live.id,token:id,allow:op==='allow'})
+      return inspect(live.id)
+    }
     case 'stop':await act({op:'stop',id});return
     case 'pin':return pin(id)
     case 'compare':return showComparison(id)
@@ -212,7 +229,7 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      drafts.set(p.name,{preset,timeout:r.timeout,toolAccess:r.toolAccess,mode:'trial',system:r.system})
+      drafts.set(p.name,{preset,timeout:r.timeout,toolAccess:r.toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
       notify(d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
@@ -240,11 +257,12 @@ async function refresh(){
     const changed=systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
     if(!online){online=true;header()}
     if(!changed)return
+    if(s.active?.pending&&s.active.pending.token===state.active?.pending?.token&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
     const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
     if(rev!==revision)return
-    const scroll=el('body')?.scrollTop??0
+    const scroll=s.active?.pending&&s.active.pending.token!==state.active?.pending?.token?0:el('body')?.scrollTop??0
     const folds=Array.from(sheet.querySelectorAll('details')).map(e=>e.open)
     const toggle=state.active?.id!==s.active?.id||s.records[0]?.id!==state.records[0]?.id
     if(systemChanged)for(const a of drafts.values())if(a.system===state.systems.被唤醒)a.system=s.systems.被唤醒

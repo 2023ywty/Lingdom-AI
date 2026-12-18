@@ -46,12 +46,13 @@ export function origin(p:Profile){
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }
-export type Draft={toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export type Draft={confirmTools?:(keyof ToolAccess)[],toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
 export function launch(p:Profile,state:State,draft:Draft){
   const choice=(name:keyof ToolAccess,title:string,initial:string)=>{
     const mode=draft.toolAccess?.[name]??initial
     return '<label>'+title+' · '+name+'<select data-tool="'+name+'">'+
-      opt('initial','起始加载',mode==='initial')+opt('deferred','按需加载',mode==='deferred')+opt('off','关闭',mode==='off')+'</select></label>'
+      opt('initial','起始加载',mode==='initial')+opt('deferred','按需加载',mode==='deferred')+opt('off','关闭',mode==='off')+'</select></label>'+
+      '<label class="confirm-tool"><input type="checkbox" data-confirm="'+name+'" '+(draft.confirmTools?.includes(name)?'checked ':'')+(mode==='off'?'disabled':'')+'>每次执行前确认</label>'
   }
   const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='初念'&&m.heart)
   if(!fresh)draft.mode='trial'

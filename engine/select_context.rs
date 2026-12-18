@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 const NAME: &str = "select_context";
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
+    access: |args| match args["op"].as_str() {
+        Some("inspect" | "compare") => crate::tools::Access::LocalRead,
+        Some("tools") if args.get("keys").is_none() => crate::tools::Access::LocalRead,
+        _ => crate::tools::Access::Ordered,
+    },
     label: "构思",
     initial: true,
     batch: true,

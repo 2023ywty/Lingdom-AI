@@ -1,3 +1,4 @@
+import {execution} from './execution.ts'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {existsSync} from 'node:fs'
@@ -10,6 +11,7 @@ export type Command=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
   | {op:'stop',id:string}
+  | {op:'decide',id:string,token:string,allow:boolean}
   | {op:'clock_now'}
   | {op:'retry',id:string}
   | {op:'variant',id:string,system:string}
@@ -22,7 +24,7 @@ function launch(core:string,args:string[]){
   return spawn(join(core,binary),args,{cwd:core,windowsHide:true,stdio:['pipe','pipe','pipe']})
 }
 export function actions(store:Store,core:string,workerFactory=launch,now=Date.now){
-  let job:{live:Live,stop:()=>void,done:Promise<void>}|undefined
+  let job:{live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}|undefined
   let timer:NodeJS.Timeout|undefined,closing=false
   const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
@@ -53,30 +55,14 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     const worker=workerFactory(core,['--workbench',id,input.model,input.effort])
     let deadline:NodeJS.Timeout|undefined,forced=false
     let error='',status:Status='done'
+    const tools=execution(store,live,clock,send,ack=>worker.stdin.write(JSON.stringify(ack)+'\n'),()=>job?.stop())
     const lines=createInterface({input:worker.stdout})
     lines.on('line',line=>{
       if(line.startsWith('request=')){live.round=Number(line.slice(8));live.text=''}
       if(line.startsWith('delta=')){
         try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
       }
-      if(line.startsWith('tool=')){
-        let call='',tool='',result
-        try{
-          const request=JSON.parse(line.slice(5))
-          if(typeof request.call!=='string'||!request.call)throw Error('缺少工具调用编号')
-          call=request.call
-          tool=request.tool
-          if(tool==='clock_now'){
-            store.authorize(live,tool)
-            result={utc:clock()}
-          }else if(tool==='send_letter'){
-            store.authorize(live,tool,request.args.to)
-            const letter=send(name,request.args,{run:id,call})
-            result={sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due}
-          }else throw Error('未知工具')
-        }catch(e){result={...(tool==='send_letter'?{sent:false}:{}),error:e instanceof Error?e.message:'工具执行失败'}}
-        worker.stdin.write(JSON.stringify({tool,call,result})+'\n')
-      }
+      if(line.startsWith('tool='))tools.request(line.slice(5))
       if(line==='repeated input')status='repeated'
       if(line==='10 calls reached')status='limited'
     })
@@ -85,6 +71,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     worker.on('error',e=>{error=e.message})
     const done=new Promise<void>(resolve=>worker.once('close',code=>{
       clearTimeout(deadline)
+      tools.close()
       if(live.stopping)status='stopped'
       else if(code!==0)status='failed'
       try{
@@ -94,12 +81,13 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       resolve()
       drain()
     }))
-    job={live,done,stop(){
+    job={live,done,tools,stop(){
       if(live.stopping)return
       live.stopping=true
       const terminate=()=>{forced=worker.kill()}
       try{
         store.requestStop(live)
+        tools.cancel()
         deadline=setTimeout(terminate,2000)
       }catch(e){console.error('停止记录写入失败',e);terminate()}
     }}
@@ -124,6 +112,10 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'clock_now':return clock()
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
+      case 'decide':
+        if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
+        job.tools.decide(input.token,input.allow)
+        return input.id
       case 'stop':
         if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
         job.stop()

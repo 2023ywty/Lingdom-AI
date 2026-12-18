@@ -185,3 +185,8 @@ svg{flex-shrink:0;vertical-align:middle}
 .call{display:flex;gap:8px;align-items:center;margin:8px 0}
 #monitor .line strong{font-weight:550}
 #monitor .line small{font-size:12px}
+
+#sheet label.confirm-tool{display:flex;align-items:center;gap:8px;margin:-4px 0 12px}
+#sheet label.confirm-tool input{appearance:auto;width:15px;height:15px;margin:0;padding:0;accent-color:#85e5da}
+#sheet .approval{border:1px solid #79d0c966;background:#153b4166;border-radius:12px;padding:14px;margin:12px 0}
+#sheet .approval pre{max-height:32vh;overflow:auto}

@@ -8,6 +8,8 @@ import {nextBatch} from '../server/letters.ts'
 import {root,runtime,ticket,valid} from '../server/entry.ts'
 import {storage,validName,presets,type Run} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
+import {execution} from '../server/execution.ts'
+import type {Live} from '../server/store.ts'
 
 function sample(t: test.TestContext){
   mkdirSync(runtime,{recursive:true})
@@ -336,4 +338,42 @@ test('本次工具设置校验，服务再次核对行动权限、声明和名�
   assert.throws(()=>store.authorize({...live,stopping:true},'send_letter',name),/无权/)
   store.finish(id,'done')
   assert.throws(()=>store.authorize(live,'send_letter',name),/无权/)
+})
+
+test('确认只放行原调用，批准时重查权限，超时取消等待',async t=>{
+  const {store,input,name,evidence}=sample(t)
+  assert.throws(()=>store.prepare({...input,confirmTools:['other' as 'clock_now']}),/确认设置/)
+  const id=store.prepare({...input,confirmTools:['clock_now'],toolAccess:{clock_now:'initial'}})
+  const live:Live={id,name,round:1,mode:input.mode,text:'',stopping:false}
+  const folder=join(evidence,'初念-'+id)
+  const setVisible=(visible:string[])=>writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'初念',input:[],tools:{visible}}))
+  const replies:unknown[]=[]
+  let reads=0,stops=0
+  const sequence:string[]=[]
+  const env=execution(store,live,()=>String(++reads),()=>{throw Error('unexpected letter')},
+    ack=>{sequence.push('ack');replies.push(ack)},()=>{sequence.push('stop');stops++;env.cancel()})
+  const ask=(call:string)=>env.request(JSON.stringify({call,tool:'clock_now',args:{}}))
+  setVisible(['clock_now'])
+  ask('a')
+  assert.equal(reads,0)
+  const first=live.pending!.token
+  setVisible([])
+  env.decide(first,true)
+  assert.equal(reads,0)
+  assert.match(JSON.stringify(replies),/没有声明/)
+  setVisible(['clock_now'])
+  ask('b')
+  assert.throws(()=>env.decide(first,true),/无效/)
+  env.decide(live.pending!.token,true)
+  assert.equal(reads,1)
+  const file=join(folder,'行动.json')
+  writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,'utf8')),started:Date.now()-91000}))
+  ask('c')
+  await pause(20)
+  assert.equal(live.pending,undefined)
+  assert.equal(stops,1)
+  assert.deepEqual(sequence.slice(-2),['stop','ack'])
+  assert.equal(reads,1)
+  assert.equal(replies.length,3)
+  assert.match(readFileSync(join(folder,'授权.jsonl'),'utf8'),/expired/)
 })

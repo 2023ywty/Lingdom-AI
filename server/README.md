@@ -31,6 +31,10 @@
 
 「初念 → 本次工具设置」控制本次试跑或初念，可在 `run` 中指定 `"toolAccess":{"clock_now":"deferred","send_letter":"off"}`。起始加载（`initial`）从第一轮声明，按需加载（`deferred`）由模型申请后从下一轮声明，关闭（`off`）会从可用目录移除并拒绝执行。默认模板不接受开启寄信。同线程对照和断点重试沿用原行动的设置。自动收信仍用默认设置。
 
+在「本次工具设置」勾选某项的「每次执行前确认」，模型请求执行时，右上角显示「等待确认」。进入当前记录可查看调用编号与参数，包括收件人、短讯和信件全文。允许只对这一次调用有效。拒绝不执行这次操作，模型会收到拒绝结果并可能继续消耗额度。停止会结束本次行动。未勾选时沿用原行为。关闭页面不会批准请求，刷新可找回待确认项。等待计入行动的 90 秒，超时停止。自动收信沿用默认设置，网页直接寄信仍通过原投递入口。
+
+接口可在 `run` 中传 `"confirmTools":["send_letter","clock_now"]`。此项与加载方式独立，不能开启已关闭的工具。用 `GET /api/state` 读取 `active.id` 和 `active.pending`，后者包含 `tool`、`call`、`args`、`token` 和毫秒时间戳 `expires`。通过同一个 `POST /api/action` 发送 `{"op":"decide","id":"当前行动编号","token":"当前确认标识","allow":false}`。行动与标识必须同时匹配。标识只使用一次，收到允许后服务再次检查权限。已配对的网页和自动化都有答复权限。
+
 在「记录 → 某次思考 → 工具」查看已注册的工具、Core 调用前声明的工具、实际开始处理的次数，以及按调用编号关联的结果。「推理时间线」显示批内每一步的开始和结束。核对编码后的声明时，展开「编码后的请求 JSON」。老记录没有工具清单时仍可查看原始事件。
 
 在 `GET /api/run?id=行动编号` 中，`requests[i].tools.registered` 、`access` 和 `visible` 是当次本地记录，不会加入模型输入。模型提出的调用见 `receipts[i].items`。按 `call_id` 查找 `events[i]` 中的 `tool_begin`、`tool_end` 或 `tool_rejected`。批内操作另有 `tool_step` 和 `tool_step_end`，序号从 0 开始。一次调用的多步结果共用一个调用编号，见[构思批量操作](../engine/选取上下文.md#批量构思)。
@@ -86,7 +90,7 @@ Core 追踪在调用返回后写入 wire（调用 ID、原始时间、协议转�
 
 独立试跑中断或失败时，如果只有最后一轮缺少回执，原点、名单未变且该轮心思与请求吻合，可从这一轮重试。网页与自动化共用 POST /api/action 的 {"op":"retry","id":"原行动编号"}。新建独立行动，retryOf 与 retryRound 保留来源。新进程从对应思维的心思恢复，按原设置核对模型、思考强度、摘要、服务层级、协议、系统文字、选取顺序和输入项，任何差异都会在请求发出前终止。不会重放已执行的工具。模型仍可能发出新的操作，寄信会实际投递。没有自动重试。初念与收信暂不支持恢复。
 
-tool_begin 与 tool_end 标记工具调用的处理范围，末项布尔值表示处理流程是否返回成功。具体寄信结果以工具返回值和信箱为准。推理完成、工具处理结束和工作进程退出分别记录。
+tool_begin 与 tool_end 标记工具调用的处理范围，tool_end 的第 4 项为成功标记，第 5 项为处理结果。等待和决定写入行动目录的 `授权.jsonl`，读取记录时按轮次和调用编号合入时间线。服务与工作进程的时钟略有差异时，页面按调用先后排列授权事件，保留原始毫秒数。parallel_reads 显示并行调度的两个读取区间，重叠时长包含等待。具体寄信结果以工具返回值和信箱为准。推理完成、工具处理结束和工作进程退出分别记录。
 
 ### Core 中断观测补充
 
@@ -135,7 +139,8 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | `create` | name、fields。fields 可含 domain、by、idea、wish、relations | 新建灵 | 名字 |
 | `edit` | name、previous 原文、origin 新原文 | 编辑原点 | 名字 |
 | `system` | scene（被唤醒或收信寄信）、previous、text | 系统上下文 | 场景 |
-| `run` | name、origin 当前原文、mode（trial 或 first）、model、effort。可选 system、timeout 秒和 toolAccess | 独立试跑或开启初念 | 新行动编号 |
+| `run` | name、origin 当前原文、mode（trial 或 first）、model、effort。可选 system、timeout 秒、toolAccess 和 confirmTools | 独立试跑或开启初念 | 新行动编号 |
+| `decide` | id 当前行动编号、token 本次确认标识、allow 布尔值 | 允许这一次或拒绝这一次 | 当前行动编号 |
 | `stop` | id 当前行动编号 | 停止 | 当前行动编号 |
 | `retry` | id 中断的试跑编号 | 重试第 N 次推理 | 新行动编号 |
 | `variant` | id 来源试跑编号、system 本次系统文字 | 同线程对照 | 新行动编号 |

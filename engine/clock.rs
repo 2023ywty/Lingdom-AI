@@ -10,6 +10,7 @@ const LABEL: &str = "读取服务器当前 UTC 时间";
 const NAME: &str = "clock_now";
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
+    access: |_| crate::tools::Access::HostRead,
     label: LABEL,
     initial: false,
     batch: false,

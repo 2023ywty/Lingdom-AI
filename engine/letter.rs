@@ -10,6 +10,7 @@ use crate::{
 };
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
+    access: |_| crate::tools::Access::Ordered,
     label: "寄信",
     initial: true,
     batch: false,

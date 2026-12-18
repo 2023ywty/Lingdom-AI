@@ -1,25 +1,31 @@
 //! One registry for Lite declarations and native function dispatch.
+pub(crate) use crate::dispatch::dispatch;
 use crate::{
-    Reply, clock,
+    clock,
     context::{Context, Part, Snapshot},
     letter,
     mind::Archive,
     select_context::{self, Selector},
 };
 use codex_protocol::{
-    DEFAULT_FUNCTION_NAMESPACE,
-    dynamic_tools::DynamicToolFunctionSpec,
-    models::{FunctionCallOutputPayload, ResponseInputItem, ResponseItem},
+    DEFAULT_FUNCTION_NAMESPACE, dynamic_tools::DynamicToolFunctionSpec, models::ResponseItem,
 };
 use codex_tools::{
     ToolSpec, create_tools_json_for_responses_lite, dynamic_tool_to_responses_api_tool,
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 pub type Host<'a> = dyn FnMut(&str, &str, &Value) -> Result<Value, String> + 'a;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Access {
+    LocalRead,
+    HostRead,
+    Ordered,
+}
+
 pub(crate) struct Tool {
+    pub access: fn(&Value) -> Access,
     pub label: &'static str,
     pub initial: bool,
     pub name: &'static str,
@@ -28,7 +34,7 @@ pub(crate) struct Tool {
     pub declare: fn(&Selector) -> DynamicToolFunctionSpec,
     pub run: fn(&Selector, Call<'_, '_>) -> Result<Effect, String>,
 }
-const TOOLS: &[Tool] = &[select_context::TOOL, letter::TOOL, clock::TOOL];
+pub(crate) const TOOLS: &[Tool] = &[select_context::TOOL, letter::TOOL, clock::TOOL];
 
 pub(crate) struct Call<'a, 'b> {
     pub id: &'a str,
@@ -49,7 +55,7 @@ pub fn registered() -> Vec<&'static str> {
 }
 
 impl Tool {
-    fn mode(&self, menu: &Selector) -> &'static str {
+    pub(crate) fn mode(&self, menu: &Selector) -> &'static str {
         if !(self.enabled)(menu) {
             return "off";
         }
@@ -130,7 +136,7 @@ fn encode<'a>(
 }
 
 // Read the actual snapshot, including restored declarations, independently of today's registry.
-fn visible(input: &Context) -> Vec<&str> {
+pub(crate) fn visible(input: &Context) -> Vec<&str> {
     let mut names = Vec::new();
     for entry in input.entries() {
         if let ResponseItem::AdditionalTools { tools, .. } = entry.item {
@@ -172,194 +178,4 @@ pub(crate) fn arguments(item: &ResponseItem, expected: &str) -> Result<Value, St
         return Err("expected object arguments".into());
     }
     Ok(value)
-}
-
-// Keep the response group before appended materials, even across several edits.
-struct Composition {
-    next: Context,
-    exchange_at: usize,
-    branch: bool,
-}
-
-impl Composition {
-    fn apply(&mut self, effect: Effect) -> (bool, Value) {
-        match effect {
-            Effect::Replace(snapshot) => {
-                self.next = snapshot.context().clone();
-                self.exchange_at = self.next.parts.len();
-                (
-                    true,
-                    json!({"selected":self.next.parts.keys().collect::<Vec<_>>() }),
-                )
-            }
-            Effect::Append(result, chosen, fork) => {
-                if let Some(key) = chosen
-                    .parts
-                    .keys()
-                    .find(|k| self.next.parts.contains_key(*k))
-                {
-                    return (false, json!({"error":format!("duplicate key {key:?}")}));
-                }
-                if self.branch && fork {
-                    return (false, json!({"error":"already branching in this response"}));
-                }
-                self.next.parts.extend(chosen.parts);
-                self.branch |= fork;
-                (true, result)
-            }
-            Effect::Failed(result) => (false, result),
-        }
-    }
-}
-
-impl Tool {
-    fn operations<'a>(&self, args: &'a Value) -> Option<&'a [Value]> {
-        if !self.batch || args.get("batch").is_none() {
-            return None;
-        }
-        Some(
-            args["batch"]
-                .as_array()
-                .filter(|_| args.as_object().unwrap().len() == 1)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        )
-    }
-}
-
-pub(crate) fn dispatch(
-    menu: &Selector,
-    fixed: &Snapshot,
-    reply: &Reply,
-    archive: Option<&Archive>,
-    mut host: Option<&mut Host<'_>>,
-    observe: &mut dyn FnMut(Value) -> Result<(), String>,
-) -> Result<Option<(Snapshot, bool)>, String> {
-    let calls: Vec<_> = reply
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            ResponseItem::FunctionCall { call_id, name, .. } => Some((call_id, name, item)),
-            _ => None,
-        })
-        .collect();
-    let Some(&(first, _, _)) = calls.first() else {
-        return Ok(None);
-    };
-    let mut ids: HashSet<_> = fixed
-        .context()
-        .entries()
-        .filter_map(|entry| match entry.item {
-            ResponseItem::FunctionCall { call_id, .. } => Some(call_id),
-            _ => None,
-        })
-        .collect();
-    for &(id, name, _) in &calls {
-        if id.trim().is_empty()
-            || !ids.insert(id)
-            || fixed.context().parts.contains_key(&format!("call/{id}"))
-        {
-            observe(json!([
-                "tool_rejected",
-                id,
-                "empty or reused call ID",
-                name
-            ]))?;
-            return Err("empty or reused call ID".into());
-        }
-    }
-    let declared = visible(fixed.context());
-    let mut plan = Composition {
-        next: fixed.context().clone(),
-        exchange_at: fixed.context().parts.len(),
-        branch: false,
-    };
-    let mut round = reply.items.clone();
-    for &(id, name, item) in &calls {
-        let parsed = TOOLS
-            .iter()
-            .find(|t| t.name == name)
-            .ok_or_else(|| "unknown tool".to_owned())
-            .and_then(|t| match t.mode(menu) {
-                "off" => Err("tool disabled for this action".to_owned()),
-                _ if !declared.contains(&t.name) => {
-                    Err("tool not loaded in this request".to_owned())
-                }
-                _ => Ok(t),
-            })
-            .and_then(|t| arguments(item, t.name).map(|args| (t, args)));
-        let receipt = match parsed {
-            Err(error) => {
-                observe(json!(["tool_rejected", id, error, name]))?;
-                json!({"error":error})
-            }
-            Ok((tool, args)) => {
-                observe(json!(["tool_begin", id, name]))?;
-                let operations = tool.operations(&args);
-                let batch = operations.is_some();
-                let steps = operations.unwrap_or_else(|| std::slice::from_ref(&args));
-                let mut results = Vec::new();
-                let mut success = !steps.is_empty();
-                for (i, args) in steps.iter().enumerate() {
-                    let call = Call {
-                        id,
-                        args,
-                        current: &plan.next,
-                        archive,
-                        host: host.as_deref_mut(),
-                    };
-                    if batch {
-                        observe(json!(["tool_step", id, name, i]))?;
-                    }
-                    let effect = if !args.is_object() || args.get("batch").is_some() {
-                        Effect::Failed(json!({"error":"expected a single operation"}))
-                    } else {
-                        match (tool.run)(menu, call) {
-                            Ok(effect) => effect,
-                            Err(error) => {
-                                observe(json!(["tool_end",id,name,false,{"error":error}]))?;
-                                return Err(error);
-                            }
-                        }
-                    };
-                    let exact = calls.len() == 1 && !batch && matches!(effect, Effect::Replace(_));
-                    let (ok, result) = plan.apply(effect);
-                    if exact {
-                        observe(json!(["tool_end", id, name, ok, result]))?;
-                        return Ok(Some((plan.next.snapshot(), false)));
-                    }
-                    success &= ok;
-                    if batch {
-                        observe(json!(["tool_step_end", id, name, i, ok]))?;
-                        results.push(json!({"index":i,"ok":ok,"result":result}));
-                    } else {
-                        results.push(result)
-                    }
-                }
-                let receipt = if results.is_empty() {
-                    json!({"error":"expected batch alone with at least one operation"})
-                } else if batch {
-                    json!({"results":results})
-                } else {
-                    results.pop().unwrap()
-                };
-                observe(json!(["tool_end", id, name, success, receipt]))?;
-                receipt
-            }
-        };
-        round.push(
-            ResponseInputItem::FunctionCallOutput {
-                call_id: id.clone(),
-                output: FunctionCallOutputPayload::from_text(receipt.to_string()),
-            }
-            .into(),
-        );
-    }
-    // Preserve one native response and its paired outputs as an indivisible material.
-    plan.next.parts.shift_insert(
-        plan.exchange_at,
-        format!("call/{first}"),
-        Part::new(&reply.response_id, round),
-    );
-    Ok(Some((plan.next.snapshot(), plan.branch)))
 }

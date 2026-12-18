@@ -59,6 +59,14 @@ export function list(state:State,name:string){
     <span class="hint">${r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
+const decisions:Record<string,string>={waiting:'等待确认',allowed:'已允许',denied:'已拒绝',cancelled:'已取消',expired:'确认超时',closed:'进程退出，未执行'}
+function approval(live:Live){
+  const p=live.pending!
+  return '<div class="approval"><strong>等待确认 · '+esc(live.name)+' · '+esc(p.tool)+'</strong>'+
+    meta('第 '+live.round+' 次思考 · '+p.call)+json(p.args)+
+    help('仅决定本次调用。拒绝后模型会收到结果并继续思考。'+new Date(p.expires).toLocaleTimeString('zh-CN',{hour12:false})+' 前未处理将停止行动。')+
+    '<div class="row">'+btn('allow','允许这一次','primary',undefined,p.token)+btn('deny','拒绝这一次','plain',undefined,p.token)+'</div></div>'
+}
 function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[]){
   if(!req.tools)return ''
   const calls=items?.filter(item=>item.type==='function_call')
@@ -69,7 +77,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[]){
   const modes=access?Object.entries(access).map(([name,mode])=>name+' · '+(
     mode==='off'?'本次关闭':mode==='initial'?'起始加载':visible.includes(name)?'按需已加载':'可按需加载'
   )):[]
-  return fold('工具 · 声明 '+visible.length+' 项 · 已调用 '+started.length+' 次',
+  return fold('工具 · 声明 '+visible.length+' 项 · 进入处理 '+started.length+' 次',
     meta('已注册 · '+list(registered))+modes.map(meta).join('')+meta('调用前声明 · '+list(visible))+
     (calls?.length?calls.map(call=>{
       const id=call.call_id
@@ -77,7 +85,8 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[]){
       const reject=matches.find(e=>e[0]==='tool_rejected'),end=matches.find(e=>e[0]==='tool_end')
       const result=end?.[4] as {results?:{ok:boolean}[]}|undefined
       const partial=Array.isArray(result?.results)&&result.results.some(s=>s.ok)
-      const state=reject?'未执行':end?end[3]?'成功':partial?'部分成功':'失败':matches.some(e=>e[0]==='tool_begin')?'未见结束记录':'未见执行记录'
+      const decision=matches.filter(e=>e[0]==='approval').at(-1)?.[3]
+      const state=decision&&decision!=='allowed'?decisions[String(decision)]:reject?'未执行':end?end[3]?'成功':partial?'部分成功':'失败':matches.some(e=>e[0]==='tool_begin')?'未见结束记录':'未见执行记录'
       return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+
         (reject?meta(String(reject[2])):end?.[4]!=null?json(end[4]):'')
     }).join(''):meta(calls?'模型没有请求工具':'尚无完整模型回执')))
@@ -120,11 +129,17 @@ function alignment(event:unknown[],req?:Request){
     help('按完整 input 项比对。系统文字在调用前单列，可能由 Core 加入 input。')+
     (rows.join('')||meta('输入项完全一致')))
 }
+function parallel(event:unknown[]){
+  const [a,b]=event.slice(1) as [string,number|null,[number,number]][]
+  const label=([id,index,[start,end]]:typeof a)=>id+(index==null?'':' 第 '+(index+1)+' 项')+' · '+(end-start)+' μs'
+  const overlap=Math.max(0,Math.min(a[2][1],b[2][1])-Math.max(a[2][0],b[2][0]))
+  return meta(label(a))+meta(label(b))+meta('执行区间重叠 '+overlap+' μs，含等待时间')
+}
 function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
-  const labels:Record<string,string>={stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const labels:Record<string,string>={parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
   const seen=new Set<string>()
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
@@ -132,14 +147,21 @@ function timeline(events:unknown[]=[],req?:Request){
     const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
       key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
     if(!label)return []
-    const tool=key==='tool_step'||key==='tool_step_end'?' · '+event[1]+' · 第 '+(Number(event[3])+1)+' 项'+(event[4]===false?' · 失败':''):
+    const tool=key==='approval'?' · '+decisions[String(event[3])]+' · '+event[2]+' · '+event[1]:
+      key==='tool_step'||key==='tool_step_end'?' · '+event[1]+' · 第 '+(Number(event[3])+1)+' 项'+(event[4]===false?' · 失败':''):
       key==='tool_rejected'?' · '+event[3]+' · '+event[1]+' · '+event[2]:
       key==='tool_begin'||key==='tool_end'?' · '+String(event[2])+' · '+event[1]+(event[3]===false?' · 有失败项':''):''
     if(['text','arguments'].includes(key)&&seen.has(key))return []
     seen.add(key)
     const stamp=key.startsWith('wire')?Number(event[2]):at
-    const detail=key==='wire'?alignment(event,req)+fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
-    return [{stamp,html:meta((stamp>=start?'+':'')+(stamp-start)+' ms · '+label+tool)+detail}]
+    const detail=key==='parallel_reads'?parallel(event):key==='wire'?alignment(event,req)+fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
+    // Preserve both raw timestamps. The worker and server can disagree by a millisecond.
+    let order=stamp
+    if(key==='approval'){
+      const timeOf=(type:string)=>rows.find(r=>r.event?.[0]===type&&r.event[1]===event[1])?.at
+      order=Math.max(timeOf('tool_begin')??0,Math.min(stamp,timeOf('tool_end')??Infinity))
+    }
+    return [{stamp:order,html:meta((stamp>=start?'+':'')+(stamp-start)+' ms · '+label+tool+(order===stamp?'':' · 按调用先后排列'))+detail}]
   })
   return fold('推理时间线 · '+steps.length+' 个节点',steps.sort((a,b)=>a.stamp-b.stamp).map(s=>s.html).join(''))
 }
@@ -185,7 +207,7 @@ export function report(d:Detail,live?:Live){
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
     ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
-    ${live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
+    ${live?.pending?approval(live):live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
     ${r.final?'<div class="answer">'+meta('最后一次思考')+answer(r.final)+'</div>':''}
     ${r.error?`<p class="error">${esc(r.error)}</p>`:''}
     ${metrics({'思考':r.rounds+' 次','总 Token':r.total==null?'—':n(r.total),'用时':seconds(r.elapsed),'输入':sum('input_tokens'),'输出':sum('output_tokens'),'其中推理':sum('reasoning_output_tokens')})}

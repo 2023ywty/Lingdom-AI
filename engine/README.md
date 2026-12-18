@@ -4,7 +4,7 @@
 
 羽主导从 Codex Core 重构灵域。先实现上下文管理和 Agent 的底层能力，随后再接入灵域架构。[构思](选取上下文.md)已接入灵的思维目录。[执行器](initial.rs)编入同级 Core 订阅程序，初念与收信共用同一循环，处理构思、寄信和时钟回执。[本机服务](../server/README.md)负责网页、创建灵、信件投递、自动收信和运行记录。
 
-[工具注册与分发](tools.rs)由 `TOOLS` 收录各模块的 `Tool`，每项提供目录简述、启用条件、起始加载方式、声明生成、是否接受批量参数和执行函数。可用工具按配置在起始声明或[按需装载](选取上下文.md#查看和加载工具)时生成。模型回执中的调用由 `Thinking::dispatch` 送入同一注册表。操作说明见[批量构思](选取上下文.md#批量构思)，记录字段见[网页与接口](../server/README.md#模型可调用的操作)。
+[工具注册](tools.rs)和[执行分发](dispatch.rs)由 `TOOLS` 收录各模块的 `Tool`，每项提供目录简述、启用条件、起始加载方式、声明生成、是否接受批量参数和执行函数。可用工具按配置在起始声明或[按需装载](选取上下文.md#查看和加载工具)时生成。模型回执中的调用由 `Thinking::dispatch` 送入同一注册表。操作说明见[批量构思](选取上下文.md#批量构思)，记录字段见[网页与接口](../server/README.md#模型可调用的操作)。
 
 后续实现见[通用拼装](拼装.md)和[选取上下文 Skill 与 Luna 实测](选取上下文.md)。[库入口](lib.rs)统一导出单次调用、拼装和选材。
 
@@ -25,7 +25,7 @@
 | `model`、`reasoning.effort` | 调用方传入模型资料和强度。Core 按[模型定义](../../codex-core/upstream/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L10)解析强度。服务端另报模型名时才有 `server_model` |
 | `reasoning.summary`、`reasoning.context` | 初始沿用模型摘要设置，调用方可改。Core [按能力和协议筛选](../../codex-core/upstream/codex-rs/core/src/client.rs#L1239)。本次看到 `auto`，关闭摘要后该字段消失。模拟 Lite 分支还有 `all_turns` |
 | `input` | [默认基础指令](../../codex-core/upstream/codex-rs/protocol/src/models.rs#L1856)由调用方显式覆盖。传空串时本例只发用户项。传 `Answer briefly.` 时，Core 在原有用户项前放入一项 `developer`。两次请求均无顶层 `instructions` |
-| `tools`、`tool_choice`、`parallel_tool_calls` | 普通样本是空数组、`auto`、`false`。[Prompt 的工具列表、并行开关和缓存时长](../../codex-core/upstream/codex-rs/core/src/client_common.rs#L26)在外部库不可直接设置。手动指定 Lite 资料后，测试通过 `input[].additional_tools` 传了一份函数声明，顶层无 `tools`。真实后端能否接受仍未知 |
+| `tools`、`tool_choice`、`parallel_tool_calls` | 普通样本是空数组、`auto`、`false`。[Prompt 的工具列表、并行开关和缓存时长](../../codex-core/upstream/codex-rs/core/src/client_common.rs#L26)在外部库不可直接设置。手动指定 Lite 资料后，测试通过 `input[].additional_tools` 传了一份函数声明，顶层无 `tools`。后续[真实订阅实测](选取上下文.md#查看和加载工具)已验证 Lite 声明 |
 | `text.format` | 调用方给出输出 JSON Schema 和严格模式，Core [组装格式](../../codex-core/upstream/codex-rs/codex-api/src/common.rs#L535)。模拟端只检查收到的结构，不检验模型遵循程度 |
 | `stream`、`store`、`include` | 此路径由 Core 写入 `true`、`false`、`["reasoning.encrypted_content"]`。这些请求参数不能证明服务端保留行为，也没有提供明文的内部推理 |
 | `client_metadata`、`prompt_cache_key` | 元数据携带安装、会话、线程、回合和窗口标识，本例均为测试值。三次调用的[缓存键](../../codex-core/upstream/codex-rs/core/src/client.rs#L809)相同。没有实测缓存命中 |

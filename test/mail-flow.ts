@@ -25,7 +25,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover'][runs++]}
+    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -122,7 +122,7 @@ try{
   await page.locator('#monitor .round-item').nth(2).waitFor()
   await page.locator('#monitor .call').filter({hasText:'寄信 · 甲'}).first().waitFor()
   const round=page.locator('#monitor .round-item').nth(1)
-  await round.getByText('工具 · 声明 2 项 · 已调用 1 次',{exact:true}).click()
+  await round.getByText('工具 · 声明 2 项 · 进入处理 1 次',{exact:true}).click()
   await round.getByText('send_letter · 成功',{exact:true}).waitFor()
   await round.getByText('调用编号 · post',{exact:true}).waitFor()
   await round.getByText(/^推理时间线/).click()
@@ -233,11 +233,12 @@ try{
   assert.ok(results[2].error)
   assert.equal(results[3].sent,true)
   assert.deepEqual(results[4].current,['tool','原点.md'])
-  assert.deepEqual(results[5].results.map(r=>r.ok),[true,false,true])
-  assert.deepEqual(results[5].results[2].result.current,['tool','原点.md','origin-link'])
-  assert.deepEqual(events.filter(e=>e[0]==='tool_step_end').map(e=>[e[3],e[4]]),[[0,true],[1,false],[2,true]])
+  assert.deepEqual(results[5].results.map(r=>r.ok),[true,false,true,true])
+  assert.deepEqual(results[5].results[3].result.current,['tool','原点.md','origin-link'])
+  assert.deepEqual(events.filter(e=>e[0]==='tool_step_end').map(e=>[e[3],e[4]]),[[0,true],[1,false],[2,true],[3,true]])
+  assert.equal(events.filter(e=>e[0]==='parallel_reads').length,1)
   assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===batchId).map(l=>l.id),[results[3].id])
-  console.log('同一响应 6 个调用，5 个进入处理，1 个未执行，按编号返回 6 份结果。批内 3 步有 2 步成功。成功投递 1 次。')
+  console.log('同一响应 6 个调用，5 个进入处理，1 个未执行，按编号返回 6 份结果。批内 4 步有 3 步成功。成功投递 1 次。')
   const found=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
     toolAccess:{send_letter:'deferred',clock_now:'off'}})
   for(let i=0;i<150&&control.active();i++)await pause(50)
@@ -254,6 +255,43 @@ try{
   assert.match(outputs2[3].error,/not loaded/)
   assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===found).map(l=>l.source),[{run:found,call:'delivered'}])
   console.log('按需寄信保留原前缀，关闭的时钟不入目录，同轮提前使用寄信被拒，下一轮投递一次。')
+  for(const decision of ['deny','allow','stop']){
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      toolAccess:{clock_now:'initial'},confirmTools:['send_letter']})
+    for(let i=0;i<100&&!control.active()?.pending;i++)await pause(30)
+    const pending=control.active()?.pending
+    assert.ok(pending,JSON.stringify(store.detail(id).summary))
+    const {token}=pending
+    assert.equal(pending.tool,'send_letter')
+    const sent=()=>store.mail.list().filter(l=>'run' in l.source&&l.source.run===id)
+    assert.equal(sent().length,0)
+    assert.throws(()=>control.act({op:'decide',id,token:token+'x',allow:true}),/无效/)
+    if(decision==='deny'){
+      await page.reload()
+      await page.locator('#monitor .approval').waitFor()
+      assert.match(await page.locator('.approval pre').innerText(),/<b>正文<\/b>/)
+      await page.locator('.approval [data-do=deny]').click()
+    }else if(decision==='allow')control.act({op:'decide',id,token,allow:true})
+    else control.act({op:'stop',id})
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,decision==='stop'?'stopped':'done',d.summary.error)
+    assert.equal(d.forced,false)
+    assert.throws(()=>control.act({op:'decide',id,token,allow:true}))
+    assert.equal(sent().length,decision==='allow'?1:0)
+    const log=d.events[0].map(e=>(e as {event:unknown[]}).event)
+    assert.deepEqual(log.filter(e=>e[0]==='approval').map(e=>e[3]),['waiting',decision==='allow'?'allowed':decision==='deny'?'denied':'cancelled'])
+    const pair=log.find(e=>e[0]==='parallel_reads')
+    assert.ok(pair)
+    assert.deepEqual(pair.slice(1).map(e=>(e as unknown[])[0]),['at','read'])
+    if(decision==='stop')assert.equal(d.requests.length,1)
+    else{
+      const returns=d.requests[1].input.filter(i=>i.type==='function_call_output')
+      assert.deepEqual(returns.map(i=>i.call_id),['at','read','write'])
+      assert.equal(JSON.parse(returns[2].output!).sent,decision==='allow')
+    }
+  }
+  console.log('独立时钟和心思对照并行分发，模型回执有序。寄信逐次确认、刷新后拒绝、停止及过期凭据检查通过。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{
