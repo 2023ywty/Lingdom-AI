@@ -72,10 +72,10 @@ export function birth(text:string){
 function createOrigin(template:string,name:string,fields:Record<string,string>){
   const {domain='',by='',idea='',wish='',relations=''}=fields
   if([domain,by].some(s=>/[|\r\n]/.test(s)))throw Error('域和唤醒者请各填一行，不含竖线')
-  let text=template.replace('| | | | 祈愿 |',()=>['',name,domain,by,'祈愿',''].join(' | ').trim())
-  for(const [heading,content] of [['最初的念头',idea],['唤醒祈愿',wish],['初始关系',relations]]){
-    if(content)text=text.replace('## '+heading, title=>title+'\n\n'+content)
-  }
+  const sections:Record<string,string>={'最初的念头':idea,'唤醒祈愿':wish,'初始关系':relations}
+  // Match only the original template. Submitted Markdown may quote another section's heading.
+  const text=template.replace('| | | | 祈愿 |',()=>['',name,domain,by,'祈愿',''].join(' | ').trim())
+    .replace(/^## (最初的念头|唤醒祈愿|初始关系)$/gm,(title,key)=>sections[key]?title+'\n\n'+sections[key]:title)
   if(birth(text).name!==name)throw Error('默认原点的诞生表已改变')
   return text
 }

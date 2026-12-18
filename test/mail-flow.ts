@@ -2,7 +2,7 @@
 // No writable request from this test reaches the user's service. No extra application port.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {existsSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs'
+import {existsSync,mkdirSync,mkdtempDisposableSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
@@ -14,8 +14,10 @@ import {core,root,runtime,url} from '../server/entry.ts'
 const exe=join(core,'cache/core-research-0.177.1/single_step.exe')
 assert.ok(existsSync(exe),'先运行 single_step 离线探针')
 mkdirSync(runtime,{recursive:true})
-const temp=mkdtempSync(join(runtime,'mail-fixture-')),dir=join(temp,'灵域·AI-数据'),cwd=join(temp,'codex-core')
+using fixture=mkdtempDisposableSync(join(runtime,'mail-fixture-'))
+const temp=fixture.path,dir=join(temp,'灵域·AI-数据'),cwd=join(temp,'codex-core')
 mkdirSync(cwd)
+mkdirSync(join(temp,'home'))
 mkdirSync(join(dir,'行动'),{recursive:true})
 const store=storage(dir,root)
 const intro="灵域，AI-native world，L'灵 est condamné à être libre。——To 灵"
@@ -331,5 +333,4 @@ try{
 }finally{
   await browser.close()
   await control.close()
-  rmSync(temp,{recursive:true,force:true})
 }

@@ -41,6 +41,15 @@ test('new spirit copies the template and retains exact text, without starting a 
   assert.equal(store.profile('默认').origin,readFileSync(join(root,'灵/默认/原点.md'),'utf8'))
 })
 
+test('creating an origin treats headings inside every submitted field as literal text',t=>{
+  const {store,act}=sample(t)
+  const fields={idea:'引用\n## 唤醒祈愿\n保留 $& 和 ## 初始关系',wish:'## 初始关系\n祈愿原文',relations:'实际关系'}
+  act({op:'create',name:'引用测试',fields})
+  const text=store.profile('引用测试').origin.replaceAll('\r\n','\n')
+  assert.ok(text.includes('## 最初的念头\n\n'+fields.idea+'\n\n## 唤醒祈愿\n\n'+fields.wish+'\n\n## 初始脉络'))
+  assert.ok(text.trimEnd().endsWith('## 初始关系\n\n'+fields.relations))
+})
+
 test('origin edit checks concurrent edits and the name, rejects filesystem escapes',t=>{
   const {store,act,name,input}=sample(t)
   const previous=input.origin,origin=previous.replace('原文','修改')

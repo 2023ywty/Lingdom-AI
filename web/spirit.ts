@@ -33,14 +33,16 @@ export function images(p:Profile){
   }).join('')+fold('Markdown 原文',pre(p.images)))
 }
 export function origin(p:Profile){
-  const section=(heading:string)=>p.origin.split('## '+heading)[1]?.split(/\n## /)[0].trim()
+  const blocks=p.origin.split(/^## (诞生|最初的念头|唤醒祈愿|初始脉络|初始关系)[ \t]*\r?$/gm)
+  const headings=blocks.filter((_,i)=>i%2===1)
+  const section=(title:string)=>headings.includes(title)?blocks[2*headings.indexOf(title)+2].trim():''
   const {domain,by,method}=p.birth
   const rows=[['诞生的域',domain],['唤醒者',by],['唤醒方式',method]]
   const thoughts=p.minds.reduce((a,m)=>a+m.thoughts.length,0)
   return `<div class="birth">${rows.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v||'—')}</strong></div>`).join('')}</div>
-    <h3>最初的念头</h3>${prose(section('最初的念头'))}
+    ${new Set(headings).size!==headings.length?help('原点包含同名章节，以下显示完整原文。')+pre(p.origin):`<h3>最初的念头</h3>${prose(section('最初的念头'))}
     <h3>唤醒祈愿</h3><div class="wish">${icon('lotus',20)}<span>${esc(section('唤醒祈愿')||'（空）')}</span></div>
-    ${section('初始关系')?'<h3>初始关系</h3>'+prose(section('初始关系')):''}
+    ${section('初始关系')?'<h3>初始关系</h3>'+prose(section('初始关系')):''}`}
     ${sep}
     <div class="list">${item('images','box','初始意象','意象与对应含义')}
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}

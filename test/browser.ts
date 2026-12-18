@@ -168,6 +168,13 @@ try{
     }
   }
   await page.locator('#preset').selectOption({label:'GPT-6 Luna · low'})
+  await click('create','#corner')
+  await page.locator('input[name=name]').fill('引用测试')
+  await page.locator('textarea[name=idea]').fill('引用\n## 唤醒祈愿\n保留 $&')
+  await page.locator('textarea[name=wish]').fill('实际祈愿')
+  await page.locator('#popup button[type=submit]').click()
+  await page.getByText('原点包含同名章节，以下显示完整原文。').waitFor()
+  assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n实际祈愿/)
   assert.deepEqual(errors,[])
-  console.log('Edge: paired, reload, origin, edit form, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
+  console.log('Edge: paired, reload, origin, edit form, Markdown fields, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();rmSync(dir,{recursive:true,force:true})}

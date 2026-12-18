@@ -7,7 +7,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "vite build web --outDir ../dist --emptyOutDir",
+    "build": "vite build web --outDir ../dist --emptyOutDir --manifest",
     "start": "node server/start.ts",
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit",
