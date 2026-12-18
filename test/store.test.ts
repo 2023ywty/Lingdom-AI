@@ -8,6 +8,7 @@ import {nextBatch} from '../server/letters.ts'
 import {root,runtime,ticket,valid} from '../server/entry.ts'
 import {storage,validName,presets,type Run} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
+import {publishDirectory} from '../server/publish.ts'
 import {task} from '../server/task.ts'
 import {createInterface} from 'node:readline'
 import {execution} from '../server/execution.ts'
@@ -461,4 +462,30 @@ test('programmatic calls and Core share authorization, input, timeouts and close
   assert.equal(ack[1],'stop')
   assert.equal(ack.length,3)
   assert.match(readFileSync(join(folder,'交互.jsonl'),'utf8'),/expired/)
+})
+
+test('目录短暂占用只重试最后一步，已有目标和其他错误立即返回',t=>{
+  const {dir}=sample(t)
+  const stage=join(dir,'stage'),target=join(dir,'target')
+  mkdirSync(stage)
+  writeFileSync(join(stage,'原文'),'一次')
+  let calls=0
+  const busy=Object.assign(Error('busy'),{code:'EPERM'})
+  const move=(from:string,to:string)=>{
+    if(++calls<3)throw busy
+    renameSync(from,to)
+  }
+  publishDirectory(stage,target,move)
+  assert.equal(calls,3)
+  assert.equal(readFileSync(join(target,'原文'),'utf8'),'一次')
+  mkdirSync(stage)
+  calls=0
+  assert.throws(()=>publishDirectory(stage,target,move),busy)
+  assert.equal(calls,1)
+  assert.throws(()=>publishDirectory(stage,join(dir,'other'),()=>{
+    calls++
+    throw Object.assign(Error('disk full'),{code:'ENOSPC'})
+  }),/disk full/)
+  assert.equal(calls,2)
+  assert.ok(existsSync(stage))
 })

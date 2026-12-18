@@ -1,6 +1,7 @@
+import {publishDirectory} from './publish.ts'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,renameSync,writeFileSync} from 'node:fs'
+import {cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {basename,join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {access,core,data,root} from './entry.ts'
@@ -48,7 +49,7 @@ function backup(){
   ensure(!existsSync(access)&&isDeepStrictEqual(heads,versions()),'服务已启动或源码发生变化')
   writeFileSync(join(stage,'manifest.json'),JSON.stringify({version:1,heads,bundles,files},null,2))
   const target=join(home,new Date().toISOString().replace(/[:.]/g,'-'))
-  renameSync(stage,target)
+  publishDirectory(stage,target)
   console.log('快照已校验',target)
 }
 function restore(name:string){

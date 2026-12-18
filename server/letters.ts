@@ -1,5 +1,6 @@
+import {publishDirectory} from './publish.ts'
 import {randomUUIDv7} from 'node:crypto'
-import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 
 export type Letter={to:string,summary:string,body:string}
@@ -65,7 +66,7 @@ export function letters(root:string,names:()=>string[]){
         writeFileSync(index,`[${from} → ${to}](../../${link})\n\n${summary}\n`,{flag:'wx'})
         refs.push(index)
       }
-      renameSync(stage,folder(id))
+      publishDirectory(stage,folder(id))
       return info
     }catch(e){
       for(const file of refs)rmSync(file,{force:true})

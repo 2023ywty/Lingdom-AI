@@ -1,3 +1,4 @@
+import {publishDirectory} from './publish.ts'
 import {appendFileSync,existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
 import {materialChanges,measure,textDifference} from './context.ts'
 import {isDeepStrictEqual} from 'node:util'
@@ -150,7 +151,7 @@ export function storage(root:string,assets:string){
     try {
       cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')&&!s.endsWith('.gitkeep')})
       writeFileSync(join(stage,'原点.md'),text)
-      renameSync(stage,join(spirits,name))
+      publishDirectory(stage,join(spirits,name))
     }finally{rmSync(stage,{recursive:true,force:true})}
     return name
   }
