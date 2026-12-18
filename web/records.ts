@@ -1,6 +1,7 @@
 import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../server/store.ts'
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
-import {comparison,equality as change} from './compare'
+import {groupMaterials} from '../server/materials.ts'
+import {comparison,describeMaterials,equality as change} from './compare'
 import {icon} from './marks'
 
 export const status={running:'运行中',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
@@ -71,16 +72,12 @@ function incomplete(events:unknown[]=[],fallback=''){
 }
 const position=(start:number,end:number)=>end===start+1?'第 '+end+' 项':'第 '+(start+1)+'–'+end+' 项'
 function materials(req:Request){
-  const parts=req.parts
-  if(!parts)return entries(req.input)
-  if(!Array.isArray(parts)||parts.some((p,i)=>!p||p.key!==req.keys?.[i]||!Number.isSafeInteger(p.count)||p.count<0)
-    ||parts.length!==req.keys?.length||parts.reduce((n,p)=>n+p.count,0)!==req.input.length)
-    return help('材料范围与输入不一致，按原始输入展示。')+entries(req.input)
-  let end=0
-  return parts.map(p=>{
-    const start=end
-    end+=p.count
-    return '<h3>'+esc(p.key)+'</h3>'+meta((p.count?position(start,end):'空材料')+' · 来源 · '+p.source)+entries(req.input.slice(start,end))
+  if(!req.parts)return entries(req.input)
+  const groups=groupMaterials(req)
+  if(!groups)return help('材料范围与输入不一致，按原始输入展示。')+entries(req.input)
+  return [...groups].map(([key,{start,source,items}])=>{
+    const label=items.length?position(start,start+items.length):'空材料'
+    return '<h3>'+esc(key)+'</h3>'+meta(label+' · 来源 · '+source)+entries(items)
   }).join('')
 }
 function alignment(event:unknown[],req?:Request){
@@ -132,7 +129,8 @@ function contextStats(d:Detail,i:number){
   return fold('上下文占用 · '+m.items+' 项 · '+n(m.inputBytes)+' B',
     meta('input 数组 '+n(m.inputBytes)+' B · 工具声明 '+n(m.declarationBytes)+' B')+prefix+
     (identity?meta('线程'+change(identity.thread)+' · 会话'+change(identity.session)+' · 回合'+change(identity.turn)):'')+
-    (c?.changes.length?meta('input 变动 · '+c.changes.join(' / ')):'')+
+    (c?describeMaterials(d.materials[i]):'')+
+    (c?.changes.length?meta('编码后 input 按位置比较 · '+c.changes.join(' / ')):'')+
     meta('回执输入 '+n(u?.input_tokens)+' Token · 缓存命中 '+n(u?.cached_input_tokens)+' Token'+hit)+
     comparison(d.summary.id+':'+(i+1))+help('按最后一次捕获的紧凑 JSON 计算 UTF-8 字节。声明包括 input 内的工具项与顶层工具列表。前缀仅比较 input 的完整项。'))
 }

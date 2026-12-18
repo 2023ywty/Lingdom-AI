@@ -1,5 +1,5 @@
 import {existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
-import {measure,textDifference} from './context.ts'
+import {materialChanges,measure,textDifference} from './context.ts'
 import {isDeepStrictEqual} from 'node:util'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
@@ -206,12 +206,13 @@ export function storage(root:string,assets:string){
       const request=json<Request & Model>(join(dir,'请求-'+key+'.json'))
       const file=join(dir,'回执-'+key+'.json')
       const usage=existsSync(file)?json<Receipt>(file).usage:null
-      return {base:request.base,events:rows(dir,round),info:{ref,model:request.model,effort:request.effort,thought:request.thought,usage}}
+      return {request,events:rows(dir,round),info:{ref,model:request.model,effort:request.effort,thought:request.thought,usage}}
     }
     const a=sample(against),b=sample(id)
     const [before,after]=measure([a.events,b.events])
     if(!before||!after)throw Error('请选择两次已有编码请求记录的推理')
-    return {system:textDifference(a.base,b.base),before:{...a.info,...before},after:{...b.info,...after}}
+    return {system:textDifference(a.request.base,b.request.base),materials:materialChanges(a.request,b.request),
+      before:{...a.info,...before},after:{...b.info,...after}}
   }
   function detail(id:string,active?:string,includeEvents=true){
     const dir=path(id), list=files(dir)
@@ -237,11 +238,19 @@ export function storage(root:string,assets:string){
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
     const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
-    let source:unknown[]=[]
+    let source:unknown[]=[],reference:Request|undefined
     const sourceId=spec?.variantOf??spec?.retryOf,sourceRound=spec?.variantOf?1:spec?.retryRound
     if(includeEvents&&sourceId&&sourceRound&&Number.isInteger(sourceRound)){
-      try{source=rows(path(sourceId),sourceRound)}catch{/* source may have been archived */}
+      try{
+        const folder=path(sourceId)
+        source=rows(folder,sourceRound)
+        reference=json<Request>(join(folder,'请求-'+String(sourceRound).padStart(2,'0')+'.json'))
+      }catch{/* source may have been archived */}
     }
+    const materials=includeEvents?requests.map((r,i)=>{
+      const prior=i?requests[i-1]:reference
+      return prior?materialChanges(prior,r):null
+    }):[]
     const measurements=measure(events,source)
     if(includeEvents&&spec?.ended&&requests.length>receipts.length){
       events.at(-1)?.push({at:spec.ended,event:['worker_exit',status,spec.error??null]})
@@ -264,7 +273,7 @@ export function storage(root:string,assets:string){
       &&!!heart&&heart.model===spec.model&&heart.effort===spec.effort&&heart.base===system&&lastRequest.base===system
       &&isDeepStrictEqual(heart.parts.map(p=>p.key),lastRequest.keys)
       &&isDeepStrictEqual(heart.parts.flatMap(p=>p.items),lastRequest.input)
-    return {measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
+    return {materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
   function state(active?:Live){

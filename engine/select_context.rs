@@ -14,11 +14,27 @@ use serde_json::{Value, json};
 const NAME: &str = "select_context";
 const SKILL: &str = include_str!("../.agents/skills/select-context/SKILL.md");
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Selector {
     available: Context,
     pub(crate) people: Vec<String>,
     labels: serde_json::Map<String, Value>,
+}
+
+impl Default for Selector {
+    fn default() -> Self {
+        let mut menu = Self {
+            available: Context::default(),
+            people: Vec::new(),
+            labels: serde_json::Map::new(),
+        };
+        menu.register(
+            "origin-link",
+            "原点链接",
+            Part::text("原点.md", "user", "[原点](原点.md)"),
+        );
+        menu
+    }
 }
 
 impl Selector {
@@ -29,9 +45,32 @@ impl Selector {
         {
             return Err(format!("empty or repeated catalog key {key:?}"));
         }
+        self.register(key, label, part);
+        Ok(())
+    }
+
+    fn register(&mut self, key: &str, label: &str, part: Part) {
         self.available.parts.insert(key.into(), part);
         self.labels.insert(key.into(), label.into());
-        Ok(())
+    }
+
+    pub(crate) fn incoming(&mut self, letter: letter::Incoming) -> Result<(), String> {
+        if !letter.in_system {
+            let notice = format!(
+                "[{}的来信]({})\n{}",
+                letter.from, letter.key, letter.summary
+            );
+            self.register(
+                "letter-link",
+                "来信链接与留言",
+                Part::text(&letter.key, "user", notice),
+            );
+        }
+        self.offer(
+            &letter.key,
+            &format!("{}的来信", letter.from),
+            Part::text(&letter.key, "user", letter.body),
+        )
     }
 
     pub fn spec(&self) -> DynamicToolFunctionSpec {
@@ -167,7 +206,14 @@ impl Selector {
             }
             let args: Value = serde_json::from_str(arguments).map_err(|e| e.to_string())?;
             let receipt = send.ok_or("letter service unavailable")?(call_id, args)?;
-            return Self::append(fixed.context(), reply, call_id, receipt, Context::default(), false);
+            return Self::append(
+                fixed.context(),
+                reply,
+                call_id,
+                receipt,
+                Context::default(),
+                false,
+            );
         }
         let args = Self::arguments(call)?;
         let op = match args.get("op") {
@@ -261,12 +307,18 @@ impl Selector {
         Ok(base)
     }
 
+    pub(crate) fn opening(&self) -> Result<Snapshot, String> {
+        let mut base = self.initial()?.context().clone();
+        if let Some(link) = self.available.parts.get("letter-link") {
+            base.parts.insert("letter-link".into(), link.clone());
+        }
+        Ok(base.snapshot())
+    }
+
     pub fn initial(&self) -> Result<Snapshot, String> {
         let mut base = self.frame()?;
-        base.parts.insert(
-            "origin-link".into(),
-            Part::text("原点.md", "user", "[原点](原点.md)"),
-        );
+        base.parts
+            .extend(self.available.select(&["origin-link"])?.parts);
         Ok(base.snapshot())
     }
 }

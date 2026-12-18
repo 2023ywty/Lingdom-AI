@@ -31,7 +31,7 @@ function build(){
   if(!existsSync(join(root,'node_modules/vite/package.json')))run('npm ci --no-audit --no-fund')
   const stale=(to:string,files:string[])=>!existsSync(to)||files.some(f=>statSync(f).mtimeMs>statSync(to).mtimeMs)
   const sources=(dir:string)=>readdirSync(join(root,dir),{withFileTypes:true}).filter(f=>f.isFile()).map(f=>join(root,dir,f.name))
-  if(stale(join(root,'dist/index.html'),[...sources('web'),join(root,'package-lock.json')]))run('npm run build')
+  if(stale(join(root,'dist/index.html'),[...sources('web'),join(root,'server/materials.ts'),join(root,'package-lock.json')]))run('npm run build')
   if(stale(join(core,binary),[...sources('engine').filter(s=>s.endsWith('.rs')),join(core,'subscription.rs'),join(root,'.agents/skills/select-context/SKILL.md')]))
   {
     const bundled=join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')

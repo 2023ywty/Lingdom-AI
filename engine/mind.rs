@@ -96,6 +96,9 @@ impl Thinking {
         let mut menu = Selector::default();
         menu.people = people;
         menu.offer("原点.md", "原点", Part::text("原点.md", "user", text))?;
+        if let Some(letter) = incoming {
+            menu.incoming(letter)?;
+        }
         let archive = Archive(dir);
         let current = if archive
             .0
@@ -105,28 +108,7 @@ impl Thinking {
         {
             archive.load()?.snapshot()
         } else {
-            let initial = menu.initial()?;
-            if let Some(letter) = incoming {
-                let mut ctx = initial.context().clone();
-                if !letter.in_system {
-                    let notice = format!(
-                        "[{}的来信]({})\n{}",
-                        letter.from, letter.key, letter.summary
-                    );
-                    ctx.parts.insert(
-                        "letter-link".into(),
-                        Part::text(&letter.key, "user", notice),
-                    );
-                }
-                menu.offer(
-                    &letter.key,
-                    &format!("{}的来信", letter.from),
-                    Part::text(&letter.key, "user", letter.body),
-                )?;
-                ctx.snapshot()
-            } else {
-                initial
-            }
+            menu.opening()?
         };
         Ok(Self {
             archive,

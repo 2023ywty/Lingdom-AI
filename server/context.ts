@@ -1,4 +1,19 @@
 import {isDeepStrictEqual} from 'node:util'
+import {groupMaterials} from './materials.ts'
+import type {Request} from './store.ts'
+
+export function materialChanges(before:Request,after:Request){
+  const a=groupMaterials(before),b=groupMaterials(after)
+  if(!a||!b)return null
+  const left=[...a.keys()],right=[...b.keys()]
+  const from=left.filter(k=>b.has(k)),to=right.filter(k=>a.has(k))
+  return {
+    added:right.filter(k=>!a.has(k)),removed:left.filter(k=>!b.has(k)),
+    source:to.filter(k=>a.get(k)!.source!==b.get(k)!.source),
+    content:to.filter(k=>!isDeepStrictEqual(a.get(k)!.items,b.get(k)!.items)),
+    order:isDeepStrictEqual(from,to)?null:{from,to}
+  }
+}
 
 type Body={input:unknown[],tools?:unknown[],prompt_cache_key?:string,
   client_metadata?:{thread_id?:string,session_id?:string,turn_id?:string}}

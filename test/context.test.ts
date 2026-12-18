@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {measure,textDifference} from '../server/context.ts'
+import type {Entry,Request} from '../server/store.ts'
+import {materialChanges,measure,textDifference} from '../server/context.ts'
 
 const tool={type:'additional_tools',tools:['构思']}
 const request=(input:unknown[],key='a')=>[{event:['wire','id',0,{input,prompt_cache_key:key}]}]
@@ -33,4 +34,26 @@ test('系统文字按 Unicode 码点比较，不重复计入匹配的首尾',()=
   assert.deepEqual(textDifference('🌱甲乙','🌱丙乙'),{equal:false,offset:1,before:{length:1,text:'甲'},after:{length:1,text:'丙'}})
   assert.deepEqual(textDifference('a','aa'),{equal:false,offset:1,before:{length:0,text:''},after:{length:1,text:'a'}})
   assert.deepEqual(textDifference('x','x'),{equal:true})
+})
+
+const planned=(...keys:string[]):Request=>({
+  at:0,thought:'a',base:'',keys,
+  input:keys.flatMap<Entry>(k=>k==='call'?[{type:'function_call'},{type:'function_call_output',output:'回执'}]:[{type:'message',role:k}]),
+  parts:keys.map(key=>({key,source:key,count:key==='call'?2:1}))
+})
+test('增删整组材料不改变其余材料的相对顺序，回执与调用共用编号',()=>{
+  const a=planned('a','call','b'),b=planned('x','a','call')
+  assert.deepEqual(materialChanges(a,b),{added:['x'],removed:['b'],order:null,source:[],content:[]})
+  b.input.at(-1)!.output='新回执'
+  b.parts![1].source='另一个来源'
+  assert.deepEqual(materialChanges(a,b),{added:['x'],removed:['b'],order:null,source:['a'],content:['call']})
+})
+test('只比较共同材料的顺序，空选后重选不会猜测操作意图',()=>{
+  assert.deepEqual(materialChanges(planned('a','b','c'),planned('b','d','a')),{
+    added:['d'],removed:['c'],order:{from:['a','b'],to:['b','a']},source:[],content:[]})
+})
+test('历史缺失、重复键或材料范围无效时不推断变化',()=>{
+  const a=planned('a')
+  for(const b of [planned('a','a'),{...a,parts:undefined},{...a,keys:['x']},{...a,input:[]},
+    {...a,parts:[{key:'a',source:'a',count:-1}]}])assert.equal(materialChanges(a,b),null)
 })
