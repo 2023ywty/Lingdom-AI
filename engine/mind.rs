@@ -130,9 +130,22 @@ impl Thinking {
         reply: &Reply,
         send: Option<&mut crate::letter::SendLetter<'_>>,
     ) -> Result<Option<Self>, String> {
-        let Some((current, branch)) =
-            self.menu
-                .compose(&self.current, reply, Some(&self.archive), send)?
+        self.dispatch(reply, send, &mut |_| Ok(()))
+    }
+    pub fn dispatch(
+        &self,
+        reply: &Reply,
+        send: Option<&mut crate::letter::SendLetter<'_>>,
+        observe: &mut dyn FnMut(Value) -> Result<(), String>,
+    ) -> Result<Option<Self>, String> {
+        let Some((current, branch)) = crate::tools::dispatch(
+            &self.menu,
+            &self.current,
+            reply,
+            Some(&self.archive),
+            send,
+            observe,
+        )?
         else {
             return Ok(None);
         };

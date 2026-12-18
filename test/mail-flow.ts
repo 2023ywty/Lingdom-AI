@@ -25,7 +25,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume'][runs++]}
+    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -122,6 +122,9 @@ try{
   await page.locator('#monitor .round-item').nth(2).waitFor()
   await page.locator('#monitor .call').filter({hasText:'寄信 · 甲'}).first().waitFor()
   const round=page.locator('#monitor .round-item').nth(1)
+  await round.getByText('工具 · 声明 2 项 · 已调用 1 次',{exact:true}).click()
+  await round.getByText('send_letter · 成功',{exact:true}).waitFor()
+  await round.getByText('调用编号 · post',{exact:true}).waitFor()
   await round.getByText(/^推理时间线/).click()
   await round.getByText('编码后的请求 JSON',{exact:true}).click()
   const body=JSON.parse(await round.locator('details[open] details[open] pre').innerText())
@@ -214,6 +217,26 @@ try{
   assert.equal(varied.measurements[0]?.comparison?.sameKey,true)
   assert.equal(store.detail(fork).requests[0].base,intro)
   assert.throws(()=>control.act({op:'variant',id:cut,system:'x'}))
+  const batchId=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  for(let i=0;i<150&&control.active();i++)await pause(50)
+  const batch=store.detail(batchId)
+  assert.equal(batch.summary.status,'done',batch.summary.error)
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter'],visible:['select_context','send_letter']})
+  const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
+  assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
+  assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
+  const outputs=batch.requests[1].input.filter(i=>i.type==='function_call_output')
+  assert.deepEqual(outputs.map(i=>i.call_id),['select','bad','unknown','good','check','many'])
+  const results=outputs.map(i=>JSON.parse(i.output!))
+  assert.equal(results[1].sent,false)
+  assert.ok(results[2].error)
+  assert.equal(results[3].sent,true)
+  assert.deepEqual(results[4].current,['tool','原点.md'])
+  assert.deepEqual(results[5].results.map(r=>r.ok),[true,false,true])
+  assert.deepEqual(results[5].results[2].result.current,['tool','原点.md','origin-link'])
+  assert.deepEqual(events.filter(e=>e[0]==='tool_step_end').map(e=>[e[3],e[4]]),[[0,true],[1,false],[2,true]])
+  assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===batchId).map(l=>l.id),[results[3].id])
+  console.log('同一响应 6 个调用，5 个进入处理，1 个未执行，按编号返回 6 份结果。批内 3 步有 2 步成功。成功投递 1 次。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{

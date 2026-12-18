@@ -23,6 +23,7 @@ function tool(entry:Entry){
     const a=JSON.parse(entry.arguments??'{}')
     if(entry.name==='send_letter')return '寄信 · '+a.to
     if(entry.name!=='select_context')return entry.name
+    if(Array.isArray(a.batch))return '构思 · '+a.batch.map(s=>s?.op??'append').join(' → ')
     return ['构思',a.op??'append',...(a.keys??[])].join(' · ')
   }catch{return entry.name}
 }
@@ -58,6 +59,26 @@ export function list(state:State,name:string){
     <span class="hint">${r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
+function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[]){
+  if(!req.tools)return ''
+  const calls=items?.filter(item=>item.type==='function_call')
+  const events=rows.map(r=>r.event).filter(Array.isArray)
+  const started=events.filter(e=>e[0]==='tool_begin')
+  const list=(names:string[])=>names.join('、')||'无'
+  const {registered,visible}=req.tools
+  return fold('工具 · 声明 '+visible.length+' 项 · 已调用 '+started.length+' 次',
+    meta('已注册 · '+list(registered))+meta('调用前声明 · '+list(visible))+
+    (calls?.length?calls.map(call=>{
+      const id=call.call_id
+      const matches=events.filter(e=>e[1]===id)
+      const reject=matches.find(e=>e[0]==='tool_rejected'),end=matches.find(e=>e[0]==='tool_end')
+      const result=end?.[4] as {results?:{ok:boolean}[]}|undefined
+      const partial=Array.isArray(result?.results)&&result.results.some(s=>s.ok)
+      const state=reject?'未执行':end?end[3]?'成功':partial?'部分成功':'失败':matches.some(e=>e[0]==='tool_begin')?'未见结束记录':'未见执行记录'
+      return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+
+        (reject?meta(String(reject[2])):end?.[4]!=null?json(end[4]):'')
+    }).join(''):meta(calls?'模型没有请求工具':'尚无完整模型回执')))
+}
 function incomplete(events:unknown[]=[],fallback=''){
   const rows=(events as Row[]).map(row=>row.event).filter(Boolean)
   const has=(key:string)=>rows.some(e=>e[0]===key)
@@ -100,7 +121,7 @@ function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
-  const labels:Record<string,string>={stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const labels:Record<string,string>={stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
   const seen=new Set<string>()
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
@@ -108,7 +129,9 @@ function timeline(events:unknown[]=[],req?:Request){
     const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
       key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
     if(!label)return []
-    const tool=key==='tool_begin'||key==='tool_end'?' · '+String(event[2])+(event[3]===false?' · 处理异常':''):''
+    const tool=key==='tool_step'||key==='tool_step_end'?' · '+event[1]+' · 第 '+(Number(event[3])+1)+' 项'+(event[4]===false?' · 失败':''):
+      key==='tool_rejected'?' · '+event[3]+' · '+event[1]+' · '+event[2]:
+      key==='tool_begin'||key==='tool_end'?' · '+String(event[2])+' · '+event[1]+(event[3]===false?' · 有失败项':''):''
     if(['text','arguments'].includes(key)&&seen.has(key))return []
     seen.add(key)
     const stamp=key.startsWith('wire')?Number(event[2]):at
@@ -154,7 +177,7 @@ export function report(d:Detail,live?:Live){
       ${out?entries(out.items.filter(x=>x.type!=='reasoning'&&!(x.type==='message'&&i===d.receipts.length-1&&r.final)))+usage(out.usage):help(live?'等待回执':'未收到完整回执')}
       ${!out&&!live?incomplete(d.events?.[i],d.stop?.round===i+1?d.stop.text:''):''}
       ${i>0&&req&&d.requests[i-1]?.thought!==req.thought?meta('分支思维 · '+req.thought):''}
-      ${contextStats(d,i)}${timeline(d.events?.[i],req)}${fold('请求上下文',input)}${d.events?.[i]?.length?fold('推理事件 · '+d.events[i].length,json(d.events[i])):''}${out?fold('原始回执',json(out)):''}</section>`
+      ${req?toolActivity(req,out?.items,(d.events?.[i]??[]) as Row[]):''}${contextStats(d,i)}${timeline(d.events?.[i],req)}${fold('请求上下文',input)}${d.events?.[i]?.length?fold('推理事件 · '+d.events[i].length,json(d.events[i])):''}${out?fold('原始回执',json(out)):''}</section>`
   }).join('')
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>

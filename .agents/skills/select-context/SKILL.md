@@ -12,3 +12,4 @@ description: 构思。使用 select_context 查看、选取、编辑、比较、
 - `append` 追加尚未选入的目录编号，同时保留这次调用与回执。只传 keys 等同 append。空数组表示空选。
 - `compare` 对照心中与本思维当前保存的心思，`restore` 恢复这份心思。
 - `branch` 从心中分出思维。分支上的 set 不改变原思维。
+- 单独传 `batch` 数组可依次执行多个操作，例如 `{"batch":[{"op":"inspect"},{"op":"compare"}]}`。后一步看到前一步的变化，失败的步骤不生效。按顺序合并为一份回执，保留在心中。

@@ -28,6 +28,10 @@
 | `select_context` | 初念 → 构思 · 工具说明 | [构思操作表](../.agents/skills/select-context/SKILL.md)由工具声明和网页共用。可选材料由本次思维提供，见[选取上下文](../engine/选取上下文.md) |
 | `send_letter` | 具名灵的初念 → 寄信 · send_letter | [参数定义](../engine/letter.rs)与网页共用投递实现。调用和回执出现在记录中，投递结果可在信件中核对 |
 
+在「记录 → 某次思考 → 工具」查看已注册的工具、Core 调用前声明的工具、实际开始处理的次数，以及按调用编号关联的结果。「推理时间线」显示批内每一步的开始和结束。核对编码后的声明时，展开「编码后的请求 JSON」。老记录没有工具清单时仍可查看原始事件。
+
+在 `GET /api/run?id=行动编号` 中，`requests[i].tools.registered` 和 `visible` 是当次本地记录，不会加入模型输入。模型提出的调用见 `receipts[i].items`。按 `call_id` 查找 `events[i]` 中的 `tool_begin`、`tool_end` 或 `tool_rejected`。批内操作另有 `tool_step` 和 `tool_step_end`，序号从 0 开始。一次调用的多步结果共用一个调用编号，见[构思批量操作](../engine/选取上下文.md#批量构思)。
+
 分支由模型调用构思工具发起。记录中的「同线程对照」由人或自动化发起，两者的输入来源不同。
 
 ## 运行

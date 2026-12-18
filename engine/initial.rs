@@ -213,6 +213,7 @@ impl Initial {
                 "timeout_seconds":self.timeout_secs,"stage":"before_core","lite":info.use_responses_lite,"context_window":info.context_window,
                 "modalities":info.input_modalities,"summary":preview.summary,"service_tier":preview.service_tier,
                 "thought":mind.path().file_name().unwrap().to_string_lossy(),
+                "tools":{"registered":lingyu_step::tools::registered(),"visible":lingyu_step::tools::visible(action.input())},
                 "keys":action.input().context().parts.keys().collect::<Vec<_>>(),
                 "parts":action.input().context().parts.iter().map(|(key,p)|
                     json!({"key":key,"source":p.source,"count":p.items.len()})).collect::<Vec<_>>(),
@@ -309,17 +310,15 @@ impl Initial {
                 return Err("incomplete response");
             }
             if stop.exists() { return Err("stopped before tools"); }
-            let call = reply.items.iter().find_map(|item| match item {
-                ResponseItem::FunctionCall { call_id, name, .. } => Some((call_id, name)),
-                _ => None,
+            let result = mind.dispatch(&reply, Some(&mut send_letter), &mut |event| {
+                if (event[0] == "tool_begin" || event[0] == "tool_step") && stop.exists() {
+                    record(json!(["tool_rejected",event[1],"stopped",event[2]]));
+                    return Err("stopped before tool".into());
+                }
+                record(event);
+                if failed.get() { return Err("incomplete event log".into()); }
+                Ok(())
             });
-            if let Some((id, name)) = call {
-                record(json!(["tool_begin", id, name]));
-            }
-            let result = mind.apply_with_sender(&reply, Some(&mut send_letter));
-            if let Some((id, name)) = call {
-                record(json!(["tool_end", id, name, result.is_ok()]));
-            }
             if let Ok(Some(next)) = &result && next.path() != mind.path() {
                 record(json!(["branch", mind.path().file_name().unwrap().to_string_lossy(), next.path().file_name().unwrap().to_string_lossy()]));
             }

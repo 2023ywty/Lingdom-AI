@@ -30,11 +30,11 @@ export type Status = 'running'|'done'|'stopped'|'limited'|'repeated'|'failed'|'i
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
 type Spec = Model & {variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
-export type Entry = {type:string, role?:string, name?:string,arguments?:string,content?:{type?:string,text?:string,detail?:string}[],output?:string}
+export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:{type?:string,text?:string,detail?:string}[],output?:string}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
 export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
-export type Request = {at:number,thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
+export type Request = {at:number,tools?:{registered:string[],visible:string[]},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export const validName=(s:string)=>typeof s==='string' && s===s.trim() && /^[\p{L}\p{N}· _-]{1,64}$/u.test(s) && !/^(默认|CON|AUX|NUL|PRN|COM\d|LPT\d)$/i.test(s)
 const files=(p:string)=>readdirSync(p,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.name).sort()
