@@ -28,6 +28,12 @@ function watchOnce(file:string,ms:number,signal:AbortSignal){
   })
 }
 
+// The project can be replaced while an async operation is in flight.
+function resume(p:Project,signal:AbortSignal){
+  signal.throwIfAborted()
+  verifyProject(p)
+}
+
 // Offset counts visited entries, so even a page without matches can continue.
 async function search(p:Project,base:string,query:string,offset:number,signal:AbortSignal){
   const hits:{path:string,line?:number,sample?:string}[]=[]
@@ -35,9 +41,9 @@ async function search(p:Project,base:string,query:string,offset:number,signal:Ab
   async function walk(dir:string):Promise<boolean>{
     verifyProject(p)
     const entries=await readdir(locate(p,dir),{withFileTypes:true})
+    resume(p,signal)
     for(const e of entries){
-      if(visited%16===0)await setImmediate()
-      signal.throwIfAborted()
+      if(visited%16===0){await setImmediate();resume(p,signal)}
       const path=posix.join(dir,e.name)
       if(visited>=offset&&(hits.length>=40||visited-offset>=500||bytes>=16*1024*1024))return true
       if(visited++>=offset){
@@ -56,17 +62,17 @@ async function search(p:Project,base:string,query:string,offset:number,signal:Ab
       }
       if(e.isDirectory()){
         try{if(await walk(path))return true}
-        catch{signal.throwIfAborted();skipped++}
+        catch{resume(p,signal);skipped++}
       }
     }
     return false
   }
   const more=await walk(base)
+  resume(p,signal)
   return {hits,skipped,offset:more?visited:undefined}
 }
 export async function files(p:Project,a:FileArgs,signal:AbortSignal,expires=Infinity){
-  signal.throwIfAborted()
-  verifyProject(p)
+  resume(p,signal)
   if(!a||typeof a.op!=='string'||!Object.hasOwn(options,a.op)||
      Object.keys(a).some(k=>!['op','path',...options[a.op]].includes(k)))throw Error('文件操作或参数无效')
   const {path='.',offset=0,ms=5000,query}=a
@@ -79,6 +85,7 @@ export async function files(p:Project,a:FileArgs,signal:AbortSignal,expires=Infi
     }
     case 'list':{
       const list=await readdir(file,{withFileTypes:true})
+      resume(p,signal)
       const entries=list.slice(offset,offset+100).map(e=>({name:e.name,kind:kind(e)}))
       return {path,entries,offset:offset+100<list.length?offset+100:undefined}
     }
@@ -93,6 +100,8 @@ export async function files(p:Project,a:FileArgs,signal:AbortSignal,expires=Infi
       return {path,...await search(p,path.replaceAll('\\','/'),query,offset,signal)}
     case 'watch':
       if(!Number.isSafeInteger(ms)||ms<1||ms>90000||Date.now()+ms>=expires)throw Error('监听时长须在 1 到 90000 毫秒内且不超过本段剩余时间')
-      return {path,...await watchOnce(file,ms,signal)}
+      const result=await watchOnce(file,ms,signal)
+      resume(p,signal)
+      return {path,...result}
   }
 }

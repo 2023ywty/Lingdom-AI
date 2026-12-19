@@ -655,3 +655,31 @@ test('四类补丁统一服从写入开关，一次批准整份补丁，拒绝�
     }
   }
 })
+
+test('行动过期后不再投递或写入，先停止再返回唯一的失败回执',t=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-expiry-'))
+  const {store,input,evidence,name}=sample(t)
+  const to=store.create('收件人',{})
+  const id=store.prepare({...input,directory:tmp.path,toolAccess:{clock_wait:'initial',clock_now:'initial'}})
+  const folder=join(evidence,'初念-'+id),spec=join(folder,'行动.json')
+  writeFileSync(spec,JSON.stringify({...JSON.parse(readFileSync(spec,'utf8')),started:Date.now()-91000}))
+  const attempts=[
+    {tool:'send_letter',args:{to,summary:'过期',body:'不应发送'}},
+    {tool:'write_file',args:{path:'x',text:'不应写入'}},
+    {tool:'files',args:{op:'list'}},
+    {tool:'clock_now',args:{}},
+    {tool:'clock_wait',args:{ms:1}},
+  ]
+  writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:attempts.map(a=>a.tool)}}))
+  for(const attempt of attempts){
+    const sequence:string[]=[]
+    const live:Live={id,name,round:1,mode:'trial',text:'',stopping:false}
+    const env=execution(store,live,()=>{throw Error('不应读时钟')},()=>{sequence.push('send');throw Error('不应投递')},
+      ack=>sequence.push(JSON.stringify(ack)),()=>sequence.push('stop'))
+    env.request(JSON.stringify({call:'late',...attempt}))
+    assert.equal(sequence[0],'stop',attempt.tool)
+    assert.equal(sequence.length,2)
+    assert.match(sequence[1],/超时/)
+    assert.deepEqual(readdirSync(tmp.path),[])
+  }
+})

@@ -37,6 +37,7 @@ export function locate(p:Project,path:string,create:boolean|'parents'=false){
     if(!stat&&create==='parents')continue
     if(!stat&&create&&i===parts.length-1)break
     if(!stat)throw Error('文件或父目录不存在')
+    if(i<parts.length-1&&!stat.isDirectory())throw Error('父目录不是目录 · '+name)
     if(stat.isSymbolicLink()||!(stat.isDirectory()||stat.isFile())||stat.isFile()&&stat.nlink!==1||
        !inside(p.directory,realpathSync.native(file)))throw Error('不进入链接、设备或目录之外的目标')
   }

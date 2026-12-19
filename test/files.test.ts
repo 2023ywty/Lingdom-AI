@@ -70,3 +70,16 @@ test('一次监听收到变化、到时、撤销和剩余预算',async()=>{
   controller.abort()
   await assert.rejects(second,/abort/i)
 })
+
+test('搜索让出执行权期间目录被换掉，不返回替换目录的数据',async()=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-swap-'))
+  const dir=join(tmp.path,'project')
+  mkdirSync(dir)
+  writeFileSync(join(dir,'text'),'original')
+  const p=project(dir)
+  const result=files(p,{op:'search',query:'replacement'},new AbortController().signal)
+  renameSync(dir,dir+'-old')
+  mkdirSync(dir)
+  writeFileSync(join(dir,'text'),'replacement')
+  await assert.rejects(result,/替换/)
+})

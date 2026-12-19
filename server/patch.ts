@@ -65,6 +65,12 @@ export async function planPatch(p:Project,args:PatchArgs,signal:AbortSignal):Pro
       if(bytes>16*1024*1024)throw Error('单份补丁的源文件总量超过 16 MiB')
       return s
     })
+    // A file cannot also be the parent of another target, in either patch order.
+    for(const file of used){
+      for(let dir=dirname(file);dir!==dirname(dir);dir=dirname(dir)){
+        if(used.has(dir))throw Error('补丁文件同时被用作父目录 · '+relative(p.directory,dir))
+      }
+    }
     child.stdin.end(JSON.stringify(sources.map(s=>s?.text))+'\n')
     const results:Result[]=(await receive()).changes
     const edits:Edit[]=[]
@@ -97,8 +103,10 @@ export function commitPatch(plan:Plan,version:string){
   const {project:p,preview,edits}=plan
   if(version!==preview.version)throw Error('补丁或文件已变化，请重新预览')
   verifyProject(p)
-  for(const {path,before} of edits)
-    if(snapshot(p,path,!before)?.version!==before?.version)throw Error('文件已变化 · '+path)
+  for(const {path,before,to} of preview.changes){
+    if(snapshot(p,path,!before)?.version!==before)throw Error('文件已变化 · '+path)
+    if(to!==null)snapshot(p,to,true)
+  }
   const undo:{path:string,run:()=>void}[]=[]
   try{
     for(const {path,before,text} of edits){

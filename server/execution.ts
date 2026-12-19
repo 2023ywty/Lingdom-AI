@@ -1,6 +1,6 @@
 import {planPatch,commitPatch,type PatchArgs,type Plan} from './patch.ts'
 import {files,type FileArgs} from './files.ts'
-import {writeText,type Project,type WriteArgs} from './project.ts'
+import {writeText,type WriteArgs} from './project.ts'
 import {task,type Handler} from './task.ts'
 import {randomUUID} from 'node:crypto'
 import {clockWait,duration} from './clock.ts'
@@ -31,6 +31,16 @@ export function execution(store:Store,live:Live,clock:()=>string,
     const answer=(result:unknown)=>receive({call,tool,result})
     const fail=(e:unknown)=>answer({...(tool==='send_letter'?{sent:false}:{}),error:e instanceof Error?e.message:String(e)})
     const check=()=>store.authorize(live,tool,tool==='send_letter'?args.to:undefined)
+    function rejectExpired({expires,confirm}:ReturnType<typeof check>){
+      if(Date.now()<expires)return false
+      stop()
+      if(confirm||tool==='request_input'){
+        const question=!confirm&&tool==='request_input'?args.question:undefined
+        store.toolEvent(live,{call,tool,args,expires,question,token:randomUUID()},'expired')
+      }
+      fail('本次调用已超时')
+      return true
+    }
     function runTask<T>(handler:Handler<T>,expires:number,done:(value:T)=>void=answer){
       let settled=false
       const job=task(handler,question=>{
@@ -60,23 +70,24 @@ export function execution(store:Store,live:Live,clock:()=>string,
         if(text===null){clear();job.cancel(Error('已跳过'));fail('已跳过本次问题')}
         else job.input(text)
       }
-      job.done.then(result=>{
+      function settle(deliver:()=>void){
         if(settled)return
+        if(Date.now()>=expires)return expire()
         clear()
-        try{done(result)}catch(e){fail(e)}
-      },e=>{
-        if(!settled){clear();fail(e)}
-      })
+        try{deliver()}catch(e){fail(e)}
+      }
+      job.done.then(result=>settle(()=>done(result)),e=>settle(()=>fail(e)))
     }
-    function execute({expires,workspace}:{expires:number,workspace?:Project},plan?:Plan){
+    function execute(grant:ReturnType<typeof check>,plan?:Plan){
+      if(rejectExpired(grant))return
+      const {expires,workspace}=grant
       if(tool==='apply_patch'){
-        if(Date.now()>=expires){stop();return fail('补丁执行已超时')}
         if(!plan||!workspace||workspace.identity!==plan.project.identity||workspace.directory!==plan.project.directory)
           throw Error('补丁工作目录或授权已失效')
         return answer(commitPatch(plan,plan.preview.version))
       }
       if(tool==='files'||tool==='write_file'){
-        if(!workspace||Date.now()>=expires)throw Error('工作目录授权已失效')
+        if(!workspace)throw Error('工作目录授权已失效')
         if(tool==='write_file')return answer(writeText(workspace,args))
         return runTask(async({signal})=>{
           if(args.op==='watch')live.watch={path:args.path??'.',ms:args.ms??5000}
@@ -128,12 +139,12 @@ export function execution(store:Store,live:Live,clock:()=>string,
         (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
         (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
       const grant=check(),{expires}=grant
+      if(rejectExpired(grant))return
       if(tool==='clock_wait'){
         if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
         duration(args.ms)
       }
       if(tool==='apply_patch'){
-        if(Date.now()>=expires){stop();return fail('补丁执行已超时')}
         const p=grant.workspace
         if(!p)throw Error('没有可用的工作目录')
         return runTask(({signal})=>planPatch(p,args,signal),expires,plan=>offer(check(),plan))
