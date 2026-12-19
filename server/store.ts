@@ -8,7 +8,7 @@ import type {Preview} from './patch.ts'
 import {project,verifyProject,type Project} from './project.ts'
 import {workbenchClock,type Timing} from './clock.ts'
 import {publishDirectory} from './publish.ts'
-import {budget,checkpoint,type Pause,type Segment} from './segments.ts'
+import {budget,checkpoint,hasNextRequest,type Pause,type Segment} from './segments.ts'
 import {appendFileSync,existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
 import {materialChanges,measure,textDifference} from './context.ts'
 import {isDeepStrictEqual} from 'node:util'
@@ -282,6 +282,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       try{
         if(stamp(id,spec,spec.pause)===spec.seal){
           attempt.error=error||'续发进程启动失败'
+          // Core may have taken its batch without persisting a request. Retry all queued inputs together.
+          for(const m of spec.inbox??[])if(m.kind==='input'&&m.target>attempt.after)m.target=attempt.after+1
           pause=spec.pause
           status='paused'
         }
@@ -497,11 +499,14 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const file=join(path(id),'行动.json'),spec=json<Spec>(file)
     const live=active?.id===id?active:undefined
     const paused=spec.status==='paused'&&spec.pause
-    if(paused&&(!spec.seal||stamp(id,spec,paused)!==spec.seal))throw Error('暂停现场已变动')
+    // Until the next request exists, a failed launch can still return to this checkpoint.
+    const booting=spec.status==='running'&&live?.round===0&&spec.pause&&!hasNextRequest(path(id),spec.pause)
+    const guard=(paused||booting)&&spec.pause
+    if(guard&&(!spec.seal||stamp(id,spec,guard)!==spec.seal))throw Error('暂停现场已变动')
     if(entry.kind!=='read'&&!paused&&(!live||live.stopping||live.closed||spec.status!=='running'))throw Error('行动已结束，未提交')
     const round=paused?paused.after:live?.round??0
     const token=add(spec.inbox??=[],entry,round,paused?paused.after+1:live?.next??round+1,call)
-    if(paused)spec.seal=stamp(id,spec,paused)
+    if(guard)spec.seal=stamp(id,spec,guard)
     put(file,JSON.stringify(spec))
     summaries.delete(id)
     return token

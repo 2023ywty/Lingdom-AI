@@ -526,6 +526,36 @@ test('暂停点与心思、原点、名单和轮次绑定，重复续发不会�
   assert.throws(()=>fresh.resume(id,1,1),/失效/)
 })
 
+test('续发启动期间接收的答复与追加文字在启动失败后仍可按序送达',t=>{
+  const {store,evidence,input,name}=sample(t)
+  const id=store.prepare(input),folder=join(evidence,'初念-'+id)
+  const heart=join(folder,'思维/初念/心思.json')
+  writeFileSync(heart,'{"parts":[]}')
+  writeFileSync(join(folder,'请求-01.json'),'{"input":[]}')
+  writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
+  store.finish(id,'paused',undefined,false,{after:1,thought:'初念',reason:'input'})
+  const broken=actions(store,root,()=>{throw Error('spawn failed')})
+  assert.throws(()=>broken.act({op:'resume',id,after:1,steps:1}),/spawn failed/)
+  assert.equal(store.detail(id).summary.status,'paused')
+  const token=store.interact(id,{kind:'question',question:'方向'})
+  const live:Live={id,name,mode:'trial',after:1,round:0,next:2,text:'',stopping:false}
+  store.resume(id,1,1)
+  const answer=store.interact(id,{kind:'input',token,text:'南'},live)
+  const initial=[{id:answer,text:JSON.stringify({question_id:token,text:'南'})}]
+  assert.deepEqual(store.takeInput(live,2,false),initial)
+  const extra=store.interact(id,{kind:'input',text:'补充'},live)
+  store.finish(id,'failed','worker failed')
+  assert.equal(store.detail(id).summary.status,'paused')
+  assert.throws(()=>store.interact(id,{kind:'input',token,text:'重复'}))
+  store.resume(id,1,1)
+  live.next=2
+  assert.deepEqual(store.takeInput(live,2,false),[...initial,{id:extra,text:'补充'}])
+  writeFileSync(heart,'{"parts":[{}]}')
+  assert.throws(()=>store.interact(id,{kind:'input',text:'现场已变'},live),/变动/)
+  store.finish(id,'failed','invalid checkpoint')
+  assert.equal(store.detail(id).summary.status,'failed')
+})
+
 test('工作台计时只接受有效毫秒数，唤回只消费本次标识，不启动行动',async t=>{
   const {store,act}=sample(t)
   for(const ms of [0,-1,0.5,NaN,2**31,'20' as unknown as number])assert.throws(()=>act({op:'clock_wait',ms}))

@@ -10,12 +10,15 @@ export function budget(steps=10){
   return steps
 }
 
+export const hasNextRequest=(dir:string,p:Pause)=>
+  existsSync(join(dir,'请求-'+String(p.after+1).padStart(2,'0')+'.json'))
+
 // No second editable heart. Bind continuation to the exact saved state and evidence.
 export function checkpoint(dir:string,base:string,p:Pause,settings:unknown){
   if(!Number.isSafeInteger(p.after)||p.after<1||!['manual','budget','input'].includes(p.reason)||
     !/^(初念|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(p.thought))throw Error('暂停点无效')
   const round=String(p.after).padStart(2,'0')
-  if(existsSync(join(dir,'请求-'+String(p.after+1).padStart(2,'0')+'.json')))throw Error('此暂停点已使用')
+  if(hasNextRequest(dir,p))throw Error('此暂停点已使用')
   const hash=createHash('sha256').update(JSON.stringify([settings,p]))
   const images=join(dir,'图像.json')
   for(const file of [...(existsSync(images)?[images]:[]),join(base,'思维',p.thought,'心思.json'),join(dir,'系统提示词.txt'),join(dir,'原点.md'),

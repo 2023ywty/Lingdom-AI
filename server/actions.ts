@@ -78,7 +78,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     const {id,name,mode}=input
     let pause:Pause|undefined
     const live:Live={id,name,mode,next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
-    const worker=workerFactory(core,['--workbench',id,input.model,input.effort])
+    let worker:ReturnType<typeof launch>
+    try{worker=workerFactory(core,['--workbench',id,input.model,input.effort])}
+    catch(e){
+      store.finish(id,'failed',e instanceof Error?e.message:String(e))
+      throw e
+    }
     let deadline:NodeJS.Timeout|undefined,forced=false
     let error='',status:Status='done'
     const tools=execution(store,live,clock,send,ack=>worker.stdin.write(JSON.stringify(ack)+'\n'),()=>job?.stop())

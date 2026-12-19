@@ -74,13 +74,31 @@ export function measure(events:unknown[][],source:unknown[]=[]){
 export function textDifference(before:string,after:string){
   if(typeof before!=='string'||typeof after!=='string')return null
   if(before===after)return {equal:true as const}
-  const a=Array.from(before),b=Array.from(after),limit=Math.min(a.length,b.length)
-  let left=0,right=0
-  while(left<limit&&a[left]===b[left])left++
-  while(right<limit-left&&a[a.length-1-right]===b[b.length-1-right])right++
-  const snippet=(s:string[])=>{
-    const length=s.length-left-right
-    return {length,text:s.slice(left,left+Math.min(length,64)).join('')+(length>64?'…':'')}
+  const width=(point:number)=>point>0xffff?2:1
+  // The shared prefix has the same UTF-16 width on both sides. Only pair valid surrogates on the way back.
+  const previous=(s:string,end:number)=>{
+    const low=s.charCodeAt(end-1),high=s.charCodeAt(end-2)
+    return end-(low>=0xdc00&&low<=0xdfff&&high>=0xd800&&high<=0xdbff?2:1)
   }
-  return {equal:false as const,offset:left,before:snippet(a),after:snippet(b)}
+  let start=0,left=0
+  while(start<before.length&&start<after.length){
+    const a=before.codePointAt(start)!,b=after.codePointAt(start)!
+    if(a!==b)break
+    start+=width(a);left++
+  }
+  let aEnd=before.length,bEnd=after.length
+  while(aEnd>start&&bEnd>start){
+    const a=previous(before,aEnd),b=previous(after,bEnd)
+    if(before.codePointAt(a)!==after.codePointAt(b))break
+    aEnd=a;bEnd=b
+  }
+  const snippet=(s:string,end:number)=>{
+    let length=0,cut=start
+    for(let i=start;i<end;){
+      i+=width(s.codePointAt(i)!);length++
+      if(length<=64)cut=i
+    }
+    return {length,text:s.slice(start,cut)+(length>64?'…':'')}
+  }
+  return {equal:false as const,offset:left,before:snippet(before,aEnd),after:snippet(after,bEnd)}
 }

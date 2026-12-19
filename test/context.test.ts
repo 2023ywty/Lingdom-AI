@@ -36,6 +36,23 @@ test('系统文字按 Unicode 码点比较，不重复计入匹配的首尾',()=
   assert.deepEqual(textDifference('x','x'),{equal:true})
 })
 
+test('文字差异处理空串、重复首尾和孤立代理项',()=>{
+  assert.deepEqual(textDifference('','🌱'),{equal:false,offset:0,before:{length:0,text:''},after:{length:1,text:'🌱'}})
+  assert.deepEqual(textDifference('🌱🌱','🌱'),{equal:false,offset:1,before:{length:1,text:'🌱'},after:{length:0,text:''}})
+  assert.deepEqual(textDifference('a\ud800x\udc00','a\ud800y\udc00'),{equal:false,offset:2,before:{length:1,text:'x'},after:{length:1,text:'y'}})
+  assert.deepEqual(textDifference('',''),{equal:true})
+})
+
+test('差异片段最多保留 64 个码点，长度仍精确计量',()=>{
+  const prefix='🌱'.repeat(10000),suffix='尾'.repeat(10000)
+  for(const n of [63,64,65,10000]){
+    assert.deepEqual(textDifference(prefix+'甲'.repeat(n)+suffix,prefix+'🌍'.repeat(n)+suffix),{
+      equal:false,offset:10000,before:{length:n,text:'甲'.repeat(Math.min(n,64))+(n>64?'…':'')},
+      after:{length:n,text:'🌍'.repeat(Math.min(n,64))+(n>64?'…':'')}
+    })
+  }
+})
+
 const planned=(...keys:string[]):Request=>({
   at:0,thought:'a',base:'',keys,
   input:keys.flatMap<Entry>(k=>k==='call'?[{type:'function_call'},{type:'function_call_output',output:'回执'}]:[{type:'message',role:k}]),
