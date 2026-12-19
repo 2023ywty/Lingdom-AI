@@ -1,5 +1,5 @@
 // Run against the fixed local service, never start a second server.
-import {chromium} from 'playwright-core'
+import {chromium,type Page} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -7,7 +7,93 @@ import {mkdtempDisposableSync,readFileSync,mkdtempSync,mkdirSync,writeFileSync,r
 import {storage,presets} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
 import {query} from '../server/host.ts'
+import {theater as theaterService} from '../server/theater/index.ts'
 import {runtime,secret,ticket,url,root} from '../server/entry.ts'
+
+async function probeTheater(theater:Page,dir:string,errors:string[]){
+  // All changes below use the real theater handlers on disposable files. No worker can start.
+  const stage=theaterService(storage(join(dir,'剧场测试'),root),dir,()=>{throw Error('unexpected worker')})
+  theater.on('pageerror',err=>errors.push(err.message))
+  theater.setDefaultTimeout(9000)
+  let offline=false,screen:'ready'|'paused'|'ended'='ready'
+  await theater.route(url+'api/**',async route=>{
+    const req=route.request(),u=new URL(req.url())
+    if(u.pathname==='/api/action'){
+      const cmd=req.postDataJSON()
+      assert.ok(['save','prepare','tool'].includes(cmd.do))
+      const value=stage.act(cmd)
+      if(cmd.do==='save')offline=true
+      return route.fulfill({json:{value}})
+    }
+    assert.equal(u.pathname,'/api/theater')
+    if(offline){offline=false;return route.abort()}
+    const value=stage.view(u.searchParams.get('id')??undefined),s=value.show
+    if(s&&screen!=='ready'){
+      s.phase=screen
+      s.events=['开幕','私信','公开信'].map((text,i)=>({text,at:123,tick:i,kind:i?'letter':'open',public:i!==1}))
+      s.runs=[{id:'sample',thought:'启蒙',actor:s.cast[0].id,kind:'opening',tick:0,status:'paused',...presets[0],pending:{token:'x',question:'提问'}}]
+    }
+    return route.fulfill({json:{value}})
+  })
+  await theater.goto(url+'theater')
+  const t=(selector:string)=>theater.locator(selector)
+  const submit=()=>t('#popup button[type=submit]').click()
+  await t('#script [name=title]').fill('页面联演')
+  await t('#script [name=system]').fill('\n首行留空')
+  await t('#script button[type=submit]').click()
+  await t('#desk [data-do=refresh]').click()
+  assert.equal(stage.view().scripts.length,1)
+  await t('[data-do=copy]').click()
+  assert.equal(await t('#script [name=system]').inputValue(),'\n首行留空')
+  await t('[data-do=script]').click()
+  for(const name of ['甲','乙']){
+    await t('[data-do=seat]').first().click()
+    await t('#fields [name=name]').fill(name)
+    await submit()
+  }
+  await t('[data-do=prepare]').click()
+  await t('#tabs [data-id=logs]').click()
+  await t('[data-do=tools]').click()
+  const operation=t('#toolbox [name=op]'),actor=t('#toolbox [name=actor]'),body=t('#tool-form [name=text]')
+  await operation.selectOption('prop')
+  const prop='{"name":"钟","rules":[{"at":3,"text":"钟响"}]}'
+  await body.fill(prop)
+  await operation.selectOption('observe')
+  await submit()
+  await t('#result pre').filter({hasText:'甲·1'}).waitFor()
+  await operation.selectOption('prop')
+  await actor.selectOption({index:1})
+  assert.equal(await body.inputValue(),'')
+  await actor.selectOption({index:0})
+  assert.equal(await body.inputValue(),prop)
+  await submit()
+  await t('#result pre').filter({hasText:'创造道具'}).waitFor()
+  await operation.selectOption('plan')
+  await body.fill('事项')
+  await submit()
+  await t('#result pre').waitFor()
+  assert.equal(await body.inputValue(),'')
+  assert.equal(stage.view().show!.queued,1)
+  await t('#popup [data-do=close]').first().click()
+  screen='paused'
+  await t('#top [data-do=refresh]').click()
+  await t('#public article').last().getByText('公开信',{exact:true}).click()
+  assert.doesNotMatch(await t('#public').innerText(),/私信/)
+  assert.ok(await t('[data-do=step]').isDisabled())
+  assert.ok(await t('[data-do=resume]').isDisabled())
+  await t('#tabs [data-id=logs]').click()
+  await t('[data-do=answer]').waitFor()
+  await t('#tabs [data-id=public]').click()
+  assert.equal(await t('#progress').innerText(),'2 / 2')
+  await t('.pager [data-do=first]').click()
+  assert.ok(await t('.pager [data-do=first]').isDisabled())
+  screen='ended'
+  await t('#top [data-do=refresh]').click()
+  await t('#title').getByText(/已落幕/).waitFor()
+  await t('#tabs [data-id=logs]').click()
+  assert.equal(await t('[data-do=answer],[data-do=tools],[data-do=resume]').count(),0)
+  await stage.close()
+}
 
 const clock=process.argv.includes('--live-clock')
 const live=clock||process.argv.includes('--live')
@@ -39,6 +125,7 @@ try{
   const [theater]=await Promise.all([page.context().waitForEvent('page'),page.locator('[data-do=theater]').click()])
   await theater.locator('#library [data-do=new]').waitFor()
   assert.equal(new URL(theater.url()).pathname,'/theater')
+  await probeTheater(theater,dir,errors)
   await theater.close()
   await page.goto(url+'debug')
   await page.locator('#desk .ov').waitFor()

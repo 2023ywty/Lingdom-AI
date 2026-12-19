@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {advance,define,nextWake,type Prop} from '../server/theater/props.ts'
+import {advance,define,nextChange,nextWake,type Prop} from '../server/theater/props.ts'
 
 function scene(){
   const props:Prop[]=[]
@@ -64,9 +64,64 @@ test('silent clocks cannot wake a disabled listener or skip a scheduled stop',()
   assert.equal(nextWake(props,0),undefined)
   assert.equal(nextWake(props,0,['钥匙']),1)
   add({name:'钟',state:'开',rules:[{at:4,set:'停'},{at:7,every:2,if:'开',wake:'甲'}]})
-  assert.equal(nextWake(props,0),4)
+  assert.equal(nextChange(props,0),4)
+  assert.equal(nextWake(props,0),undefined)
   advance(props,4,[])
   assert.equal(nextWake(props,4),undefined)
+})
+
+test('an implicit transition back to the initial state can wake a listener',()=>{
+  const {props,add}=scene()
+  add({name:'门',state:'关',rules:[{at:1,set:'开'},{at:2,set:'关'},{event:'→ 关',wake:'甲'}]})
+  const before=structuredClone(props)
+  assert.equal(nextWake(props,0),1)
+  assert.deepEqual(props,before)
+  advance(props,1,[])
+  const signals=advance(props,2,[]).map(e=>e.text)
+  assert.equal(nextWake(props,2,signals),3)
+  assert.equal(advance(props,3,signals)[0].wake,'甲')
+})
+
+test('only the final set publishes a state change, explicit messages still fire in order',()=>{
+  const {props,add}=scene()
+  add({name:'门',state:'关',rules:[
+    {at:1,every:1,set:'开'},{at:1,every:1,set:'开',text:'尝试'},{at:1,every:1,set:'关'},
+    {event:'→ 开',wake:'乙'}
+  ]})
+  assert.equal(nextWake(props,0),undefined)
+  assert.deepEqual(advance(props,1,[]),[{text:'尝试'}])
+  assert.equal(props[0].state,'关')
+  assert.equal(props[0].entered,false)
+})
+
+test('an out-of-phase clock cannot wake anyone, a later one-shot can break the cycle',()=>{
+  const {props,add}=scene()
+  const alternation=[{at:1,every:2,set:'开'},{at:2,every:2,set:'关'},{at:1,every:2,if:'开',wake:'甲'}]
+  for(const every of [7,11,13,17]){
+    add({name:'灯'+every,rules:[{at:1,every,set:'亮'},{at:2,every,set:'灭'}]})
+  }
+  add({name:'门',state:'关',rules:alternation})
+  assert.equal(nextWake(props,0),undefined)
+  add({name:'门',state:'关',rules:[...alternation,{at:1_000_000_000,set:'开'}]})
+  assert.equal(nextWake(props,0),1)
+  add({name:'门',state:'关',rules:[...alternation,{at:1_000_000_001,set:'开'}]})
+  assert.equal(nextWake(props,0),undefined)
+  const swing=alternation.slice(0,2)
+  add({name:'门',state:'关',rules:[...swing,{at:1,every:100_000,if:'开',wake:'甲'}]})
+  assert.equal(nextWake(props,0),undefined)
+  add({name:'门',state:'关',rules:[...swing,{at:1,every:100_001,if:'开',wake:'甲'}]})
+  assert.equal(nextWake(props,0),1)
+})
+
+test('idle jumps retain earlier changes even when the wake is external',()=>{
+  const {props,add}=scene()
+  add({name:'灯',state:'灭',rules:[{at:3,set:'亮'},{state:'亮',text:'灯亮'}]})
+  assert.equal(nextWake(props,0),undefined)
+  assert.equal(nextChange(props,0),3)
+  advance(props,3,[])
+  assert.equal(nextChange(props,3),4)
+  assert.deepEqual(advance(props,4,[]),[{text:'灯亮'}])
+  assert.equal(nextChange(props,4),undefined)
 })
 
 test('re-entering a state after a change keeps its wake reachable',()=>{

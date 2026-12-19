@@ -6,7 +6,7 @@ import {icon} from '../marks'
 import {heading,description,modelName,cost} from './prepare'
 
 const stages:Record<Phase,string>={ready:'待开幕',opening:'同时唤醒中',running:'演出中',paused:'已暂停',ended:'已落幕'}
-const kinds:Record<string,string>={open:'开幕',opening:'开幕唤醒',finish:'落幕',letter:'来信',mail:'收信',prop:'道具',tick:'时点',wake:'唤醒',pause:'暂停',resume:'继续',error:'异常',sent:'寄信',ready:'入场',start:'发起行动',result:'行动结果',settings:'参数',plan:'事项',judgment:'传递判断',append:'追加',interrupt:'中断'}
+const kinds:Record<string,string>={open:'开幕',opening:'开幕唤醒',finish:'落幕',letter:'来信',mail:'收信',prop:'道具',tick:'时点',wake:'唤醒',pause:'暂停',resume:'继续',error:'异常',failure:'传递失败',sent:'寄信',ready:'入场',start:'发起行动',result:'行动结果',settings:'参数',plan:'事项',judgment:'传递判断',append:'追加',interrupt:'中断'}
 const status:Record<string,string>={running:'进行中',done:'已结束',failed:'失败',interrupted:'中断',paused:'暂停',limited:'已达上限',stopped:'停止',repeated:'输入重复'}
 const address=(s:Performance,actor?:string)=>s.cast.find(c=>c.id===actor)?.address??actor??''
 const clock=(ms:number)=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false})
@@ -24,8 +24,12 @@ export function library(v:TheaterView,id:string){
 
 export function roomHeader(s:Performance){
   const ready=s.phase==='ready',end=s.phase==='ended',paused=s.phase==='paused'
-  const controls=(ready?btn('open','同时唤醒','primary','play'):end?'':paused?btn('resume','继续','primary','play')+
-    btn('step','推进一刻','plain','chevron'):btn('pause','暂停','plain'))+
+  const waiting=s.runs.some(r=>r.pending)?'请先在后台答复或跳过问题':''
+  const blocked=waiting||(s.retryRequired?'需要先核对并重试中断的行动':
+    s.runs.some(r=>r.status==='paused')?'需要先继续暂停的行动':s.runs.some(r=>r.status==='running')?'等待在途行动结束':'')
+  const disabled=(reason:string)=>reason?'disabled title="'+reason+'"':''
+  const controls=(ready?btn('open','同时唤醒','primary','play'):end?'':paused?btn('resume','继续','primary','play','',disabled(waiting))+
+    btn('step','推进一刻','plain','chevron','',disabled(blocked)):btn('pause','暂停','plain'))+
     (end?'':btn('end','落幕','danger','stop'))+btn('reuse','复用场次','plain','cycle')
   return heading('场次　·　'+esc(s.id.slice(-8))+'　/　'+stages[s.phase],s.title,
     [time(s.created),'第 '+s.tick+' 时点',s.cast.length+' 个分支',s.next&&!paused&&!end?'下一时点 '+clock(s.next):''].filter(Boolean).join('　·　'),controls)
@@ -52,7 +56,7 @@ export function backstage(s:Performance){
       <div class="hint">${esc(modelName(r))}　·　${n(r.total??undefined)} Token</div></div>
       <span class="hint">${esc(status[r.status]??r.status)}</span>${icon('chevron',15)}</button>
       ${r.error?'<p class="error">'+esc(r.error)+'</p>':''}
-      ${r.pending?'<div class="ask">'+esc(r.pending.question)+btn('answer','答复','pale','chat',r.id)+btn('skip','跳过','quiet',undefined,r.id)+'</div>':''}</article>`).join('')||'<p class="hint">尚无行动</p>'}
+      ${r.pending&&s.phase!=='ended'?'<div class="ask">'+esc(r.pending.question)+btn('answer','答复','pale','chat',r.id)+btn('skip','跳过','quiet',undefined,r.id)+'</div>':''}</article>`).join('')||'<p class="hint">尚无行动</p>'}
     </section><section class="column">
       <div class="line"><div class="caption">${icon('clock')}所有事件</div>
       ${s.phase==='ended'||s.phase==='ready'?'':btn('idle',s.skipIdle?'空闲时跳转':'空闲时等待','under','cycle')}</div>

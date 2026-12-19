@@ -1,5 +1,5 @@
 import {cadence} from './cadence.ts'
-import {period,type HeartInput} from './heart.ts'
+import {period,type HeartInput,type StageHeart} from './heart.ts'
 import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
 import {presets} from './store.ts'
@@ -48,7 +48,8 @@ type NormalCommand=
   | {op:'system',scene:Scene,previous:string,text:string}
   | (RunCommand&{images?:never})
 
-export type StageHooks={
+export type StageHooks=StageHeart&{
+  branch?:(id:string,thought:string)=>void
   shared?:boolean
   send:(name:string,args:Letter,source:Source)=>import('./letters.ts').Envelope
   tool:(live:Live,args:unknown)=>unknown
@@ -104,11 +105,15 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     let error='',status:Status='done'
     const answer=(ack:unknown)=>worker.stdin.write(JSON.stringify(ack)+'\n')
     const tools=execution(store,live,clock,send,answer,()=>jobs.get(id)?.stop())
+    function follow(thought:string){
+      branch(live,thought)
+      if(live.thought!==thought)stage?.branch?.(id,thought)
+    }
     const prepareHeart=stage?(line:string)=>{
       try{
         const {thought,round}=JSON.parse(line)
         if(round!==(live.round||live.after||0)+1)throw Error('剧场请求次序不一致')
-        branch(live,thought)
+        follow(thought)
         live.thought=thought
         const {heart}=store.scope(live),tick=stage.tick()
         answer({...heart.frame(tick*period,undefined,undefined,round===1,round===1&&heart.needsOrigin()),tick})
@@ -144,14 +149,14 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
           catch(e){answer({tool,call,result:{error:String(e)}})}
         }else if(req?.tool==='select_context'){
           const {tool,call,args}=req
-          try{answer({tool,call,result:store.compose(live,args,stage?stage.tick()*period:now())})}
+          try{answer({tool,call,result:store.compose(live,args,stage?stage.tick()*period:now(),stage)})}
           catch(e){answer({tool,call,result:{error:String(e)}})}
         }else tools.request(raw)
       }
       if(line.startsWith('paused=')){
         try{
           const point:Pause=JSON.parse(line.slice(7))
-          branch(live,point.thought)
+          follow(point.thought)
           pause=point
           status='paused'
         }catch(e){status='failed';error='无法读取暂停点 '+String(e)}

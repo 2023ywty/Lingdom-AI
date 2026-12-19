@@ -145,6 +145,60 @@ mod tests {
     use lingyu_step::context::Part;
 
     #[test]
+    fn branch_uses_scene_clock_and_current_tool_access() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("思维/启蒙");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(tmp.path().join("原点.md"), "TEST").unwrap();
+        let normal = Thinking::open(&dir).unwrap();
+        assert!(normal.menu.spec().description.contains("三分钟"));
+        let mut mind = Thinking::open_with_access(&dir, vec![], None, json!({
+            "stage_action":"initial", "terminal":"initial", "clock_now":"deferred", "files":"off"
+        })).unwrap();
+        let description = mind.menu.spec().description;
+        assert!(!description.contains("三分钟"));
+        assert!(description.contains("信件地址"));
+        let row = Part::text("old", "user", "TEST");
+        let parts = ["tool", "tool/files", "tool/terminal", "tool/clock_now"]
+            .map(|key| json!({"key":key,"source":"old","count":1}));
+        let request = json!({"parts":parts,"input":vec![&row.items[0];4]});
+        mind.inherit("parent", &request, &json!({"items":[]})).unwrap();
+        let current = &mind.current().context().parts;
+        assert!(current.contains_key("tool"));
+        assert!(!current.contains_key("tool/files"));
+        assert!(!current.contains_key("tool/terminal"));
+        assert!(current.contains_key("tool/clock_now"));
+    }
+
+    #[test]
+    fn unchanged_heart_keeps_inherited_prefix_through_a_tool_followup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("思维/启蒙");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(tmp.path().join("原点.md"), "TEST").unwrap();
+        let mut mind = Thinking::open(&dir).unwrap();
+        let frame = |text: &str| json!({"rows":[{"slot":"a01","path":"自我.md","text":text}]});
+        mind.weave(&frame("before")).unwrap();
+        let request = json!({"parts":[
+            {"key":"tool","source":"old","count":1},
+            {"key":"心中/a00/0/原点.md","source":"原点.md","count":1},
+            {"key":"心中/a01/1/自我.md","source":"自我.md","count":1}
+        ],"input":[Part::text("old","user","tools").items[0],
+            Part::text("原点.md","user","origin").items[0],
+            Part::text("自我.md","user","before").items[0]]});
+        mind.inherit("id", &request, &json!({"items":[]})).unwrap();
+        mind.stage_context("test", "notice");
+        let keys = |m: &Thinking| m.current().context().parts.keys().cloned().collect::<Vec<_>>();
+        let before = keys(&mind);
+        assert!(before[1].starts_with("history/"));
+        mind.weave(&frame("before")).unwrap();
+        assert_eq!(keys(&mind), before);
+        mind.weave(&frame("after")).unwrap();
+        let part = &mind.current().context().parts["心中/a01/0/自我.md"];
+        assert_eq!(part.items, Part::text("自我.md","user","after").items);
+    }
+
+    #[test]
     fn judgment_budget_survives_pause() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();

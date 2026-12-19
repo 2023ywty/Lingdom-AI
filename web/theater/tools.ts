@@ -1,6 +1,6 @@
 import type {Model} from '../../server/store.ts'
 import type {Performance} from '../../server/theater/contract.ts'
-import {el,esc,opt,modal} from '../ui'
+import {el,esc,opt,modal,notify} from '../ui'
 import {optionList} from './prepare'
 
 export function tools(s:Performance,models:Model[],run:(actor:string,args:Record<string,unknown>)=>Promise<string>){
@@ -31,24 +31,40 @@ export function tools(s:Performance,models:Model[],run:(actor:string,args:Record
       <label>操作<select name="op">${Object.entries(labels).map(([k,v])=>opt(k,v+' · '+k)).join('')}</select></label></div>
     <div id="tool-form"></div><details><summary>查看 stage_action 参数</summary><pre id="preview"></pre></details>
     <p class="notice" hidden>提交将改变本场。后续自动唤醒会使用订阅额度。</p>
-    <div id="result" role="status"></div></div>`,labels.observe,async data=>{
+    <div id="result" role="status"></div></div>`,labels.observe,async (data,form)=>{
       const payload=args(data)
       if(payload.op==='prop')try{JSON.parse(String(data.get('text')))}catch{throw Error('道具定义需要有效的 JSON')}
-      const receipt=await run(String(data.get('actor')),payload)
-      el('result').innerHTML='<h3>操作回执</h3><pre>'+esc(JSON.stringify(JSON.parse(receipt),null,2))+'</pre>'
-      el('result').scrollIntoView({block:'start'})
+      const box=el('toolbox')
+      box.inert=true
+      try{
+        const receipt=await run(String(data.get('actor')),payload)
+        if(!form.isConnected){notify('场内操作已提交');return false}
+        if(payload.op==='plan')form.querySelector<HTMLTextAreaElement>('[name=text]')!.value=''
+        preview()
+        el('result').innerHTML='<h3>操作回执</h3><pre>'+esc(JSON.stringify(JSON.parse(receipt),null,2))+'</pre>'
+        el('result').scrollIntoView({block:'start'})
+      }finally{box.inert=false}
       return false
     })
   const form=el('toolbox').closest('form')!
+  const drafts=new Map<string,HTMLElement>()
   const preview=()=>{el('preview').textContent=JSON.stringify(args(new FormData(form)),null,2)}
   function choose(){
     const op=form.querySelector<HTMLSelectElement>('[name=op]')!.value as keyof typeof forms
-    el('tool-form').innerHTML=forms[op]
+    const key=form.querySelector<HTMLSelectElement>('[name=actor]')!.value+'/'+op
+    if(!drafts.has(key)){
+      const inputs=document.createElement('div')
+      inputs.innerHTML=forms[op]
+      drafts.set(key,inputs)
+    }
+    el('tool-form').replaceChildren(drafts.get(key)!)
+    form.querySelector('.error')!.textContent=''
+    el('result').replaceChildren()
     form.querySelector<HTMLElement>('.notice')!.hidden=op==='observe'
     form.querySelector('button[type=submit]')!.textContent=labels[op]
     preview()
   }
   form.oninput=()=>{el('result').replaceChildren();preview()}
-  form.querySelector<HTMLSelectElement>('[name=op]')!.onchange=choose
+  for(const select of form.querySelectorAll<HTMLSelectElement>('[name=op],[name=actor]'))select.onchange=choose
   choose()
 }

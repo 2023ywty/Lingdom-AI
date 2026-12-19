@@ -7,6 +7,8 @@ import {icon} from '../marks'
 export const modelName=(m:Partial<Model>)=>model(m.model)+' · '+(m.effort??'—')
 export const optionList=(models:Model[],m?:Model)=>models.map((x,i)=>opt(String(i),modelName(x),x.model===m?.model&&x.effort===m?.effort)).join('')
 const field=(d:FormData,key:string)=>String(d.get(key)??'')
+// HTML consumes a leading line break immediately inside a textarea.
+const draft=(value?:string)=>'\n'+(value??'')
 export const heading=(step:string,title:string,note:string,controls='')=>`<header class="heading">
   <div><div class="overline">${step}</div><h2>${esc(title)}</h2><div class="sub">${esc(note)}</div></div>
   <div class="row">${controls}</div></header>`
@@ -24,8 +26,8 @@ export function editScript(models:Model[],s?:Script){
       <section class="column">
         <div class="caption">${icon('book')}场景</div>
         <label>剧场名称<input name="title" placeholder="为剧场命名" maxlength="100" value="${esc(s?.title)}" required></label>
-        ${area('scene','场景原文','描述场内可以观察到的环境和初始状态',60000,false,s?.scene,7)}
-        ${area('system','系统上下文','选填，保留原文',60000,false,s?.system,5)}
+        ${area('scene','场景原文','描述场内可以观察到的环境和初始状态',60000,false,draft(s?.scene),7)}
+        ${area('system','系统上下文','选填，保留原文',60000,false,draft(s?.system),5)}
       </section>
       <section class="column">
         <div class="caption">${icon('settings')}运行设置</div>
@@ -61,33 +63,40 @@ export function scriptData(form:HTMLFormElement,models:Model[]):Script{
 export function seatEditor(v:TheaterView,seat:Seat|undefined,apply:(seat:Seat)=>void){
   const existing=seat?!seat.fields:!!v.people.length
   const original=seat?.fields
+  const missing=existing&&seat&&!v.people.some(p=>p.name===seat.name)
   const single=(label:string,key:string)=>`<label>${label}<input name="${key}" value="${esc(original?.[key])}"></label>`
   modal(seat?'编辑入场分支':'添加入场的灵',`<div id="seat-editor">
     <label>分支来源<select id="from" name="from">${opt('','从默认灵衍化',!existing)}
+      ${missing?opt(seat.name,seat.name+' · 原灵不可用',true):''}
       ${v.people.map((p,i)=>opt(p.name,p.name,existing&&(seat?p.name===seat.name:i===0))).join('')}</select></label>
     <label id="history">入场起点<select name="version"></select></label>
     <fieldset id="fields">
       <label>灵的名字<input name="name" value="${esc(original&&seat?.name)}" maxlength="64" required></label>
       <div class="two">${single('诞生的域','domain')}${single('唤醒者','by')}</div>
-      ${area('idea','最初的念头','追加在默认原文之后',8000,false,original?.idea,2)}
-      ${area('wish','唤醒祈愿','追加在默认祈愿之后',8000,false,original?.wish,2)}
-      ${area('relations','初始关系','选填',8000,false,original?.relations,2)}
+      ${area('idea','最初的念头','追加在默认原文之后',8000,false,draft(original?.idea),2)}
+      ${area('wish','唤醒祈愿','追加在默认祈愿之后',8000,false,draft(original?.wish),2)}
+      ${area('relations','初始关系','选填',8000,false,draft(original?.relations),2)}
     </fieldset>
-    ${area('entry','入场补充文字','只交给这位灵',8000,false,seat?.entry,3)}
+    ${area('entry','入场补充文字','只交给这位灵',8000,false,draft(seat?.entry),3)}
     <label>模型与思考强度<select name="model">${opt('','沿用剧场默认设置')+optionList(v.models,seat?.model)}</select></label>
     </div>`,'保存分支',async d=>{
     const from=field(d,'from'),name=from||field(d,'name').trim(),m=field(d,'model')
     if(!name)throw Error('请填写名字')
+    const version=from?field(d,'version')||undefined:undefined
+    if(from&&!v.people.some(p=>p.name===from&&(!version||p.versions.some(x=>x.id===version))))
+      throw Error('原入场起点不可用，请重新选择')
     apply({name,entry:field(d,'entry'),model:m?v.models[+m]:undefined,
       fields:from?undefined:Object.fromEntries(['domain','by','idea','wish','relations'].map(key=>[key,field(d,key)])),
-      version:from?field(d,'version')||undefined:undefined})
+      version})
   })
   const select=el<HTMLSelectElement>('from'),fields=el<HTMLFieldSetElement>('fields')
   function update(){
     fields.disabled=fields.hidden=!!select.value
     el('history').hidden=!fields.hidden
     const versions=v.people.find(p=>p.name===select.value)?.versions??[]
-    el('history').querySelector('select')!.innerHTML=opt('','准备场次时的当前状态')+versions.map(x=>
+    const prior=seat?.name===select.value?seat.version:undefined
+    el('history').querySelector('select')!.innerHTML=opt('','准备场次时的当前状态')+
+      (prior&&!versions.some(x=>x.id===prior)?opt(prior,'原版本不可用 · '+prior.slice(-8),true):'')+versions.map(x=>
       opt(x.id,time(x.at)+' · '+(x.action?'行动结束':'入场保存')+' · '+x.id.slice(-8),seat?.version===x.id)).join('')
   }
   select.onchange=update

@@ -81,12 +81,18 @@ try{
     assert.equal(after.text.format.strict,true)
     assert.equal(after.text.format.type,'json_schema')
     assert.equal(child.corrections_left,2)
-    assert.equal(record(mail,'请求-02').corrections_left,1)
+    const afterRead=record(mail,'请求-02')
+    assert.equal(afterRead.corrections_left,2)
+    assert.deepEqual(afterRead.input.slice(0,child.input.length),child.input)
+    assert.deepEqual(wire(mail,2).input.slice(0,after.input.length),after.input)
+    const body=afterRead.input.find((item:any)=>item.type==='function_call_output'&&item.call_id==='letter-read')
+    assert.match(JSON.stringify(body?.output)??'',/开场正文/)
+    assert.equal(record(mail,'请求-03').corrections_left,1)
     assert.deepEqual(record(mail,'判断'),{target:'启蒙',judgment:'已阅',delivery:'append'})
     assert.match(JSON.stringify(record(wake,'请求-01').input),/已阅/)
   }
   assert.equal(sessions.size,2)
-  console.log('双灵开幕、公开信合并、母输入和回执前缀、独立缓存键、严格判断与补正、后续唤醒及自然落幕通过')
+  console.log('双灵开幕、公开信合并、母输入和回执前缀、独立缓存键、按需读取正文、续发前缀、严格判断与补正、后续唤醒及自然落幕通过')
 
   // Both branches start from the same historical action, not today's self.
   const name='丙'

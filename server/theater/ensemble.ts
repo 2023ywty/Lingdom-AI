@@ -8,12 +8,12 @@ import type {Cast,Performance,Production,Seat} from './contract.ts'
 import {seat,type Disturb,type Preferences} from './config.ts'
 import type {Prop} from './props.ts'
 
-export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model}
-export type Run=Performance['runs'][number]&{attempt:number,round?:number}
+export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model,interrupt?:boolean,appended?:Record<string,Notice[]>}
+export type Run=Performance['runs'][number]&{attempt:number,round?:number,branches?:string[]}
 export type Notice={actor:string,thought:string,due:number,text:string,delivery:Disturb}
 export type Post=Envelope&{recipients:{actor:string,thought:string}[],sentTick:number}
 export type Prior=Model&{id:string,round:number,tick:number,mode:string,ended:number}
-export type State=Omit<Performance,'runs'>&{runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],opened:boolean,cursor:number}
+export type State=Omit<Performance,'runs'>&{runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],outbox?:Job[],opened:boolean,cursor:number}
 export const branchRoot=(dir:string,id:string)=>join(dir,'分支',id)
 export const read=<T>(file:string):T=>JSON.parse(readFileSync(file,'utf8'))
 export const save=(dir:string,s:State)=>put(join(dir,'场次.json'),JSON.stringify(s))
@@ -65,8 +65,17 @@ export function createShow(dir:string,id:string,script:Production,seats:Seat[],b
   return s
 }
 export function minds(store:Store,c:Cast,s:State){
-  const temporary=new Set(s.runs.filter(r=>r.actor===c.id&&r.kind==='mail').map(r=>r.thought))
+  const temporary=new Set(s.runs.filter(r=>r.actor===c.id&&r.kind==='mail').flatMap(r=>[r.thought,...r.branches??[]]))
   return readdirSync(join(store.root,'灵',c.name,'思维')).filter(t=>!temporary.has(t)&&(t==='启蒙'||/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t)))
+}
+// An append is only delivered when its token appears in the saved input.
+export function reconcileAppends(s:State,job:Job,requests:{keys:string[]}[]){
+  if(!job.appended)return
+  const keys=new Set(requests.flatMap(r=>r.keys))
+  for(const [token,list] of Object.entries(job.appended)){
+    if(!keys.has('inbox/'+token))for(const n of list)s.notices.push({...n,due:s.tick+1,delivery:'wait'})
+  }
+  delete job.appended
 }
 export function nextHeart(store:Store,c:Cast,s:State){
   let next=Infinity

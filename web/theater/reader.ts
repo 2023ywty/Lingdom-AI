@@ -29,7 +29,8 @@ function picture(s:Performance,e:Event){
     <div class="cast">${s.cast.map(c=>`<span class="${e.actor===c.id?'speaker':''}">${esc(c.address)}</span>`).join('')}</div>`
 }
 
-export function reader(s:Performance,offset:number){
+export type Position={top:number,index:number}
+export function reader(s:Performance,position?:Position){
   const root=el('content')
   root.innerHTML=`<div class="roll"><div id="public" aria-label="公开现场" tabindex="0"></div>
     <section class="still"><div id="scene"></div>
@@ -75,9 +76,21 @@ export function reader(s:Performance,offset:number){
     }
     if(more.length)focus(Math.max(current,0))
   }
+  // The pager owns its disabled state. The shared async action handler enables
+  // the clicked button on completion even when it just reached an endpoint.
+  root.querySelector<HTMLElement>('.pager')!.onclick=e=>{
+    e.stopPropagation()
+    const b=(e.target as Element).closest<HTMLButtonElement>('button')
+    if(b&&!b.disabled)jump(b.dataset.do!)
+  }
   update(s)
-  page.scrollTop=offset
-  page.onscroll=move
-  move()
-  return {jump,update,position:()=>page.scrollTop}
+  page.scrollTop=position?.top??0
+  let last=page.scrollTop
+  if(position)focus(position.index)
+  page.onscroll=()=>{
+    if(page.scrollTop===last)return
+    last=page.scrollTop
+    move()
+  }
+  return {update,position:()=>({top:page.scrollTop,index:current})}
 }

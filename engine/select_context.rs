@@ -107,18 +107,20 @@ impl Selector {
                 },"required":["slot","path"],"additionalProperties":false}}
             },"additionalProperties":false});
         schema["properties"]["batch"] = json!({"type":"array","minItems":1,"items":schema});
+        let mut description = body.to_owned();
+        if self.access[crate::stage_action::NAME] == "initial" {
+            description = body.lines().map(|line| {
+                if line.starts_with("- `heart` ") {
+                    "- `heart` 查看心中、文档目录、可提醒的常规思维 thoughts 和剧场当前时点 tick。时点由剧场推进，可跳过空闲时点。"
+                } else { line }
+            }).collect::<Vec<_>>().join("\n");
+            description.push_str("\n- `document` 的 path 也可填本场已交付给自己的信件地址原文，按需读取正文。信件只读。");
+        } else if self.available.parts.keys().any(|key| key.starts_with("../../往来/信件/")) {
+            description.push_str("\n- 来信链接的目标路径是正文的材料编号。");
+        }
         DynamicToolFunctionSpec {
             name: NAME.into(),
-            description: if self
-                .available
-                .parts
-                .keys()
-                .any(|key| key.starts_with("../../往来/信件/"))
-            {
-                format!("{body}\n- 来信链接的目标路径是正文的材料编号。")
-            } else {
-                body.to_owned()
-            },
+            description,
             input_schema: schema,
             output_schema: None,
             defer_loading: false,

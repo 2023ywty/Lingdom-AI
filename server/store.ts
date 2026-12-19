@@ -2,7 +2,7 @@ import {versions} from './theater/versions.ts'
 import {defaults as spiritDefaults,initializeMind,restoreOrigin} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
 import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
-import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
+import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput,type StageHeart} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
@@ -123,7 +123,8 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
   return text
 }
 
-export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false){
+type Services={root:string,terminal:ReturnType<typeof terminals>,http:ReturnType<typeof communications>,search:ReturnType<typeof searches>}
+export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false,shared?:Services){
   const history=versions(root)
   const spirits=join(root,'灵'), evidence=join(root,'行动')
   const source=join(assets,'灵/默认')
@@ -160,7 +161,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   const origin=(name:string)=>read(join(spirit(name),'原点.md'))
   const applyDefaults=spiritDefaults(source,put)
-  initializeMind(source,'启蒙')
+  if(!branch)initializeMind(source,'启蒙')
   function enforce(){
     for(const name of ['默认',...names()]){
       const base=name==='默认'?source:join(spirits,name)
@@ -177,11 +178,13 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       try{applyDefaults(base,{tick:true})}catch(e){console.error('初始文件校正失败',base,e)}
     }
   }
-  enforce()
+  // Opening archived theater details must not apply today's template to a past branch.
+  if(!branch)enforce()
   const mail=letters(root,names)
-  const timer=workbenchClock(),terminal=terminals(root)
-  const http=communications(root)
-  const search=searches(root,searchTransport)
+  const timer=workbenchClock(),terminal=shared?.terminal??terminals(root)
+  const http=shared?.http??communications(root)
+  const search=shared?.search??searches(root,searchTransport)
+  const terminalRoot=shared?.root??root
   const contexts=join(root,'系统上下文')
   function systemFor(scene:Scene){
     if(scene!=='被唤醒'&&scene!=='收信寄信'&&scene!=='格林童话·梳理印象')throw Error('未知系统上下文')
@@ -600,16 +603,16 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     source?:{live:Live,call:string}){
     const {id,preview}=target
     if(!id){
-      if(!preview)return environment(root,args,signal)
+      if(!preview)return environment(terminalRoot,args,signal)
       const workspace=preview.directory?project(preview.directory):undefined
       const onAttach=fileModes(preview.toolAccess?.files??'initial',preview.toolAccess?.write_file??'initial')
-      return environment(root,args,signal,{project:workspace,environment:{onAttach},toolAccess:accessFor(preview.name,preview.toolAccess,workspace),
+      return environment(terminalRoot,args,signal,{project:workspace,environment:{onAttach},toolAccess:accessFor(preview.name,preview.toolAccess,workspace),
         confirmTools:confirmations(preview.confirmTools)})
     }
     const dir=path(id),file=join(dir,'行动.json'),spec=json<Spec>(file)
     const round=source?.live.round??spec.pause?.after
     const visible=source?json<Request>(join(dir,'请求-'+String(round).padStart(2,'0')+'.json')).tools?.visible:undefined
-    return environment(root,args,signal,spec,change=>{
+    return environment(terminalRoot,args,signal,spec,change=>{
       if(source){
         if(source.live.id!==id||source.live.stopping||spec.status!=='running')throw Error('行动已结束')
       }else{
@@ -641,7 +644,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function takeInput(live:Live,round:number,closing:boolean){
     const spec=json<Spec>(join(path(live.id),'行动.json'))
-    return boundary(live,spec.inbox??[],round,closing)
+    const inbox=spec.inbox??[]
+    // Stage judgments may join a natural follow-up. They never force a continuation.
+    return boundary(live,closing&&spec.stage?inbox.filter(m=>m.call!=='stage:append'):inbox,round,closing)
   }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
@@ -693,7 +698,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(birth(text).domain!=='格林童话'||manual().includes(name))return
     if(!existsSync(join(spirits,name,'思维',reviewer,'心中.json'))||space(name,reviewer).enrolled===undefined)configureHeart(name,reviewer,true)
   }
-  for(const name of names()){
+  if(!branch)for(const name of names()){
     try{
       const base=spirit(name)
       applyDefaults(base)
@@ -751,11 +756,11 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       return [value]
     })
   }
-  function compose(live:Live,args:HeartInput,now:number){
+  function compose(live:Live,args:HeartInput,now:number,stage?:StageHeart){
     const {dir,heart}=scope(live)
     const req=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(req.thought!==live.thought||!req.tools?.visible.includes('select_context'))throw Error('当前思维没有构思工具')
-    return heart.apply(args,now)
+    return heart.apply(args,now,stage)
   }
   function pausedThoughts(){
     const paused=new Set<string>()

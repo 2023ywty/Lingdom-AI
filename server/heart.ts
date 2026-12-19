@@ -10,6 +10,10 @@ export const tickAt=(ms:number)=>Math.floor(ms/period)
 export type Ref={slot:string,path:string}
 export type Reminder={id:string,tick:number,text:string}
 export type Plan={refs:Ref[],events:string}
+export type StageHeart={
+  readLetter?:(path:string)=>string|undefined
+  acceptTarget?:(target:string)=>boolean
+}
 export type HeartInput=
   |{op:'heart'}
   |{op:'compose',refs:Ref[],events?:string,revision?:string}
@@ -112,12 +116,18 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
   const brain=join(dir,'脑海.json')
   const needsOrigin=()=>title==='启蒙'&&(!existsSync(brain)||fileText(checked(brain)).trim()==='null')
   const view=(now:number)=>({...inspect(now),fixed:fixed(needsOrigin()),catalog:catalog(base),thoughts:readdirSync(minds).filter(validTitle)})
-  function apply(args:HeartInput,now:number){
-    if(args.op==='heart')return view(now)
+  function apply(args:HeartInput,now:number,stage?:StageHeart){
+    if(args.op==='heart'){
+      const current=view(now)
+      if(!stage)return current
+      // A theater tick is a sequence number. The host's wall clock doesn't apply.
+      const {period,next,thoughts,...rest}=current
+      return {...rest,thoughts:thoughts.filter(t=>stage.acceptTarget?.(t))}
+    }
     if(args.op==='document'){
       const {path,text}=args
       if(text===undefined){
-        const value=linkedFile&&path.startsWith('行动/')?linkedFile(path):doc(path)
+        const value=stage?.readLetter?.(path)??(linkedFile&&path.startsWith('行动/')?linkedFile(path):doc(path))
         return {path,text:value,version:hash(value)}
       }
       if(typeof text!=='string')throw Error('文档正文需要字符串')
@@ -141,6 +151,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     }
     if(args.op==='remind'){
       if(typeof args.text!=='string'||!args.text.trim())throw Error('提醒不能为空')
+      if(stage&&!stage.acceptTarget?.(args.target))throw Error('请指定本场可提醒的常规思维')
       const target=heartSpace(base,args.target,put)
       const message={id:randomUUID(),text:args.text,tick:tickAt(now)+1}
       target.queue(message)

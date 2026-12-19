@@ -6,7 +6,7 @@ import {publishDirectory} from '../publish.ts'
 import type {WorkerFactory} from '../actions.ts'
 import {script} from './config.ts'
 import type {Production,TheaterCommand,TheaterView} from './contract.ts'
-import {createShow,read,save,summary,type State} from './ensemble.ts'
+import {createShow,read,summary,type State} from './ensemble.ts'
 import {session} from './session.ts'
 
 const uuidPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -24,25 +24,10 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
     if(!lstatSync(dir).isDirectory())throw Error('无效的场次目录')
     const s=read<State>(join(dir,'场次.json'))
     if(s.id!==id||s.cast.some(c=>!uuidPattern.test(c.id)))throw Error('场次信息不一致')
-    // A lost process cannot be assumed to have completed its tools. Do not re-run it.
     if(s.phase==='running'||s.phase==='opening'||s.runs.some(r=>r.status==='running')){
-      if(s.phase!=='ended'){
-        s.phase='paused';s.reason='服务中断，请核对行动后再继续'
-        delete s.next
-      }
-      for(const r of s.runs)if(r.status==='running'){
-        r.status='interrupted'
-        const job=s.jobs?.[r.id]
-        if(job&&s.phase!=='ended'){
-          s.blocked.push(job)
-          delete s.jobs[r.id]
-        }
-      }
-      if(s.phase!=='ended'&&!s.opened){
-        for(const c of s.cast)if(!s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&(r.status==='done'||r.status==='paused'))&&!s.blocked.some(j=>j.actor===c.id))
-          s.blocked.push({actor:c.id,thought:'启蒙',kind:'opening',attempt:0,text:''})
-      }
-      save(dir,s)
+      const restored=session(dir,s,base.assets,core,worker,now,base)
+      restored.recover()
+      sessions.set(id,restored)
     }
     states.set(id,s)
   }

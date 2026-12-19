@@ -5,21 +5,22 @@ import {actions,type WorkerFactory} from '../actions.ts'
 import {storage,presets,type Store,type Model} from '../store.ts'
 import {period} from '../heart.ts'
 import {allowed,integer,select,settings} from './config.ts'
-import {actor,address,branchRoot,minds,nextHeart,post,read,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
-import {advance,define,guide,nextWake} from './props.ts'
+import {actor,address,branchRoot,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
+import {advance,define,guide,nextChange,nextWake} from './props.ts'
 import type {Cast,Performance,TheaterCommand} from './contract.ts'
 
 const running=(s:State)=>s.phase==='opening'||s.phase==='running'
-export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'>){
+export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'|'root'>){
   const stores=new Map<string,Store>(),controls=new Map<string,ReturnType<typeof actions>>()
   const tasks=new Map(Object.entries(s.jobs))
+  const outbox=s.outbox??=[]
   let timer:NodeJS.Timeout|undefined,closing=false
   const event=(kind:string,text:string,visible=false,actor?:string,run?:string)=>
     s.events.push({kind,text,public:visible,at:now(),tick:s.tick,actor,run})
   const changes=()=>s.events.slice(s.cursor).filter(e=>e.public).map(e=>e.text)
   function flush(){
     s.jobs=Object.fromEntries(tasks)
-    s.queued=s.phase==='ended'?0:s.notices.length+s.letters.filter(l=>l.due>s.tick).length+s.blocked.length
+    s.queued=s.phase==='ended'?0:s.notices.length+s.letters.filter(l=>l.due>s.tick).length+s.blocked.length+outbox.length
     save(dir,s)
   }
   function suspend(reason:string){
@@ -36,13 +37,21 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   const active=()=>s.runs.filter(r=>r.status==='running')
   const targets=(c:Cast)=>minds(stores.get(c.id)!,c,s)
   function team(c:Cast){
-    const store=storage(branchRoot(dir,c.id),assets,undefined,true)
-    // Terminal processes and network logs stay visible to the same workbench.
-    if(services)Object.assign(store,{http:services.http,terminal:services.terminal,search:services.search})
+    const store=storage(branchRoot(dir,c.id),assets,undefined,true,services)
     stores.set(c.id,store)
     const control=actions(store,core,worker,now,{
       shared:!!services,
       tick:()=>s.tick,
+      readLetter(path){
+        const letter=s.letters.find(l=>l.link===path&&l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id))
+        if(letter)return readFileSync(letter.link,'utf8')
+      },
+      acceptTarget:thought=>targets(c).includes(thought),
+      branch(id,thought){
+        const run=s.runs.find(r=>r.id===id)!
+        ;(run.branches??=[]).push(thought)
+        flush()
+      },
       send(_,letter,source){
         if(s.phase==='ended'||closing)throw Error('本场已结束')
         const item=post(dir,s,c,letter,source,now(),stores)
@@ -86,11 +95,25 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       default:throw Error('无效的场景操作')
     }
   }
+  // Persist the whole tick before starting its first worker. Each dispatch replaces
+  // one outbox item with a running job in the same state-file update.
+  function launchBatch(){
+    if(!outbox.length)return
+    flush()
+    while(outbox.length){
+      const job=outbox.shift()!
+      try{dispatch(job)}catch(e){
+        if(![...tasks.values()].includes(job))outbox.unshift(job)
+        throw e
+      }
+    }
+    flush()
+  }
   function dispatch(job:Job){
     const c=actor(s,job.actor),store=stores.get(c.id)!,p=s.prefs[c.id]
     const temporary=job.kind==='mail'
     const mother=job.thought,thought=temporary?uuid():mother
-    const parent=s.runs.findLast(r=>r.actor===c.id&&r.status==='done'&&r.thought===mother&&r.round)??s.prior[c.id+'/'+mother]
+    const parent=s.runs.findLast(r=>r.actor===c.id&&r.kind!=='mail'&&r.status==='done'&&(r.thought===mother||r.branches?.includes(mother))&&r.round)??s.prior[c.id+'/'+mother]
     if(temporary&&!parent){
       s.notices.push({actor:c.id,thought:'启蒙',text:JSON.stringify({错误:'目标缺少已完成的母行动',思维:mother,原事件:job.text}),due:s.tick+1,delivery:'wait'})
       event('failure','目标缺少已完成的母行动，交给持续性思维',false,c.id)
@@ -124,8 +147,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const c=actor(s,run.actor),store=stores.get(c.id)!
     const d=store.detail(id),{summary:m}=d
     Object.assign(run,{total:m.total??undefined,final:m.final,error:m.error,status:m.status,round:m.rounds})
-    if(s.phase==='ended'||closing){
-      if(closing&&s.phase!=='ended'){run.status='interrupted';s.blocked.push(job)}
+    if(!d.pause||closing)reconcileAppends(s,job,d.requests)
+    if(s.phase==='ended'||closing||m.status==='interrupted'){
+      if(s.phase!=='ended'){
+        run.status='interrupted'
+        if(!job.interrupt)s.blocked.push(job)
+      }
       tasks.delete(id);flush();return
     }
     if(d.pause){
@@ -148,10 +175,10 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }
     }
     event('result',c.address+' · '+run.status+(run.error?' · '+run.error:''),false,c.id,id)
-    if(run.status!=='done'&&(run.status!=='stopped'||job.kind==='opening')){
+    if(run.status!=='done'&&!(run.status==='stopped'&&job.interrupt)){
       const retries=s.prefs[c.id].retries??s.script.retries
       // Never replay completed tools or spend a fresh retry budget on a rejected judgment.
-      if(!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
+      if(run.status==='failed'&&!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
         dispatch({...job,attempt:job.attempt+1})
         return
       }
@@ -173,13 +200,19 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const job=store.resume(r.id,pause.after,10)
     r.status='running'
     flush()
-    controls.get(r.actor)!.start(job)
+    try{controls.get(r.actor)!.start(job)}catch{finished(r.id)}
   }
-  function mail(){
+  function mail(tick:number){
     const groups=new Map<string,Job>()
-    for(const l of s.letters.filter(x=>x.due===s.tick)){
+    const deliveries=s.letters.filter(l=>l.due===tick).map(l=>({
+      l,text:l.to==='公开'?readFileSync(l.link,'utf8'):l.summary
+    }))
+    const events=changes()
+    s.tick=tick
+    event('tick','第 '+s.tick+' 时点')
+    s.cursor=s.events.length
+    for(const {l,text} of deliveries){
       const publicLetter=l.to==='公开'
-      const text=publicLetter?readFileSync(l.link,'utf8'):l.summary
       event('letter',text,publicLetter,s.cast.find(c=>c.address===l.from)?.id)
       for(const {actor,thought} of l.recipients){
         const key=actor+'/'+thought
@@ -188,21 +221,24 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         groups.set(key,group)
       }
     }
-    return groups
+    return {groups,events}
   }
-  function deliver(c:Cast,thought:string,list:Notice[]){
+  function deliver(c:Cast,thought:string,list:Notice[],wakes:Job[]){
     const store=stores.get(c.id)!,control=controls.get(c.id)!
     const live=control.running().find(l=>l.thought===thought)
     const accepted=list.map(n=>allowed(n.delivery,s.prefs[c.id].disturb[thought]))
     if(live){
       if(accepted.includes('interrupt')&&!live.pending&&!live.stopping){
+        tasks.get(live.id)!.interrupt=true
         control.act({op:'stop',id:live.id})
         event('interrupt',c.address+' · 中止当前请求，判断保留到下一可用时点',false,c.id,live.id)
       }else if(!live.closed&&!live.stopping&&live.round){
         const append=list.filter((_,i)=>accepted[i]==='append')
         if(append.length){
-          store.interact(live.id,{kind:'input',text:append.map(n=>n.text).join('\n')},live)
-          event('append',c.address+' · 已排入下一请求',false,c.id,live.id)
+          const token=store.interact(live.id,{kind:'input',text:append.map(n=>n.text).join('\n')},live,'stage:append')
+          const job=tasks.get(live.id)!
+          ;(job.appended??={})[token]=append
+          event('append',c.address+' · 已排入下一自然请求 · '+token,false,c.id,live.id)
           return append
         }
       }
@@ -211,7 +247,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const hit=store.space(c.name,thought).triggers(s.tick*period)
     if(list.length||hit){
       const text=JSON.stringify({消息:list.map(n=>n.text),事项:hit?.delivery})
-      dispatch({actor:c.id,thought,attempt:0,text,kind:'wake'})
+      wakes.push({actor:c.id,thought,attempt:0,text,kind:'wake'})
       if(hit)store.space(c.name,thought).delivered(hit)
     }
     return list
@@ -219,11 +255,8 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   function step(){
     if(!s.opened)throw Error('开幕尚未完成')
     const next=nextTick()
-    s.tick=s.skipIdle&&active().length===0&&Number.isFinite(next)?next:s.tick+1
-    event('tick','第 '+s.tick+' 时点')
-    const events=changes()
-    s.cursor=s.events.length
-    const groups=mail()
+    const tick=s.skipIdle&&active().length===0&&Number.isFinite(next)?next:s.tick+1
+    const {groups,events}=mail(tick)
     for(const change of advance(s.props,s.tick,events)){
       event('prop',change.text,true)
       if(change.wake){
@@ -235,29 +268,32 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }
     }
     if(s.script.endTick&&s.tick>=s.script.endTick){end('到达指定落幕时点');return}
-    for(const c of s.cast){
+    const wakes:Job[]=[]
+    try{for(const c of s.cast){
       const store=stores.get(c.id)!
       store.enforce()
       for(const thought of targets(c)){
         const due=s.notices.filter(n=>n.actor===c.id&&n.thought===thought&&n.due<=s.tick)
-        const sent=deliver(c,thought,due)
+        const sent=deliver(c,thought,due,wakes)
         s.notices=s.notices.filter(n=>!sent.includes(n))
       }
-    }
-    for(const job of groups.values())dispatch(job)
-    flush()
+    }}finally{outbox.push(...wakes,...groups.values())}
+    launchBatch()
     if(running(s))settle()
   }
   function nextTick(){
-    let next=nextWake(s.props,s.tick,changes())??Infinity
+    let next=Infinity
     for(const l of s.letters)if(l.due>s.tick)next=Math.min(next,l.due)
     for(const n of s.notices)next=Math.min(next,Math.max(s.tick+1,n.due))
     for(const c of s.cast)next=Math.min(next,nextHeart(stores.get(c.id)!,c,s))
-    return Number.isFinite(next)?Math.min(next,s.script.endTick??Infinity):Infinity
+    const events=changes()
+    if(!Number.isFinite(next))next=nextWake(s.props,s.tick,events)??Infinity
+    // A decorative change cannot keep a show alive. While it is alive, it must still be applied.
+    return Number.isFinite(next)?Math.min(next,nextChange(s.props,s.tick,events)??Infinity,s.script.endTick??Infinity):Infinity
   }
   const openedAll=()=>s.cast.every(c=>s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&r.status==='done'))
   function settle(){
-    if(!running(s))return
+    if(!running(s)||outbox.length)return
     if(!s.opened){
       if(active().length||s.blocked.length)return
       if(!openedAll())return suspend('开幕仍有未完成的分支，请核对行动记录')
@@ -281,6 +317,30 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     for(const control of controls.values())for(const l of control.running())if(!l.stopping)control.act({op:'stop',id:l.id})
   }
   function initialize(){for(const c of s.cast)if(!controls.has(c.id))team(c)}
+  function recover(){
+    // The action file is durable before the worker callback updates the show.
+    // Recover that callback without re-running a completed tool or model request.
+    if(s.phase!=='ended'){
+      s.phase='paused';s.reason='服务中断，请核对行动后再继续'
+      delete s.next
+    }
+    for(const r of s.runs)if(r.status==='running'){
+      if(s.phase!=='ended'&&tasks.has(r.id)){
+        const c=actor(s,r.actor)
+        if(!stores.has(c.id))team(c)
+        finished(r.id)
+      }else{
+        r.status='interrupted'
+        tasks.delete(r.id)
+      }
+    }
+    if(s.phase!=='ended'&&!s.opened){
+      for(const c of s.cast)if(!s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&(r.status==='done'||r.status==='paused'))
+          &&![...outbox,...s.blocked].some(j=>j.actor===c.id&&j.kind==='opening'))
+        s.blocked.push({actor:c.id,thought:'启蒙',kind:'opening',attempt:0,text:''})
+    }
+    flush()
+  }
   function command(input:TheaterCommand){
     if(s.phase==='ended')throw Error('本场已落幕')
     initialize()
@@ -292,10 +352,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }
       case 'open':
         if(s.phase!=='ready')throw Error('不能重复开幕')
+        for(const store of stores.values())store.enforce()
         s.phase='opening'
         event('open',s.script.scene||s.title,true)
         guard(()=>{
-          for(const c of s.cast)dispatch({actor:c.id,thought:'启蒙',kind:'opening',text:'',attempt:0})
+          for(const c of s.cast)outbox.push({actor:c.id,thought:'启蒙',kind:'opening',text:'',attempt:0})
+          launchBatch()
           settle()
         })
         break
@@ -322,7 +384,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         s.skipIdle=input.skip
         break
       case 'step':
-        if(s.phase!=='paused'||active().length||s.blocked.length||s.runs.some(r=>r.status==='paused'))throw Error('仅在暂停且行动已结算时可单步推进')
+        if(s.phase!=='paused'||active().length||s.blocked.length||outbox.length||s.runs.some(r=>r.status==='paused'))throw Error('仅在暂停且行动已结算时可单步推进')
         if(!s.opened&&!openedAll())throw Error('首次行动尚未全部完成')
         s.opened=true
         guard(step)
@@ -334,7 +396,8 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         s.phase=s.opened?'running':'opening'
         guard(()=>{
           for(const run of s.runs)if(run.status==='paused')resumeRun(run)
-          for(const job of s.blocked.splice(0))dispatch({...job,attempt:0})
+          for(const job of s.blocked.splice(0))outbox.push({...job,attempt:0})
+          launchBatch()
           settle()
         })
         break
@@ -344,8 +407,9 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     return s.id
   }
   function inspect():Performance{
-    const {prefs,letters,notices,props,cursor,blocked,opened,jobs,prior,...view}=s
+    const {prefs,letters,notices,props,cursor,blocked,outbox,opened,jobs,prior,...view}=s
     return {...view,retryRequired:blocked.length>0,runs:view.runs.map(run=>{
+      if(s.phase==='ended')return {...run,pending:undefined}
       const pending=controls.get(run.actor)?.active(run.id)?.pending
       return pending?.question?{...run,pending:{token:pending.token,question:pending.question}}:run
     })}
@@ -356,7 +420,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     initialize()
     return stores.get(r.actor)!.detail(id,controls.get(r.actor)!.active(id)?.id)
   }
-  return {command,inspect,detail,busy:()=>active().length>0||running(s),async close(){
+  return {recover,command,inspect,detail,busy:()=>active().length>0||running(s),async close(){
     closing=true;clearTimeout(timer)
     if(running(s))suspend('服务关闭，等待手动继续')
     await Promise.all([...controls.values()].map(control=>control.close()))

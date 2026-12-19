@@ -3,7 +3,7 @@ import {integer} from './config.ts'
 type Rule={at?:number,every?:number,event?:string,state?:string,if?:string,set?:string,text?:string,wake?:string}
 export type Prop={owner:string,name:string,state:string,rules:Rule[],last:number,entered:boolean}
 
-export const guide='道具 JSON 示例 {"name":"机械钟","state":"停","rules":[{"event":"上弦","set":"走"},{"state":"走","text":"钟启动"},{"at":3,"every":4,"if":"走","text":"钟响","wake":"收件地址"}]}。同名仅创建者可重写。从下一时点起，每条规则选一种触发条件：at 未来时点（every 可选周期）、event 上一时段公开文字包含、state 首次或刚进入自身状态。if 可限定原状态。set 改自身状态，text 公开文字，wake 填一个场内地址。按书写顺序处理，最后一次 set 生效。'
+export const guide='道具 JSON 示例 {"name":"机械钟","state":"停","rules":[{"event":"上弦","set":"走"},{"state":"走","text":"钟启动"},{"at":3,"every":4,"if":"走","text":"钟响","wake":"收件地址"}]}。同名仅创建者可重写。从下一时点起，每条规则选一种触发条件：at 未来时点（every 可选周期）、event 上一时段公开文字包含、state 首次或刚进入自身状态。if 可限定原状态。set 改自身状态，text 公开文字，wake 填一个场内地址。按书写顺序处理，只有最后一次 set 生效并公布实际变化，各条 text 和 wake 仍会触发。'
 
 const text=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()
 const fields=(v:unknown,keys:string[])=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k))
@@ -35,7 +35,6 @@ function next(r:Rule,tick:number){
     if(Number.isSafeInteger(n))return n
   }
 }
-const output=(p:Prop,r:Rule)=>r.text??(r.set?p.name+' → '+r.set:p.name+' 发出提醒')
 const enabled=(p:Prop,r:Rule)=>!r.if||r.if===p.state
 const triggered=(p:Prop,r:Rule,events:string[])=>r.event?events.some(e=>e.includes(r.event!)):p.entered&&p.state===r.state
 
@@ -45,53 +44,95 @@ export function advance(props:Prop[],tick:number,events:string[]){
   const results:{text:string,wake?:string}[]=[]
   for(const p of props){
     if(tick<=p.last)continue
-    let state=p.state
+    const fired:Rule[]=[]
     for(const r of p.rules){
-      if(!enabled(p,r)||!(r.at!==undefined?next(r,tick-1)===tick:triggered(p,r,events)))continue
-      if(r.set)state=r.set
-      if(r.text||r.wake||r.set!==p.state)results.push({text:output(p,r),...(r.wake?{wake:r.wake}:{})})
+      if(enabled(p,r)&&(r.at!==undefined?next(r,tick-1)===tick:tick===p.last+1&&triggered(p,r,events)))fired.push(r)
     }
-    p.entered=state!==p.state
-    p.state=state
+    const last=fired.findLast(r=>r.set)
+    p.entered=!!last&&last.set!==p.state
+    if(last)p.state=last.set!
+    for(const r of fired){
+      // A superseded set cannot publish a transition that never took effect.
+      const changed=p.entered&&r===last
+      if(!r.text&&!r.wake&&!changed)continue
+      const text=r.text??(changed?p.name+' → '+p.state:p.name+' 发出提醒')
+      results.push({text,...(r.wake?{wake:r.wake}:{})})
+    }
     p.last=tick
   }
   return results
 }
 
-// Follow possible incoming events and state changes, then trace backwards
-// from reachable wake rules. Waiting cycles and decorative timers don't count.
-export function nextWake(props:Prop[],tick:number,events:string[]=[]):number|undefined{
-  const inputs=props.flatMap(p=>p.rules.map(r=>{
-    const at=r.at!==undefined?next(r,tick):triggered(p,r,events)?tick+1:undefined
-    return {p,r,at,trigger:at!==undefined,allowed:enabled(p,r)}
-  })).filter(({r,at})=>!r.at||at!==undefined)
-  if(!inputs.some(i=>i.r.wake))return
-  const possible=new Set(inputs.filter(i=>i.allowed&&i.trigger))
-  const edges=new Map(inputs.map(i=>[i,new Set<typeof i>()]))
-  // A future reset can trigger an entry into today's state, but only after
-  // some other rule first changes it. Keep that departure in the forecast.
-  const resets=new Set(inputs.filter(({p,r})=>r.set===p.state&&r.state!==p.state&&r.if!==p.state).map(i=>i.p))
-  for(const source of possible){
-    const {p,r}=source
-    for(const target of inputs){
-      const event=target.r.event&&output(p,r).includes(target.r.event)
-      const change=target.p===p&&r.set&&r.set!==p.state
-      const state=change&&(r.set===target.r.state||target.r.state===p.state&&resets.has(p))
-      if(!event&&!state&&!(change&&target.r.if))continue
-      edges.get(target)!.add(source)
-      if(event||state)target.trigger=true
-      if(change&&r.set===target.r.if)target.allowed=true
-      if(target.trigger&&target.allowed)possible.add(target)
+// While a performance is alive even a change without a wake must take effect
+// before a later letter, plan or observation sees the scene.
+export function nextChange(props:Prop[],tick:number,events:string[]=[]):number|undefined{
+  if(tick>=Number.MAX_SAFE_INTEGER)return
+  let first=Infinity
+  for(const p of props)for(const r of p.rules){
+    if(!enabled(p,r)||!r.wake&&!r.text&&r.set===p.state)continue
+    const at=r.at!==undefined?next(r,tick):p.last===tick&&triggered(p,r,events)?tick+1:undefined
+    if(at!==undefined)first=Math.min(first,at)
+  }
+  return Number.isFinite(first)?first:undefined
+}
+
+// Disconnected clocks cannot wake a spirit. Their independent periods should
+// not mask a repeating cycle in the clocks that can.
+function sources(props:Prop[],tick:number){
+  const active=props.map(p=>({...p,rules:p.rules.filter(r=>!r.at||next(r,tick)!==undefined)}))
+  const needed=new Set(active.filter(p=>p.rules.some(r=>r.wake)))
+  const other=new Set(active.filter(p=>!needed.has(p)))
+  const listeners=new Set<string>()
+  for(const p of needed)for(const {event} of p.rules){
+    if(!event||listeners.has(event))continue
+    listeners.add(event)
+    for(const q of other)if(q.rules.some(r=>(r.text??(r.set?q.name+' → '+r.set:'')).includes(event))){
+      needed.add(q)
+      other.delete(q)
     }
   }
-  const needed=new Set([...possible].filter(i=>i.r.wake))
-  for(const target of needed){
-    for(const source of edges.get(target)!)needed.add(source)
-  }
-  let first:number|undefined
-  for(const {p,r,at} of needed){
-    if(at===undefined||!enabled(p,r)||!r.wake&&!r.text&&r.set===p.state)continue
-    if(first===undefined||at<first)first=at
+  const terms=[...listeners]
+  for(const p of needed)p.rules=p.rules.filter(r=>r.set||r.wake||terms.some(e=>r.text?.includes(e)))
+  return [...needed]
+}
+
+// Forecast without touching the performance. Simultaneous writes, state guards
+// and one-tick signal lifetimes must agree with the real clock.
+export function nextWake(props:Prop[],tick:number,events:string[]=[]):number|undefined{
+  const copy=sources(props,tick)
+  const first=nextChange(copy,tick,events)
+  if(first===undefined)return
+  const rules=copy.flatMap(p=>p.rules),timers=rules.filter(r=>r.at!==undefined)
+  const seen=new Set<string>(),prior=new Map<string,number>()
+  // Bound speculative work on the server thread. Inconclusive cases keep
+  // their next actual change rather than silently dropping a possible wake.
+  const budget=Math.min(512,Math.ceil(16384/rules.length))
+  for(let i=0;i<budget;i++){
+    const at=nextChange(copy,tick,events)
+    if(at===undefined)return
+    const changes=advance(copy,at,events)
+    if(changes.some(c=>c.wake))return first
+    tick=at
+    events=changes.map(c=>c.text)
+    const state=JSON.stringify(copy.map(p=>[p.state,p.rules.map(r=>!r.at&&triggered(p,r,events))]))
+    const key=state+timers.map(r=>(next(r,tick)??Infinity)-tick).join()
+    if(seen.has(key))return
+    seen.add(key)
+    const previous=prior.get(state)
+    prior.set(state,tick)
+    if(previous===undefined)continue
+    // Skip full cycles until a new or out-of-phase timer could intervene.
+    const period=tick-previous
+    let boundary=Infinity
+    for(const r of timers){
+      if(r.at!<=previous&&r.every&&period%r.every===0)continue
+      boundary=Math.min(boundary,next(r,previous)??Infinity)
+    }
+    if(boundary<=tick+period)continue
+    if(!Number.isFinite(boundary))return
+    tick+=Math.floor((boundary-1-tick)/period)*period
+    for(const p of copy)p.last=tick
+    prior.clear()
   }
   return first
 }

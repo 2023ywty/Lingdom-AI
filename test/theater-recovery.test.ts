@@ -136,3 +136,159 @@ test('when only one of two actors was interrupted, retry never bills a second op
     assert.notEqual(active.find(r=>r.actor===state.cast[1].id)!.id,state.runs[1].id)
   }finally{await stage.close()}
 })
+
+test('idle skip applies intermediate state changes before a later external wake',async t=>{
+  const {state,dir,c,id,calls,worker}=fixture(t)
+  state.phase='paused';state.opened=true
+  const show=session(dir,state,root,'',worker)
+  try{
+    const tool=(args:Record<string,unknown>)=>show.command({op:'theater',do:'tool',actor:c.id,id,args})
+    tool({op:'plan',at:8,text:'查看'})
+    tool({op:'prop',text:JSON.stringify({name:'灯',state:'灭',rules:[{at:3,set:'亮'}]})})
+    show.command({op:'theater',do:'step',id})
+    assert.equal(state.tick,3)
+    assert.equal(state.props[0].state,'亮')
+    assert.equal(calls.length,0)
+    show.command({op:'theater',do:'step',id})
+    assert.equal(state.tick,8)
+    assert.equal(calls.length,1)
+    for(let i=0;i<150&&show.busy();i++)await wait(20)
+    assert.match(JSON.stringify(show.detail(calls[0]).summary),/paused/)
+    assert.ok(state.events.some(e=>e.tick===3&&e.text==='灯 → 亮'))
+  }finally{await show.close()}
+})
+
+test('a fully saved opening is not repeated when its callback was interrupted mid-batch',async t=>{
+  const {state,c,branch,base,dir,id,calls,worker}=fixture(t,['甲','乙'])
+  const run=branch.stageRun(c.name,'启蒙',presets[0],'',[c.address],{context:'开幕'})
+  const log=join(branch.root,'行动','唤醒-'+run.id)
+  writeFileSync(join(log,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[]}))
+  writeFileSync(join(log,'回执-01.json'),'{"items":[]}')
+  branch.finish(run.id,'done')
+  state.runs.push({...presets[0],id:run.id,actor:c.id,thought:'启蒙',kind:'opening',tick:0,status:'running',attempt:0})
+  state.jobs[run.id]={actor:c.id,thought:'启蒙',kind:'opening',text:'',attempt:0}
+  state.outbox=[{actor:state.cast[1].id,thought:'启蒙',kind:'opening',text:'',attempt:0}]
+  state.phase='opening'
+  save(dir,state)
+  const stage=theater(base,'',worker)
+  try{
+    const view=()=>stage.view(id).show!
+    assert.equal(view().phase,'paused')
+    assert.equal(view().retryRequired,false)
+    assert.equal(view().queued,1)
+    assert.equal(view().runs[0].status,'done')
+    assert.equal(calls.length,0)
+    stage.act({op:'theater',do:'resume',id})
+    assert.equal(calls.length,1)
+    assert.equal(view().runs[1].actor,state.cast[1].id)
+    assert.equal(view().runs.length,2)
+  }finally{await stage.close()}
+})
+
+for(const consumed of [false,true])test('append never forces a new inference and is reconciled with saved request keys · '+consumed,async t=>{
+  const {state,c,branch,base,dir,id,calls,worker}=fixture(t)
+  state.phase='running';state.opened=true;state.tick=4
+  const run=branch.stageRun(c.name,'启蒙',presets[0],'',[c.address],{context:'调用中'})
+  const log=join(branch.root,'行动','唤醒-'+run.id)
+  const live={...run,round:1,next:2,text:'',stopping:false}
+  const token=branch.interact(run.id,{kind:'input',text:'判断'},live,'stage:append')
+  const record=(n:number,keys:string[])=>{
+    writeFileSync(join(log,'请求-0'+n+'.json'),JSON.stringify({thought:'启蒙',input:[],keys}))
+    writeFileSync(join(log,'回执-0'+n+'.json'),'{"items":[]}')
+  }
+  record(1,[])
+  if(consumed){
+    assert.deepEqual(branch.takeInput(live,2,false),[{id:token,text:'判断'}])
+    live.round=2
+    record(2,['inbox/'+token])
+  }
+  assert.equal(branch.takeInput(live,live.round,true),false)
+  branch.finish(run.id,'done')
+  state.runs.push({...presets[0],id:run.id,actor:c.id,thought:'启蒙',kind:'wake',tick:2,status:'running',attempt:0})
+  state.jobs[run.id]={actor:c.id,thought:'启蒙',kind:'wake',text:'',attempt:0,appended:{
+    [token]:[{actor:c.id,thought:'启蒙',due:3,delivery:'append',text:'判断'}]
+  }}
+  save(dir,state)
+  const stage=theater(base,'',worker)
+  try{
+    assert.equal(stage.view(id).show!.queued,consumed?0:1)
+    assert.equal(calls.length,0)
+    if(!consumed){
+      stage.act({op:'theater',id,do:'step'})
+      assert.equal(stage.view(id).show!.tick,5)
+      assert.equal(calls.length,1)
+    }
+  }finally{await stage.close()}
+})
+
+test('a stopped temporary action still transfers its failure to the persistent mind',async t=>{
+  const {state,c,branch,base,dir,id,calls,worker}=fixture(t)
+  const thought=uuid()
+  const run=branch.stageRun(c.name,thought,presets[0],'',[c.address],{context:'超时'})
+  branch.finish(run.id,'stopped')
+  state.phase='running';state.opened=true;state.tick=2
+  state.runs.push({...presets[0],id:run.id,actor:c.id,thought,kind:'mail',tick:1,status:'running',attempt:0})
+  state.jobs[run.id]={actor:c.id,thought:'启蒙',kind:'mail',text:'私信',attempt:0}
+  save(dir,state)
+  const stage=theater(base,'',worker)
+  try{
+    assert.equal(stage.view(id).show!.queued,1)
+    stage.act({op:'theater',do:'step',id})
+    const view=stage.view(id).show!
+    assert.equal(calls.length,1)
+    assert.equal(view.runs[1].thought,'启蒙')
+    assert.equal(view.runs[1].tick,3)
+    assert.equal(view.runs[1].kind,'wake')
+  }finally{await stage.close()}
+})
+
+test('busy target finishes before its next request, so the clock wakes it exactly once on the following tick',async t=>{
+  const {state,dir,c,id,branch}=fixture(t)
+  t.mock.timers.enable({apis:['setTimeout']})
+  state.phase='paused';state.opened=true
+  for(const due of [1,2,2])state.notices.push({
+    actor:c.id,thought:'启蒙',due,text:due===1?'开始':'判断',delivery:'append'
+  })
+  let count=0
+  const scene=session(dir,state,root,'',(_,args,home)=>{
+    count++
+    const folder=join(home!,'行动','唤醒-'+args[1])
+    writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[]}))
+    writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
+    if(count>1)return spawn(process.execPath,['-e',''],{windowsHide:true})
+    return spawn(process.execPath,['-e',`
+      console.log('request=1')
+      console.log('tool='+JSON.stringify({call:'ready',tool:'stage_action',args:{op:'settings',disturb:'append'}}))
+      const lines=require('node:readline').createInterface({input:process.stdin})
+      lines.once('line',()=>{
+        const timer=setInterval(()=>{
+          const spec=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'))
+          if(!spec.inbox?.length)return
+          clearInterval(timer)
+          lines.once('line',reply=>process.exit(JSON.parse(reply).value===false?0:1))
+          console.log('boundary={"round":1,"closing":true}')
+        },10)
+      })
+    `,join(folder,'行动.json')],{windowsHide:true,timeout:5000})
+  })
+  const expect=async(check:()=>boolean)=>{
+    for(let i=0;i<150&&!check();i++)await wait(20)
+    assert.ok(check(),JSON.stringify(state.events))
+  }
+  try{
+    scene.command({op:'theater',do:'resume',id})
+    t.mock.timers.tick(60000)
+    await expect(()=>state.events.some(e=>e.kind==='settings'))
+    t.mock.timers.tick(60000)
+    await expect(()=>state.runs[0].status==='done')
+    assert.equal(state.tick,2)
+    assert.equal(count,1)
+    assert.equal(branch.detail(state.runs[0].id).inbox.length,1)
+    assert.deepEqual(state.notices.map(n=>[n.due,n.text]),[[3,'判断'],[3,'判断']])
+    t.mock.timers.tick(60000)
+    await expect(()=>state.phase==='ended')
+    assert.equal(count,2)
+    assert.equal(state.queued,0)
+    assert.deepEqual(state.runs.map(r=>r.tick),[1,3])
+  }finally{await scene.close()}
+})

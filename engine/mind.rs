@@ -169,6 +169,13 @@ impl Thinking {
             let count = part["count"].as_u64().ok_or("missing count")? as usize;
             let (slice, tail) = items.split_at_checked(count).ok_or("missing parent items")?;
             items = tail;
+            // A tool loaded later in the parent may now be unavailable (e.g.
+            // a project directory) or already present in the new declaration.
+            if let Some(name) = key.strip_prefix("tool/")
+                && !crate::tools::TOOLS.iter().any(|t| t.name == name && t.mode(&self.menu) == "deferred")
+            {
+                continue;
+            }
             let mut material = Part::new(source, restore_items(slice)?);
             // Freshly selected parts shared by both thoughts need only one copy.
             // A different current self follows the historical self at the tail.
@@ -241,6 +248,14 @@ impl Thinking {
             let path = row["path"].as_str().ok_or("missing path")?;
             let text = row["text"].as_str().ok_or("missing source text")?;
             ctx.parts.insert(format!("心中/{slot}/{i}/{path}"), Part::text(path, "user", text));
+        }
+        // A child may have inherited historical material before its current self.
+        // Preserve that prefix across tool responses until the selection actually changes.
+        if current.parts.keys().any(|k| k.starts_with("parent/")) {
+            let selected = |(k, p): (&String, &Part)| k.starts_with("心中/").then(|| (k.clone(), p.items.clone()));
+            if current.parts.iter().filter_map(selected).eq(ctx.parts.iter().filter_map(selected)) {
+                return Ok(());
+            }
         }
         ctx.parts.extend(tail.parts);
         self.current = ctx.snapshot();
