@@ -1,4 +1,5 @@
-import {lstatSync,readFileSync,readdirSync} from 'node:fs'
+import {publishDirectory} from './publish.ts'
+import {chmodSync,copyFileSync,existsSync,mkdirSync,mkdtempSync,rmSync,lstatSync,readFileSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import type {Entry,Receipt,Request} from './store.ts'
 
@@ -7,6 +8,24 @@ const document=/^(?:行动\.json|原点\.md|系统提示词\.txt|图像\.json|�
 const roundFile=/^(请求|回执|事件)-(\d+)\./
 export type Trail={id:string,files:string[],rounds:{round:number,request?:string,receipt?:string,events?:string}[]}
 export type FinishedAction={status:string,ended:number,trail:Trail,last:{round:number,thought:string,output:Entry[]}}
+
+// Publish complete, independent copies once. Later inbox edits cannot rewrite history.
+export function saveExperience(base:string,id:string,dir:string){
+  const root=join(base,'经历'),dest=join(root,id)
+  if(!existsSync(root))mkdirSync(root)
+  if(!lstatSync(root).isDirectory())throw Error('经历目录无效')
+  if(existsSync(dest))return
+  const stage=mkdtempSync(join(root,'.new-'))
+  try{
+    for(const entry of readdirSync(dir,{withFileTypes:true})){
+      if(!entry.isFile()||!document.test(entry.name))continue
+      const file=join(stage,entry.name)
+      copyFileSync(join(dir,entry.name),file)
+      chmodSync(file,0o444)
+    }
+    publishDirectory(stage,dest)
+  }finally{if(existsSync(stage))rmSync(stage,{recursive:true,force:true})}
+}
 
 export function actionTrail(id:string,dir:string):Trail{
   const rounds=new Map<number,Trail['rounds'][number]>()

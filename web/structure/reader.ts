@@ -55,7 +55,7 @@ function list(m:Model,paths:string[]){
 export function article(m:Model,path:string,text?:string){
   const step=path.startsWith('@'),key=concept(path),item=m.byPath.get(path)
   const name=step?title(path):item?.dir?base(path):m.label(path)
-  const kind=step?'运行结构':item?.virtual?'运行时产生 · 尚未生成':item?.dir?'目录':path.endsWith('.json')?'JSON':'Markdown'
+  const kind=step?'运行结构':item?.virtual?'运行时产生 · 尚未生成':item?.dir?'目录':path.endsWith('.json')?'JSON':path.endsWith('.jsonl')?'JSONL':path.endsWith('.txt')?'文本':'Markdown'
   const head='<div class="kicker">'+icon(glyph(path),17)+esc(kind)+'</div><h2>'+esc(name)+'</h2>'
   const meaning=m.terms[key]
   const def=meaning?'<blockquote>'+esc(meaning)+'</blockquote>':''
@@ -69,12 +69,11 @@ export function article(m:Model,path:string,text?:string){
       脉络:'从原点出发可看到各个相对链接。点开相邻节点，在右侧选择「以此为中心查看脉络」，可以继续沿引用关系浏览。',
       自我:'自我.md 属于整个灵。独立试跑使用自己的副本，本体各段思维共享同一原件。',
       念头:'念头可以是任意形式的抽象想法，没有专属文件夹或文档。原点的「最初的念头」保留诞生时的文字。',
-      经历:'经历目录保存主动整理的过往摘要。逐轮模型输出保存在各段思维的思考目录。',
-      记忆:'记忆目录保存灵选择留下的文档。文件存在和进入请求是两件事，选择哪些文件由构思决定。',
+      记忆:'记忆是灵能够认识到的自己，没有独立的文件夹或文档。',
       认识:'认识目录中的每份 Markdown 都可以独立选入心中。修改原件后，先前留存的请求不会被重新写入。',
       见闻:'见闻目录可以存放感知到的外界信息。搜索或工具回执保留在行动记录中，程序不会把每份回执都写成见闻。',
-      关系:'关系.md 记录对方、关系和出处。它和原点里的初始关系是不同位置，当前没有自动同步。',
-      造物:'造物.md 记录作品和位置。填入一行不会自动把目录接入行动，实际工作目录在行动配置中指定。',
+      关系:'关系目录可以分别维护与不同存在的关联。原点中的初始关系保持独立。',
+      造物:'造物目录可分别维护作品和位置。写入文档不会自动把目录接入行动，实际工作目录在行动配置中指定。',
       算力:'算力.md 记录来源和账户。实际消耗以模型回执的用量为准，修改文档不会变更订阅额度。',
       思维:'同一目录内保留多次思考。新唤醒行动可以使用新的 Core 线程，脑海会按本次选取重建。',
       构思:'select_context 的 compose 操作决定引用哪些文件。已有的方案可以反复使用，启动新行动不要求模型再选择一次。',
@@ -88,7 +87,7 @@ export function article(m:Model,path:string,text?:string){
       印象:'document 写入印象原件。compose 决定以后是否带入。仅在格林童话启用对应调度，普通空目录不代表已产生印象。'
     }
     const extra=Object.hasOwn(examples,key)?'<div class="trace">'+esc(examples[key])+'</div>':''
-    return head+def+(key==='念头'?'':intro(m,key))+extra+more(paths)+
+    return head+def+(key==='念头'||key==='记忆'?'':intro(m,key))+extra+more(paths)+
       (key==='构思'||key==='拼装'||key==='思绪'?more(m.related('心中').map(i=>i.path)):'')+
       '<h3>意象原文</h3>'+list(m,[images])
   }
@@ -104,7 +103,8 @@ export function article(m:Model,path:string,text?:string){
   let body=''
   if(path.endsWith('.json')){
     try{body=raw(JSON.stringify(JSON.parse(text),null,2))}catch{body=raw(text)}
-  }else body=documentText(m,path,text)
+  }else if(path.startsWith('经历/'))body=raw(text)
+  else body=documentText(m,path,text)
   if(path===images)body='<p>所有灵共用初始意象，每刻校正。各灵的补充意象独立保存。</p>'+body
   if(path==='意象/补充意象.md'&&!text)body='<p>尚未写入补充意象。</p>'
   return head+body+index+'<details class="tech"><summary>技术说明</summary>'+intro(m,key)+'</details>'

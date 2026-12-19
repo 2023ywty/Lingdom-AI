@@ -98,6 +98,8 @@ try{
   assert.equal(first.requests[0].tools?.access?.web_search,'deferred')
   assert.equal(first.events.length,3)
   for(const [i,events] of first.events.entries()){
+    const saved=store.part('乙','经历/'+first.summary.id+'/事件-0'+(i+1)+'.jsonl')
+    assert.deepEqual(saved.trimEnd().split('\n').map(line=>JSON.parse(line)),events)
     const names=events.map(row=>(row as {event:string[]}).event[0])
     assert.equal(names[0],'prepared')
     assert.ok(names.includes('completed'))

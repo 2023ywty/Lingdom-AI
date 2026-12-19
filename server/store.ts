@@ -1,6 +1,6 @@
 import {defaults as spiritDefaults,initializeMind} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
-import {actionTrail,finishedAction,readActionFile} from './trail.ts'
+import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
 import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
@@ -337,7 +337,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       catch{status='failed';error='暂停现场不完整，未开放续发'}
     }
     put(file,JSON.stringify({...spec,status,ended,error,forced,pause:seal?pause:undefined,seal}))
-    if(status==='paused'||spec.mode==='trial'||spec.thought===reviewer)return
+    if(status==='paused'||spec.mode==='trial')return
+    saveExperience(spirit(spec.name),id,path(id))
+    if(spec.thought===reviewer)return
     const target=join(spirits,spec.name,'思维',reviewer,'心中.json')
     if(existsSync(target)&&!manual().includes(spec.name)&&birth(origin(spec.name)).domain==='格林童话'&&files(path(id)).some(f=>/^回执-\d+\.json$/.test(f)))
       space(spec.name,reviewer).collect(id,ended)

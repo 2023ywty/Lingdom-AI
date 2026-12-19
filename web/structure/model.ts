@@ -17,6 +17,7 @@ export const accent=(path:string)=>['初始意象','原点','自我','意象'].i
   ['造物','算力','能力','往来','关系'].includes(title(path))?'blue':'mint'
 
 export function concept(path:string){
+  if(path.startsWith('经历/'))return '经历'
   if(path===images)return '脉络'
   if(path==='思维/启蒙')return '启蒙'
   if(parent(path).endsWith('/思考'))return '思考'
@@ -38,6 +39,7 @@ export const steps:Record<string,[string,string,string]>={
   思考:['保存本次输出','engine/mind.rs · Action::run','模型返回后，思考目录新增一份以独立编号命名的 JSON，保存响应编号和输出项。输出可能是文字，也可能包含工具调用。'],
   能力:['执行工具调用','engine/initial.rs · dispatch','当输出要求调用工具，程序执行已开放的操作并记录事件。工具结果可进入下一轮请求，基础工具本身不额外占用一个刻度。'],
   交接:['判断是否排队','server/store.ts · finish','格林童话中启用梳理的灵，在本体行动结束且有模型回执时登记编号。停止和失败也计入。暂停暂不交接，试跑和梳理自身除外。'],
+  经历:['不可修改的详细事件记录','server/trail.ts · saveExperience','本体行动结束时，按行动编号保存请求、回执、事件和当时的行动状态。暂停等待续发，独立试跑单独留存。'],
   印象:['下个可用刻度','server/heart.ts · triggers','梳理思维在空闲刻度接收最后一段思考与行动脉络。是否写入印象、是否将它选入心中是两个独立决定。文字答复不会自动转存为印象。'],
   原点:['诞生时的起点','server/store.ts · create','创建灵时复制默认结构，将名字、域和唤醒者等信息填入原点。初始脉络中的链接指向这个灵自己的文件或目录。'],
   脉络:['文档之间的索引','server/structure.ts · links','脉络视图从原件中的相对链接生成。目录归属在文件结构中展示。选入心中、模型请求和回执的关系在运行结构中展示。'],

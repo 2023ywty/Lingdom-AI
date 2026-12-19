@@ -87,6 +87,22 @@ test('思绪固定正文在清空、重排与梳理印象时保留，每次重�
   assert.equal(heart().needsOrigin(),true)
 })
 
+test('经历按行动独立留存，只读且可选入心中，记忆没有文档入口',t=>{
+  const f=setup(t)
+  assert.throws(()=>f.write('记忆/一.md','x'))
+  for(const status of ['done','failed','stopped'] as const){
+    const id=complete(f,status),base='经历/'+id+'/'
+    const path=base+'回执-01.json'
+    assert.equal(JSON.parse(f.store.part(f.name,base+'行动.json')).status,status)
+    assert.equal(f.store.part(f.name,base+'系统提示词.txt'),'')
+    assert.throws(()=>f.write(path,'x'),/只读/)
+    assert.throws(()=>f.write(base+'新.md','x'),/只读/)
+    writeFileSync(join(f.dir,'行动','唤醒-'+id,'回执-01.json'),'{}')
+    f.run({op:'compose',refs:[{slot:'c00',path}]})
+    assert.match(f.heart().frame(0).rows[1].text,/前一段/)
+  }
+})
+
 const review='梳理印象'
 function complete(f:ReturnType<typeof setup>,status:'failed'|'stopped'|'done'='done',title='启蒙'){
   const {name,store,dir,clock:{tick}}=f
@@ -119,8 +135,8 @@ test('格林童话自动接入，按行动合并最后一段思考与脉络，�
   complete(f,'done',review)
   store.finish(store.wake(name,'启蒙',{tick:10,events:[],messages:[]}).id,'failed')
   write('印象/甲.md','原件')
-  write('记忆/甲.md','不能带入')
-  run({op:'compose',refs:[{slot:'b01',path:'印象/甲.md'},{slot:'b02',path:'记忆/甲.md'}]},review)
+  write('关系/甲.md','不能带入')
+  run({op:'compose',refs:[{slot:'b01',path:'印象/甲.md'},{slot:'b02',path:'关系/甲.md'}]},review)
   const v=store.impressions(name,10*period)
   assert.deepEqual(v.rows.map(r=>r.path),['自我.md','印象/甲.md','新事件/11'])
   const {actions}=JSON.parse(v.rows[2].text)
@@ -196,11 +212,11 @@ test('文件按位置及同位放入顺序读取，共享原件，修改不改�
   const other=randomUUID()
   mkdirSync(join(dir,'灵',name,'思维',other))
   write('印象/甲.md','初稿')
-  write('记忆/乙.md','二')
-  const refs=[{slot:'z99',path:'记忆/乙.md'},{slot:'a00',path:'印象/甲.md'},{slot:'a00',path:'自我.md'}]
+  write('能力/乙.md','二')
+  const refs=[{slot:'z99',path:'能力/乙.md'},{slot:'a00',path:'印象/甲.md'},{slot:'a00',path:'自我.md'}]
   for(const title of ['启蒙',other])run({op:'compose',refs},title)
   const before=heart().frame(0)
-  assert.deepEqual(before.rows.map(r=>r.path),['印象/甲.md','自我.md','记忆/乙.md'])
+  assert.deepEqual(before.rows.map(r=>r.path),['印象/甲.md','自我.md','能力/乙.md'])
   run({op:'document',path:'印象/甲.md',text:'新稿'},other)
   assert.equal(before.rows[0].text,'初稿')
   assert.equal(heart().frame(0).rows[0].text,'新稿')
@@ -305,8 +321,8 @@ test('暂停后续发从已保存的脑海恢复各刻的新事件，并对原�
     })
     console.log('heart='+JSON.stringify({thought:'启蒙',round:3}))
   `)
-  write('记忆/共享.md','第一版')
-  run({op:'compose',refs:[{path:'记忆/共享.md',slot:'m01'}]})
+  write('造物/共享.md','第一版')
+  run({op:'compose',refs:[{path:'造物/共享.md',slot:'m01'}]})
   enroll()
   const delivery=(tick:number)=>({tick,events:[{path:'事项/工作.json',text:'测试'}],messages:[]})
   const {id}=store.wake(name,'启蒙',delivery(8))
@@ -320,7 +336,7 @@ test('暂停后续发从已保存的脑海恢复各刻的新事件，并对原�
   writeFileSync(join(folder,'回执-02.json'),'{"items":[]}')
   store.finish(id,'paused',undefined,false,{after:2,thought:'启蒙',reason:'budget'})
   assert.deepEqual(store.impressions(name).pending,[])
-  write('记忆/共享.md','第二版')
+  write('造物/共享.md','第二版')
   control.act({op:'resume',id,after:2,steps:1})
   await until(()=>!control.active())
   assert.equal(store.detail(id).summary.status,'done')

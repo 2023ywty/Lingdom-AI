@@ -60,6 +60,12 @@ export async function openHeart(name:string,thought='启蒙'){
   const body=panel.querySelector<HTMLTextAreaElement>('textarea')!
   const path=el<HTMLInputElement>('heartPath')
   const files=el<HTMLSelectElement>('heartFiles')
+  function access(){
+    body.readOnly=path.value.startsWith('经历/')
+    panel.querySelector<HTMLButtonElement>('[data-heart=write]')!.disabled=body.readOnly
+    el('heartSaved').textContent=body.readOnly?'经历只读，可选入心中':''
+  }
+  path.oninput=access
   const title=el<HTMLSelectElement>('heartTitle')
   let loaded='',version='',dirty=false,modified=false
   const leave=()=>!dirty&&!modified||confirm('尚有未保存内容，放弃这些改动吗？')
@@ -107,11 +113,12 @@ export async function openHeart(name:string,thought='启蒙'){
         const key=op==='load'?rows[i].path:path.value
         const result=await request({op:'document',path:key})
         if('version' in result&&result.version&&'text' in result&&result.text!==undefined){
-          loaded=path.value=key;version=result.version;body.value=result.text;modified=false
+          loaded=path.value=key;version=result.version;body.value=result.text;modified=false;access()
         }
       }else{
         loaded=version=''
         path.value='事项/'+({once:'定时',range:'时段',cycle:'周期'}[op])+'.json'
+        access()
         const current=Math.floor(Date.now()/v.period)
         const rule=op==='once'?{at:current+1}:op==='range'?{from:current+1,until:current+3}:{from:current+1,every:3}
         body.value=JSON.stringify({text:'',...rule},null,2);modified=true

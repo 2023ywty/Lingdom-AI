@@ -2,7 +2,7 @@ import {lstatSync,readdirSync,readFileSync} from 'node:fs'
 import {join,posix} from 'node:path'
 
 export type Item={path:string,dir:boolean,links:{label:string,target:string,href:string}[]}
-const document=/\.(md|json)$/i
+const document=/\.(md|json)$|^经历\/[^/]+\/[^/]+\.(txt|jsonl)$/i
 // Resolve only actual local Markdown references. The reader never fetches a URL from a document.
 export function links(path:string,text:string){
   const out:Item['links']=[]
@@ -28,7 +28,7 @@ export function outline(base:string){
       if(f.isDirectory()){
         items.push({path,dir:true,links:[]})
         visit(path)
-      }else if(f.isFile()&&document.test(f.name)){
+      }else if(f.isFile()&&document.test(path)){
         items.push({path,dir:false,links:path.endsWith('.md')?links(path,readFileSync(join(base,path),'utf8')):[]})
       }
     }
@@ -68,7 +68,8 @@ const anchors:Record<string,[string,string,number]>={
   思考:['engine/mind.rs','&outputs.join(',4],
   能力:['engine/initial.rs','let result = mind.dispatch(',4],
   往来:['server/letters.ts',"writeFileSync(join(stage,'正文.md')",7],
-  交接:['server/store.ts',"if(status==='paused'||spec.mode==='trial'",4],
+  经历:['server/trail.ts','export function saveExperience',6],
+  交接:['server/store.ts',"if(spec.thought===reviewer)return",4],
   印象:['server/heart.ts','if(opening&&title===reviewer',7],
   文档:['server/heart.ts','const file=resolve(base,path,true)',4],
 }

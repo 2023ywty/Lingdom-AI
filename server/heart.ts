@@ -49,14 +49,15 @@ const checked=(p:string)=>{
   if(!lstatSync(p).isFile())throw Error('无效文件')
   return p
 }
-const subdirs=['意象','印象','经历','记忆','认识','见闻','事项']
+const subdirs=['意象','印象','经历','关系','能力','造物','认识','见闻','事项']
 const validPart=(v:string)=>v&&!/[<>:"\\|?*\x00-\x1f]/.test(v)&&!/[. ]$/.test(v)&&!/^(con|aux|nul|prn|com\d|lpt\d)(\.|$)/i.test(v)
 function resolve(base:string,path:string,write=false){
   if(typeof path!=='string'||!path.split('/').every(validPart))throw Error('请使用灵目录内的相对路径')
   const parts=path.split('/'),name=parts.pop()!
   const head=parts[0]
-  if(!(parts.length?subdirs.includes(head):/^(原点|自我|关系|能力|造物|算力)\.md$/.test(name))||
-    !name.endsWith(head==='事项'?'.json':'.md')||write&&path==='原点.md')throw Error('此路径不属于可操作的文档，请通过原点编辑器修改原点')
+  if(head==='经历'&&write)throw Error('经历只读')
+  if(!(parts.length?subdirs.includes(head):/^(原点|自我|算力)\.md$/.test(name))||
+    !(head==='经历'?/\.(md|txt|json|jsonl)$/.test(name):name.endsWith(head==='事项'?'.json':'.md'))||write&&path==='原点.md')throw Error('此路径不属于可操作的文档，请通过原点编辑器修改原点')
   let dir=directory(base)
   for(const part of parts){
     dir=join(dir,part)
