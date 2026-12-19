@@ -114,12 +114,12 @@ function show(view:Page){
       (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
-      (d.retryable&&!state.active?btn('retry','重试第 '+d.requests.length+' 次推理','pale','cycle',id):'')+
+      (d.retryable&&!state.running.some(l=>l.mode==='trial')?btn('retry','重试第 '+d.requests.length+' 次推理','pale','cycle',id):'')+
       sent.map(e=>btn('letter','寄给 '+e.to+' · '+e.summary,'under','mail',e.id)).join('')),
       `<div class="row">${prev?round('detail','上一条','back',prev.id):''}${next?round('detail','下一条','open',next.id):''}</div>`+
       (!received&&records.some(r=>r.id!==id&&r.mode!=='letter')?btn('experimentFrom','对比记录','under','cycle',id):'')+
       btn('copyRecord','复制记录链接','under','link',id)+
-      (d.canVary&&!state.active?btn('variant','同线程对照','under','cycle',id):'')+
+      (d.canVary&&!state.running.some(l=>l.mode==='trial')?btn('variant','同线程对照','under','cycle',id):'')+
       btn('history','思维','plain','pulse')+(live?btn('stop','停止','danger','stop',id):
       received?btn('letter','查看来信','pale','mail',id):btn('reuse','复用设置','primary','cycle',id,'title="沿用模型和系统上下文，使用当前原点"')),true)
     bindReport(d,live)
@@ -127,7 +127,7 @@ function show(view:Page){
   inspector(view)
   restore?.()
   dock()
-  if(view==='detail'&&!restore&&traceRoute()&&state.active?.id!==d?.summary.id)
+  if(view==='detail'&&!restore&&traceRoute()&&!state.running.some(l=>l.id===d?.summary.id))
     sheet.querySelector('.round-item[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
 }
 function catalog(){
@@ -147,8 +147,8 @@ async function inspect(id:string){
   const [s,record]=await Promise.all([sync(),detail(id)])
   const profile=await spirit(record.summary.name)
   if(rev!==revision)return
-  const pending=state.active?.pending?.token
-  const draft=pending&&pending===s.active?.pending?.token?el<HTMLTextAreaElement>('toolInput')?.value:undefined
+  const pending=page==='detail'&&d?.summary.id===id?state.running.find(l=>l.id===id)?.pending?.token:undefined
+  const draft=pending&&pending===s.running.find(l=>l.id===id)?.pending?.token?el<HTMLTextAreaElement>('toolInput')?.value:undefined
   state=s;p=profile;d=record
   show('detail')
   const field=el<HTMLTextAreaElement>('toolInput')
@@ -268,7 +268,7 @@ async function doAction(op:string,id:string){
     case 'history':if(d)showMinds(d.history);return
 
     case 'variant':{
-      if(!d?.canVary||id!==d.summary.id||state.active||busy)return
+      if(!d?.canVary||id!==d.summary.id||state.running.some(l=>l.mode==='trial')||busy)return
       const previous=d.summary.system??''
       modal('同线程对照',help('沿用首轮模型、思考强度、原点和 Core 线程，新建独立试跑。只修改本次系统上下文。将使用订阅，寄信会真实送达。')+
         area('system','系统上下文','',1048576,false,'',11),'发起对照试跑',async (data,form)=>{
@@ -293,7 +293,7 @@ async function doAction(op:string,id:string){
       return
     }
     case 'retry':
-      if(busy||state.active||!d?.retryable||d.summary.id!==id)return
+      if(busy||state.running.some(l=>l.mode==='trial')||!d?.retryable||d.summary.id!==id)return
       if(!confirm('从未收到回执的请求恢复心思，创建独立试跑。不会重放之前的工具。上次请求可能已计费，本次会再次使用订阅，最多推理 '+d.retrySteps+' 次。模型新发出的寄信仍会真实送达。继续吗？'))return
       busy=true
       try{await inspect(await act({op:'retry',id}))}finally{busy=false}
@@ -409,12 +409,13 @@ async function refresh(){
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
     if(s.running.length===1&&sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
-    const last=state.active?.id
-    const record=page==='detail'&&d&&(s.running.some(l=>l.id===d?.summary.id)||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
-    const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
+    const current=page==='detail'?d?.summary.id:undefined
+    const live=s.running.find(l=>l.id===current),previous=state.running.find(l=>l.id===current)
+    const record=current&&(live||previous||phaseChanged||mailChanged)?await detail(current):null
+    const toggle=s.running.length!==state.running.length||s.running.some((l,i)=>l.id!==state.running[i].id)||s.records[0]?.id!==state.records[0]?.id
+    const profile=toggle?await spirit(p.name):p
     if(rev!==revision)return
-    const newWait=s.active?.pending&&s.active.pending.token!==state.active?.pending?.token
-    const toggle=state.active?.id!==s.active?.id||s.records[0]?.id!==state.records[0]?.id
+    const newWait=live?.pending&&live.pending.token!==previous?.pending?.token
     if(systemChanged)for(const a of drafts.values())if(a.system===state.systems.被唤醒)a.system=s.systems.被唤醒
     state=s;p=profile
     refreshLetter(state)
@@ -441,10 +442,11 @@ async function init(){
     const previous=reload?restoreTabs(state):undefined
     const name=selected(state,requested||previous?.name||localStorage.getItem(selection))
     p=await spirit(name)
-    const recordId=target??(reload&&state.active?.pending?state.active.id:traceRoute()?.id??previous?.id)
+    const waiting=state.running.find(l=>l.pending)
+    const recordId=target??traceRoute()?.id??previous?.id??waiting?.id
     if(target||requested)history.replaceState(null,'',location.pathname+location.hash)
     if(recordId&&state.records.some(r=>r.id===recordId))await inspect(recordId)
-    else if(state.active&&(reload||state.active.pending))await inspect(state.active.id)
+    else if(state.active&&reload)await inspect(state.active.id)
     else show(previous&&previous.page!=='detail'?previous.page:'overview')
     if(recordId&&d?.summary.id!==recordId)notify('未找到这条行动记录')
     schedulePoll(750)

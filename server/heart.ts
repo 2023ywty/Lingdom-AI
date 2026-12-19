@@ -74,6 +74,7 @@ function catalog(base:string,dir=''):string[]{
 }
 
 export type Delivery={tick:number,events:{path:string,text:string}[],messages:Reminder[]}
+export type Trigger={delivery:Delivery,remove:Map<string,string>}
 type Memory={enrolled?:boolean,plan?:Plan,pending:Reminder[],blocked?:number,last?:number,run?:string}
 export function heartSpace(base:string,title:string,put:(path:string,value:string)=>void){
   if(!validTitle(title))throw Error('思维名称无效')
@@ -142,25 +143,26 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     const tick=tickAt(now)
     if(Math.max(data.last??-1,data.blocked??-1)>=tick)return
     const messages=data.pending.filter(m=>m.tick<=tick)
-    const remove=new Set<string>()
+    const remove=new Map<string,string>()
     const events:Delivery['events']=[]
     for(const path of new Set(data.plan?.refs.map(ref=>ref.path))){
       if(!path.startsWith('事项/'))continue
-      let rule:Matter
-      try{rule=matter(doc(path))}catch{continue}
+      let rule:Matter,text:string
+      try{text=doc(path);rule=matter(text)}catch{continue}
       if(!due(rule,tick))continue
-      if('until' in rule)remove.add(path)
+      if('until' in rule)remove.set(path,hash(text))
       events.push({path,text:rule.text})
     }
     if(!events.length&&!messages.length)return
     const delivery:Delivery={tick,events,messages}
     return {delivery,remove}
   }
-  function frame(now:number,delivery?:Delivery|Delivery[]){
+  function frame(now:number,delivery?:Delivery|Delivery[],remove?:Map<string,string>){
     const {rows,plan}=inspect(now)
-    const materials=rows.map(r=>{
+    const materials=rows.flatMap(r=>{
       if('error' in r)throw Error('心中文档无法读取 '+r.path+' '+r.error)
-      return {slot:r.slot,path:r.path,text:r.text}
+      if(remove?.has(r.path)&&remove.get(r.path)===hash(r.text))return []
+      return [{slot:r.slot,path:r.path,text:r.text}]
     })
     const deliveries=Array.isArray(delivery)?delivery:delivery?[delivery]:[]
     for(const entry of deliveries)materials.push({slot:plan?.events??'z99',path:'新事件/'+entry.tick,text:JSON.stringify(entry)})
@@ -170,12 +172,21 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     block(n:number){data.blocked=n;save()},
     configure(enrolled?:boolean){data.enrolled=enrolled;save()},
     queue(message:Reminder){data.pending.push(message);save()},
-    commit(tick:number,id:string,remove:Set<string>,messages:Reminder[]){
+    reserve(tick:number,id:string){
       if(data.last!==undefined&&data.last>=tick)throw Error('此刻度已处理')
       data.last=tick
       data.run=id
-      data.pending=data.pending.filter(m=>!messages.includes(m))
-      if(data.plan)data.plan.refs=data.plan.refs.filter(r=>!remove.has(r.path))
+      save()
+    },
+    delivered({delivery,remove}:Trigger){
+      const ids=new Set(delivery.messages.map(m=>m.id))
+      if(!ids.size&&!remove.size)return
+      data.pending=data.pending.filter(m=>!ids.has(m.id))
+      if(data.plan)data.plan.refs=data.plan.refs.filter(({path})=>{
+        if(!remove.has(path))return true
+        // A new version may have been written while Core was preparing this request.
+        try{return remove.get(path)!==hash(doc(path))}catch{return true}
+      })
       save()
     }}
 }

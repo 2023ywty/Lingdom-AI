@@ -107,11 +107,12 @@ try{
   }
   write('思维/初念/心思.json',{...presets[1],base:'示例文字',parts:[]})
   store.finish(testId,'done')
+  let parallel:import('../server/store.ts').Live[]=[]
   await page.route(url+'api/**',async route=>{
     const req=route.request(),u=new URL(req.url())
     try{
       const value=req.method()==='POST'&&u.pathname==='/api/action'?await control.act(req.postDataJSON()):
-        query(store,control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'')
+        query(store,parallel[0]??control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'',parallel.length?parallel:control.running())
       assert.notEqual(value,undefined)
       await route.fulfill({json:{value}})
     }catch(e){await route.fulfill({status:400,json:{error:String(e instanceof Error?e.message:e)}})}
@@ -448,6 +449,17 @@ try{
   await page.locator('#popup button[type=submit]').click()
   await page.getByText('原点包含同名章节，以下显示完整原文。').waitFor()
   assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n实际祈愿/)
+  // Two simultaneous input requests must not inherit each other's draft.
+  parallel=[testId,other].map((id,i)=>({id,name:'甲',mode:'trial',round:1,text:'',stopping:false,
+    pending:{question:'问题'+i,tool:'request_input',call:'ask',args:{},token:'token'+i,expires:Date.now()+90000}}))
+  await page.goto(url+'debug?record='+testId)
+  await page.locator('#toolInput').fill('仅属于问题零')
+  await click('detail','#foot')
+  await page.locator('.approval').getByText('问题1').waitFor()
+  assert.equal(await page.locator('#toolInput').inputValue(),'')
+  await click('detail','#foot')
+  await page.locator('.approval').getByText('问题0').waitFor()
+  assert.equal(await page.locator('#toolInput').inputValue(),'仅属于问题零')
   assert.deepEqual(errors,[])
   console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();await shutdown?.();rmSync(dir,{recursive:true,force:true})}

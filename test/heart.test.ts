@@ -67,8 +67,25 @@ test('定时过期、时段含边界、周期不漂移，错误格式不调度',
     assert.throws(()=>matter(JSON.stringify({text:'x',...v})))
 })
 
+test('Core 在请求前退出，提醒和时段事项保留，同刻不重复调度',async t=>{
+  const {run,enroll,heart,write,schedule,commands,control}=setup(t,'process.exit(1)')
+  const path='事项/验收.json'
+  write(path,JSON.stringify({from:11,until:12,text:'等待'}))
+  run({op:'compose',refs:[{slot:'a00',path}]})
+  run({op:'remind',target:'初念',text:'保留'})
+  enroll()
+  schedule(11)
+  await until(()=>!control.active())
+  schedule(11)
+  assert.equal(commands.length,1)
+  assert.equal(heart().view(11*period).pending.length,1)
+  assert.equal(heart().view(11*period).rows[0]?.path,path)
+  schedule(12)
+  assert.equal(commands.length,2)
+})
+
 test('未接入不消费；同刻事项和提醒合一；时段移出；重启不重复；移出周期即停止',async t=>{
-  const {store,run,enroll,heart,write,schedule,commands,control,dir,name}=setup(t,'process.exit(0)')
+  const {store,run,enroll,heart,write,schedule,commands,control,dir,name}=setup(t,`process.stdout.write('request=1\\n')`)
   const refs=[{at:11},{from:11,until:13},{from:11,every:2}].map((rule,i)=>{
     const path='事项/'+i+'.json'
     write(path,JSON.stringify({...rule,text:'事项'+i}))
@@ -87,10 +104,10 @@ test('未接入不消费；同刻事项和提醒合一；时段移出；重启�
   assert.equal(d.summary.system,'')
   assert.equal(d.summary.delivery!.events.length,3)
   assert.deepEqual(d.summary.delivery!.messages.map(m=>m.text),['一','二'])
+  await until(()=>!control.active())
   assert.equal(heart().frame(11*period,d.summary.delivery).rows[0].slot,'a00')
   assert.equal(heart().view(11*period).rows.length,2)
   assert.ok(readFileSync(join(dir,'灵',name,'事项/1.json'),'utf8').includes('事项1'))
-  await until(()=>!control.active())
   assert.equal(storage(dir,root).space(name,'初念').triggers(11*period),undefined)
   schedule(11);schedule(12)
   assert.equal(commands.length,1)
@@ -100,6 +117,55 @@ test('未接入不消费；同刻事项和提醒合一；时段移出；重启�
   run({op:'compose',refs:[]})
   schedule(15)
   assert.equal(commands.length,2)
+})
+
+test('组装期间改写同一份事项、追加新提醒，确认旧请求不会误清除新内容',t=>{
+  const {write,run,heart}=setup(t)
+  const path='事项/当日.json'
+  write(path,JSON.stringify({from:11,until:12,text:'旧版'}))
+  run({op:'compose',refs:[{path,slot:'a00'}]})
+  run({op:'remind',target:'初念',text:'第一条'})
+  const hit=heart().triggers(11*period)!
+  const frame=heart().frame(11*period,hit.delivery,hit.remove)
+  assert.deepEqual(frame.rows.map(r=>r.path),['新事件/11'])
+  write(path,JSON.stringify({from:12,until:13,text:'新版'}))
+  run({op:'remind',target:'初念',text:'第二条'})
+  heart().delivered(hit)
+  const next=heart().triggers(12*period)!
+  assert.deepEqual(next.delivery.messages.map(m=>m.text),['第二条'])
+  assert.deepEqual(next.delivery.events.map(m=>m.text),['新版'])
+})
+
+test('暂停后续发从已保存的心思恢复各刻的新事件，并对原件重新取值',async t=>{
+  const {name,store,dir,write,run,enroll,control}=setup(t,`
+    const rl=require('node:readline').createInterface({input:process.stdin})
+    rl.once('line',line=>{
+      const frame=JSON.parse(line)
+      const rows=frame.rows
+      if(rows[0].text!=='第二版'||rows.length!==3||
+          JSON.parse(rows[1].text).tick!==8||JSON.parse(rows[2].text).tick!==9) process.exit(1)
+      process.stdout.write('request=3\\n',()=>process.exit(0))
+    })
+    console.log('heart='+JSON.stringify({thought:'初念',round:3}))
+  `)
+  write('记忆/共享.md','第一版')
+  run({op:'compose',refs:[{path:'记忆/共享.md',slot:'m01'}]})
+  enroll()
+  const delivery=(tick:number)=>({tick,events:[{path:'事项/工作.json',text:'测试'}],messages:[]})
+  const {id}=store.wake(name,'初念',delivery(8))
+  const folder=join(dir,'行动','唤醒-'+id)
+  const parts=[8,9].map((tick,i)=>({
+    key:'心中/z99/'+i+'/新事件/'+tick,source:'新事件/'+tick,
+    items:[{type:'message',content:[{text:JSON.stringify(delivery(tick))}]}]
+  }))
+  writeFileSync(join(dir,'灵',name,'思维/初念/心思.json'),JSON.stringify({parts}))
+  writeFileSync(join(folder,'请求-02.json'),'{"thought":"初念","input":[]}')
+  writeFileSync(join(folder,'回执-02.json'),'{"items":[]}')
+  store.finish(id,'paused',undefined,false,{after:2,thought:'初念',reason:'budget'})
+  write('记忆/共享.md','第二版')
+  control.act({op:'resume',id,after:2,steps:1})
+  await until(()=>!control.active())
+  assert.equal(store.detail(id).summary.status,'done')
 })
 
 test('同灵不同思维并行，跨刻推理错过定时任务，后续推理等下一可用刻度',async t=>{
@@ -133,7 +199,7 @@ test('同灵不同思维并行，跨刻推理错过定时任务，后续推理�
   run({op:'compose',refs:[refs[2]]},other);enroll(true,other)
   schedule(13)
   assert.equal(control.running().length,2)
+  await until(()=>control.running().length===0)
   assert.equal(heart().view(13*period).rows.length,2)
   assert.equal(heart(other).view(13*period).rows.length,0)
-  await until(()=>control.running().length===0)
 })

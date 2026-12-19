@@ -56,7 +56,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   type Job={live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}
   const jobs=new Map<string,Job>()
   const running=()=>Array.from(jobs.values(),j=>j.live)
-  const {tick,occupied,gate,cancel}=cadence(store,now,running,start)
+  const {tick,occupied,gate,cancel,requested}=cadence(store,now,running,start)
   let timer:NodeJS.Timeout|undefined,closing=false
   const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
@@ -99,7 +99,10 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     const prepareHeart=gate(live,answer)
     const lines=createInterface({input:worker.stdout})
     lines.on('line',line=>{
-      if(line.startsWith('request=')){live.round=Number(line.slice(8));live.text=''}
+      if(line.startsWith('request=')){
+        live.round=Number(line.slice(8));live.text=''
+        try{requested(live)}catch(e){console.error('请求已保存，心中更新失败',live.id,e)}
+      }
       if(line.startsWith('delta=')){
         try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
       }
