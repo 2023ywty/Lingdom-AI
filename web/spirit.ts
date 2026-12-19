@@ -48,7 +48,9 @@ export function origin(p:Profile){
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }
-export type Draft={confirmTools?:(keyof ToolAccess)[],toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export type Draft={steps?:number,confirmTools?:(keyof ToolAccess)[],toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export const stepBudget=(steps=10)=>'<label>本段最多推理次数<select id="steps" name="steps">'+
+  Array.from({length:10},(_,i)=>opt(String(i+1),i===0?'1 次 · 单步':(i+1)+' 次 · 自动续发',steps===i+1)).join('')+'</select></label>'
 export function launch(p:Profile,state:State,draft:Draft){
   const choice=(name:keyof ToolAccess,title:string,initial:string)=>{
     const mode=draft.toolAccess?.[name]??initial
@@ -65,10 +67,10 @@ export function launch(p:Profile,state:State,draft:Draft){
     <label>模型与思考强度<select id="preset">${state.presets.map((x,i)=>opt(String(i),model(x.model)+' · '+x.effort,i===draft.preset)).join('')}</select></label>
     ${fold('本机模型目录 · 窗口与输入能力',state.capabilities.map(m=>help([m.model,m.window??'容量未知',m.inputs?.join(' / '),m.lite==null?'':m.lite?'Lite':'Responses',m.efforts.join(' / ')].filter(Boolean).join(' · '))).join('')||help('无本机目录，仅显示预设'))}
     <label>单次推理超时（秒）<input type="number" min="1" max="90" step="1" id="timeout" value="${draft.timeout??90}"></label>
-    ${help('整次行动仍有 90 秒上限。超时后停止，不自动重试。')}
+    ${stepBudget(draft.steps)}${help('本段最多运行 90 秒。用完次数且仍需续发时，保存心思并暂停。超时不自动重试。')}
     ${modes}<div class="hint" id="modeHint"></div>
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
-      choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本次行动的 90 秒。')+
+      choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+
       (p.name==='默认'?help('默认模板不能寄信。'):choice('send_letter','寄信','initial')))}
 
@@ -77,5 +79,5 @@ export function launch(p:Profile,state:State,draft:Draft){
     <pre>[原点](原点.md)</pre>
     ${fold('构思 · 工具说明',pre(state.skill))}
     ${p.name==='默认'?'':fold('寄信 · send_letter',help('收件灵、短讯和 Markdown 正文。当前灵为寄信人。'))}
-    ${help('模型调用工具时自动续发。没有工具调用、输入重复或达到 10 次推理时停止。')}`
+    ${help('单步包含一次推理和本轮工具处理。没有工具调用时结束，输入重复时停止。')}`
 }

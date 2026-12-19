@@ -44,6 +44,7 @@ pub struct Initial {
     baseline: Option<Value>,
     variant: bool,
     timeout_secs: u64,
+    segment: Segment,
     path: PathBuf,
     dir: PathBuf,
     prompt: String,
@@ -71,6 +72,10 @@ fn save(path: &Path, value: &Value) -> Result<()> {
         .map_err(|_| "evidence write")
 }
 
+#[path = "segment.rs"]
+mod segment;
+use segment::Segment;
+
 impl Initial {
     pub fn open(args: &[String], id: ThreadId) -> Result<Self> {
         let base = Path::new(ROOT).join("行动");
@@ -81,6 +86,7 @@ impl Initial {
         let mut people = vec![];
         let mut access = Value::Null;
         let mut letter = None;
+        let mut segment = Segment::default();
         let (path, dir, prompt) = if args[0] == "--workbench" {
             let key = &args[1];
             if key.len() != 36 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -104,7 +110,7 @@ impl Initial {
             if let Some(names) = spec.get("people") {
                 people = serde_json::from_value(names.clone()).map_err(|_| "invalid recipients")?;
             }
-            let dir = match spec["mode"].as_str() {
+            let mut dir = match spec["mode"].as_str() {
                 Some("letter") => {
                     let name = spec["name"].as_str().ok_or("missing spirit")?;
                     let initial = spirit(name)?;
@@ -117,17 +123,18 @@ impl Initial {
             };
             let prompt = fs::read_to_string(path.join("系统提示词.txt"))
                 .map_err(|_| "missing system text")?;
+            segment = Segment::read(&spec, &path, &mut dir, &mut thread)?;
             if !info_matches(args, &spec)
-                || path.join("请求-01.json").exists()
+                || path.join(format!("请求-{:02}.json",segment.after+1)).exists()
                 || fs::read(path.join("原点.md")).map_err(|_| "missing origin")?
                     != fs::read(dir.join("../../原点.md")).map_err(|_| "missing spirit origin")?
             {
                 return Err("changed or repeated action");
             }
             variant = spec["variantOf"].is_string();
-            if let Some(previous) = spec["variantOf"].as_str().or(spec["retryOf"].as_str()) {
+            if segment.after == 0 && let Some(previous) = spec["variantOf"].as_str().or(spec["retryOf"].as_str()) {
                 let round = if variant { 1 } else { spec["retryRound"].as_u64().ok_or("missing retry round")? };
-                if spec["mode"] != "trial" || !(1..=10).contains(&round)
+                if spec["mode"] != "trial" || !(1..=i32::MAX as u64).contains(&round)
                     || previous.len() != 36 || !previous.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                     return Err("invalid retry source");
                 }
@@ -171,7 +178,7 @@ impl Initial {
             fs::write(path.join("系统提示词.txt"), &prompt).map_err(|_| "save system")?;
             (path, dir, prompt)
         };
-        if !dir.is_dir() || dir.join("心思.json").exists() != (baseline.is_some() && !variant) {
+        if !dir.is_dir() || dir.join("心思.json").exists() != (segment.after > 0 || baseline.is_some() && !variant) {
             return Err("not a fresh thought");
         }
         Ok(Self {
@@ -179,6 +186,7 @@ impl Initial {
             baseline,
             variant,
             timeout_secs,
+            segment,
             path,
             dir,
             prompt,
@@ -202,7 +210,11 @@ impl Initial {
         let mut seen = std::collections::HashSet::new();
         let start = Instant::now();
         let stop = self.path.join("停止.json");
-        for n in 1..=10 {
+        let segment = &self.segment;
+        if !segment.text.is_empty() {
+            mind.append_input(segment.after + 1, &segment.text);
+        }
+        for n in segment.after + 1..=segment.after + segment.steps {
             if stop.exists() { return Err("stopped before request"); }
             let action = Action::new(&mind, &self.prompt);
             let preview = action.input().step(info, effort.clone());
@@ -244,6 +256,9 @@ impl Initial {
                 }
             };
             record(json!(["prepared"]));
+            if segment.after > 0 && n == segment.after + 1 {
+                record(json!(["resumed", segment.after, segment.steps, !segment.text.is_empty()]));
+            }
             println!("request={n}");
             let capture = wire::Capture::new(&self.path, n, &info.slug)?;
             let trace = capture.context();
@@ -296,7 +311,7 @@ impl Initial {
                 eprintln!("{}", e.chars().take(230).collect::<String>());
                 "sampling failed"
             })?;
-            let report = json!({"at":now(),"elapsed_ms":start.elapsed().as_millis(),"duration_ms":since.elapsed().as_millis(),
+            let report = json!({"at":now(),"elapsed_ms":segment.elapsed + start.elapsed().as_millis(),"duration_ms":since.elapsed().as_millis(),
                 "model":info.slug,"server_model":reply.server_model,"effort":effort,"response_id":reply.response_id,
                 "end_turn":reply.end_turn,"usage":reply.usage,"items":reply.items});
             save(&self.path.join(format!("回执-{n:02}.json")), &report)?;
@@ -326,15 +341,22 @@ impl Initial {
             if let Ok(Some(next)) = &result && next.path() != mind.path() {
                 record(json!(["branch", mind.path().file_name().unwrap().to_string_lossy(), next.path().file_name().unwrap().to_string_lossy()]));
             }
-            drop(record);
             if failed.get() { return Err("incomplete event log"); }
             let Some(next) = result.map_err(|e| {
                 eprintln!("{e}");
                 "compose failed"
             })? else { return Ok(()); };
+            if let Some(reason) = segment.pause(&self.path, n) {
+                let thought = next.path().file_name().unwrap().to_string_lossy();
+                Action::new(&next, &self.prompt).persist(info, &effort)
+                    .map_err(|_| "cannot save next input")?;
+                record(json!(["paused", reason, thought]));
+                if failed.get() { return Err("incomplete pause log"); }
+                println!("paused={}",json!({"after":n,"thought":thought,"reason":reason}));
+                return Ok(());
+            }
             mind = next;
         }
-        println!("10 calls reached");
         Ok(())
     }
 }

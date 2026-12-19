@@ -1,4 +1,5 @@
 import {publishDirectory} from './publish.ts'
+import {budget,checkpoint,type Pause,type Segment} from './segments.ts'
 import {appendFileSync,existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
 import {materialChanges,measure,textDifference} from './context.ts'
 import {isDeepStrictEqual} from 'node:util'
@@ -40,11 +41,11 @@ function confirmations(names:HostTool[]=[]){
   if(!Array.isArray(names)||names.some(name=>!['clock_now','send_letter','request_input'].includes(name)))throw Error('无效的确认设置')
   return [...new Set(names)]
 }
-export type Run = Model & {confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
-export type Status = 'running'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
+export type Run = Model & {steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
+export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type Spec = Model & {confirmTools?:HostTool[],toolAccess?:ToolAccess,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
-export type Live = {pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
+type Spec = Model & {steps?:number,segments?:Segment[],pause?:Pause,seal?:string,confirmTools?:HostTool[],toolAccess?:ToolAccess,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+export type Live = {pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:{type?:string,text?:string,detail?:string}[],output?:string}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
@@ -170,7 +171,7 @@ export function storage(root:string,assets:string){
     if(mode==='first'&&(name==='默认'||existsSync(join(spirit(name),'思维/初念/心思.json'))))throw Error('已有初念或当前为模板，请选独立试跑')
     const timeout=input.timeout??90
     if(!Number.isInteger(timeout)||timeout<1||timeout>90)throw Error('单次推理超时须为 1 到 90 秒的整数')
-    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline,accessFor(name,input.toolAccess),confirmations(input.confirmTools))
+    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline,accessFor(name,input.toolAccess),confirmations(input.confirmTools),budget(input.steps))
   }
   function receive(letter:Envelope){
     if(manual().includes(letter.to))throw Error("此灵只用于亲自收发信件")
@@ -182,7 +183,7 @@ export function storage(root:string,assets:string){
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline)
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[]){
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10){
     const dir=mode==='letter'?receiptDir(id):join(evidence,'初念-'+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
@@ -193,7 +194,7 @@ export function storage(root:string,assets:string){
     writeFileSync(join(dir,'原点.md'),text)
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
-    const spec:Spec={confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+    const spec:Spec={steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
@@ -206,9 +207,47 @@ export function storage(root:string,assets:string){
   function requestStop(live:Live){
     put(join(path(live.id),'停止.json'),JSON.stringify({at:Date.now(),round:live.round,text:live.text}))
   }
-  function finish(id:string,status:Status,error?:string,forced=false){
+  function requestPause(live:Live){
+    if(live.stopping||live.pausing)throw Error('已有暂停或停止请求')
+    put(join(path(live.id),'暂停-'+(live.after??0)+'.json'),JSON.stringify({at:Date.now(),round:live.round}))
+    live.pausing=true
+  }
+  function stamp(id:string,s:Spec,p:Pause){
+    const dir=path(id),base=s.mode==='trial'?dir:spirit(s.name)
+    const letter=s.mode==='letter'?mail.open(id):undefined
+    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter])
+  }
+  function resume(id:string,after:number,steps:number,text=''){
+    const dir=path(id),file=join(dir,'行动.json'),s=json<Spec>(file),p=s.pause
+    if(s.status!=='paused'||!p||after!==p.after||!s.seal)throw Error('此暂停点已失效或已经续发')
+    if(typeof text!=='string'||!Number.isInteger(steps))throw Error('请提供续发次数和有效文字')
+    if(manual().includes(s.name)||!isDeepStrictEqual(s.people,s.name==='默认'?[]:names())||
+       origin(s.name)!==read(join(dir,'原点.md'))||stamp(id,s,p)!==s.seal)throw Error('暂停现场、原点或名单已变动，未续发')
+    const model=modelFor(s)
+    const next={...p,steps:budget(steps),text,started:Date.now()}
+    put(file,JSON.stringify({...s,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
+    return {id,name:s.name,mode:s.mode,...model,after}
+  }
+  function finish(id:string,status:Status,error?:string,forced=false,pause?:Pause){
     const file=join(path(id),'行动.json')
-    put(file,JSON.stringify({...json<Spec>(file),status,ended:Date.now(),error,forced}))
+    const spec=json<Spec>(file)
+    let seal:string|undefined
+    const attempt=spec.segments?.at(-1)
+    // A worker may fail to boot. Restore the old point only before preparing any new request.
+    if(status==='failed'&&attempt&&spec.pause&&spec.seal){
+      try{
+        if(stamp(id,spec,spec.pause)===spec.seal){
+          attempt.error=error||'续发进程启动失败'
+          pause=spec.pause
+          status='paused'
+        }
+      }catch{/* The next request already exists or the saved state changed. */}
+    }
+    if(status==='paused'){
+      try{seal=stamp(id,spec,pause!)}
+      catch{status='failed';error='暂停现场不完整，未开放续发'}
+    }
+    put(file,JSON.stringify({...spec,status,ended:Date.now(),error,forced,pause:seal?pause:undefined,seal}))
   }
   function rows(folder:string,round:number){
     return lines(join(folder,'事件-'+String(round).padStart(2,'0')+'.jsonl'))
@@ -222,7 +261,7 @@ export function storage(root:string,assets:string){
   function compare(against:string,id:string){
     function sample(ref:string){
       const [run,no,...extra]=ref.split(':')
-      if(extra.length||!no||!/^([1-9]|10)$/.test(no))throw Error('请求轮次无效')
+      if(extra.length||!no||!/^[1-9]\d{0,9}$/.test(no))throw Error('请求轮次无效')
       const dir=path(run),round=Number(no)
       const key=no.padStart(2,'0')
       const request=json<Request & Model>(join(dir,'请求-'+key+'.json'))
@@ -239,8 +278,9 @@ export function storage(root:string,assets:string){
   function detail(id:string,active?:string,includeEvents=true){
     const dir=path(id), list=files(dir)
     const spec=list.includes('行动.json')?json<Spec>(join(dir,'行动.json')):null
-    const receipts=list.filter(f=>/^回执-\d+\.json$/.test(f)).map(f=>json<Receipt>(join(dir,f)))
-    const requests=list.filter(f=>/^请求-\d+\.json$/.test(f)).map(f=>json<Request>(join(dir,f)))
+    const byRound=(a:string,b:string)=>parseInt(a.slice(3))-parseInt(b.slice(3))
+    const receipts=list.filter(f=>/^回执-\d+\.json$/.test(f)).sort(byRound).map(f=>json<Receipt>(join(dir,f)))
+    const requests=list.filter(f=>/^请求-\d+\.json$/.test(f)).sort(byRound).map(f=>json<Request>(join(dir,f)))
     const text=list.includes('原点.md')?read(join(dir,'原点.md')):null
     // The original named first run stored only receipts. Match its real response ID to a spirit.
     let name=spec?.name||birth(text??'').name||'默认'
@@ -248,6 +288,7 @@ export function storage(root:string,assets:string){
     const mode:Mode=spec?.mode??(existsSync(join(dir,'思维'))?'trial':'first')
     const initial=mode==='letter'?id:'初念'
     const requested=new Set([initial,...requests.map(r=>r.thought)])
+    if(spec?.pause)requested.add(spec.pause.thought)
     const history=mode!=='trial'&&names().includes(name)?minds(spirit(name),requested):minds(dir)
     const heart=history.find(h=>h.title===(requests.at(-1)?.thought??initial))?.heart
     const system=list.includes('系统提示词.txt')?read(join(dir,'系统提示词.txt')):heart?.base
@@ -255,7 +296,7 @@ export function storage(root:string,assets:string){
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
     const bodyAt=mode==='letter'?requests.findIndex(r=>r.keys?.includes(letterLink(id)))+1:0
-    const summary={id,name,mode,status,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const summary={id,name,mode,status,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -301,13 +342,23 @@ export function storage(root:string,assets:string){
     const canVary=compatible&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,['tool','origin-link'])
       &&uuid.test(measurements[0]?.thread??'')
     const retryable=compatible&&['failed','stopped','interrupted'].includes(status)
-      &&!!lastRequest&&requests.length===receipts.length+1&&requests.length<=10
+      &&!!lastRequest&&requests.length===receipts.length+1
       &&requests.every((_,i)=>list.includes('请求-'+String(i+1).padStart(2,'0')+'.json'))
       &&receipts.every((_,i)=>list.includes('回执-'+String(i+1).padStart(2,'0')+'.json'))
       &&!!heart&&heart.model===spec.model&&heart.effort===spec.effort&&heart.base===system&&lastRequest.base===system
       &&isDeepStrictEqual(heart.parts.map(p=>p.key),lastRequest.keys)
       &&isDeepStrictEqual(heart.parts.flatMap(p=>p.items),lastRequest.input)
-    return {materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
+    const pause=status==='paused'?spec?.pause:undefined
+    const segments=spec?.segments??[]
+    if(includeEvents)for(const after of [0,...segments.filter(s=>!s.error).map(s=>s.after)]){
+      const marker='暂停-'+after+'.json'
+      if(!list.includes(marker))continue
+      const when=json<{round:number,at:number}>(join(dir,marker))
+      events[Math.max(after,when.round-1)]?.push({at:when.at,event:['pause_requested']})
+    }
+    const lastSegment=segments.at(-1)
+    const retrySteps=retryable?Math.max(1,(lastSegment?.steps??spec?.steps??10)-(requests.length-1-(lastSegment?.after??0))):undefined
+    return {pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
   function state(active?:Live){
@@ -328,17 +379,17 @@ export function storage(root:string,assets:string){
     const thread=measurements[0]?.thread
     if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
     const {model,effort,name,timeout}=r
-    const run={model,effort,name,timeout,confirmTools:r.confirmTools,toolAccess:r.toolAccess,system,mode:'trial' as const,origin}
+    const run={model,effort,name,timeout,steps:r.steps,confirmTools:r.confirmTools,toolAccess:r.toolAccess,system,mode:'trial' as const,origin}
     return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread})}
   }
   function retry(id:string){
-    const {summary:r,origin,retryable,requests,measurements}=detail(id)
+    const {summary:r,origin,retryable,retrySteps,requests,measurements}=detail(id)
     if(!retryable||origin==null||r.system==null||!r.model||!r.effort)throw Error('无法恢复，请核对原点、名单、末次请求、心思与回执')
     const {model,effort,name,timeout,system}=r
     const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
-    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,confirmTools:r.confirmTools,toolAccess:r.toolAccess},retry)}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,confirmTools:r.confirmTools,toolAccess:r.toolAccess},retry)}
   }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
@@ -347,9 +398,9 @@ export function storage(root:string,assets:string){
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
-    return {confirm:!!spec.confirmTools?.includes(tool),expires:spec.started+90_000}
+    return {confirm:!!spec.confirmTools?.includes(tool),expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {resume,requestPause,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

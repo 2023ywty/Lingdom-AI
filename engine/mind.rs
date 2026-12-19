@@ -126,6 +126,14 @@ impl Thinking {
             menu,
         })
     }
+    pub fn append_input(&mut self, round: i32, text: &str) {
+        let mut ctx = self.current.context().clone();
+        ctx.parts.insert(
+            format!("input/{round}"),
+            Part::text("追加输入", "user", text),
+        );
+        self.current = ctx.snapshot();
+    }
     pub fn current(&self) -> &Snapshot {
         &self.current
     }
@@ -199,6 +207,21 @@ impl<'a> Action<'a> {
         &self.input
     }
 
+    pub fn persist(&self, model: &ModelInfo, effort: &ReasoningEffort) -> Result<(), String> {
+        let ctx = self.input.context();
+        let parts = ctx
+            .parts
+            .iter()
+            .map(|(key, part)| json!({"key":key,"source":part.source,"items":part.items.as_ref()}))
+            .collect::<Vec<_>>();
+        self.mind.archive
+            .save(
+                &self.mind.path().join("心思.json"),
+                &json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts}),
+            )
+            .map_err(|e| format!("心思保存失败：{e}"))
+    }
+
     pub async fn run(
         &self,
         model: &ModelInfo,
@@ -212,18 +235,7 @@ impl<'a> Action<'a> {
         let outputs = self.mind.path().join("思考");
         fs::create_dir_all(&outputs).map_err(|e| e.to_string())?;
         let step = self.input.step(model, effort);
-        let ctx = self.input.context();
-        let parts = ctx
-            .parts
-            .iter()
-            .map(|(key, part)| json!({"key":key,"source":part.source,"items":part.items.as_ref()}))
-            .collect::<Vec<_>>();
-        self.mind.archive
-            .save(
-                &self.mind.path().join("心思.json"),
-                &json!({"model":model.slug,"effort":step.effort,"base":ctx.instructions,"parts":parts}),
-            )
-            .map_err(|e| format!("心思保存失败：{e}"))?;
+        self.persist(model, &step.effort)?;
         let reply = step
             .run(session, telemetry, metadata, trace, observe)
             .await

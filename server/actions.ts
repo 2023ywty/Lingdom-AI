@@ -1,3 +1,4 @@
+import type {Pause} from './segments.ts'
 import {execution} from './execution.ts'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
@@ -10,6 +11,8 @@ export const binary='target/dev-small/context-skill.exe'
 export type Command=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
+  | {op:'pause',id:string}
+  | {op:'resume',id:string,after:number,steps:number,text?:string}
   | {op:'stop',id:string}
   | {op:'input',id:string,token:string,text:string|null}
   | {op:'decide',id:string,token:string,allow:boolean}
@@ -50,9 +53,10 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     timer.unref()
     drain()
   }
-  function start(input:Model & {id:string,name:string,mode:Mode}){
+  function start(input:Model & {id:string,name:string,mode:Mode,after?:number}){
     const {id,name,mode}=input
-    const live:Live={id,name,mode,round:0,text:'',stopping:false}
+    let pause:Pause|undefined
+    const live:Live={id,name,mode,after:input.after,round:0,text:'',stopping:false}
     const worker=workerFactory(core,['--workbench',id,input.model,input.effort])
     let deadline:NodeJS.Timeout|undefined,forced=false
     let error='',status:Status='done'
@@ -64,6 +68,9 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
       }
       if(line.startsWith('tool='))tools.request(line.slice(5))
+      if(line.startsWith('paused=')){
+        try{pause=JSON.parse(line.slice(7));status='paused'}catch{status='failed';error='无法读取暂停点'}
+      }
       if(line==='repeated input')status='repeated'
       if(line==='10 calls reached')status='limited'
     })
@@ -76,7 +83,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       if(live.stopping)status='stopped'
       else if(code!==0)status='failed'
       try{
-        store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced)
+        store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced,pause)
       }catch(e){console.error('无法更新行动状态',id,e)}
       job=undefined
       resolve()
@@ -102,14 +109,16 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         store.edit(input.name,input.previous,input.origin)
         return input.name
       case 'system':store.saveSystem(input.scene,input.previous,input.text);return input.scene
+      case 'resume':
       case 'variant':
       case 'retry':
       case 'run':
         if(job)throw Error('已有思维在运行')
         if(workerFactory===launch&&!existsSync(join(core,binary)))throw Error('找不到 Core 调用程序，请重新启动灵域')
+        if(input.op==='resume')return start(store.resume(input.id,input.after,input.steps,input.text))
         if(input.op==='variant')return start(store.variant(input.id,input.system))
         if(input.op==='retry')return start(store.retry(input.id))
-        return start({...input,id:store.prepare({...input,system:input.system??store.systemFor('被唤醒')})})
+        return start({...input,after:0,id:store.prepare({...input,system:input.system??store.systemFor('被唤醒')})})
       case 'clock_now':return clock()
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
@@ -120,6 +129,10 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'decide':
         if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
         job.tools.decide(input.token,input.allow)
+        return input.id
+      case 'pause':
+        if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
+        store.requestPause(job.live)
         return input.id
       case 'stop':
         if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')

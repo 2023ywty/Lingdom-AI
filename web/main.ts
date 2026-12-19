@@ -3,7 +3,7 @@ import {pin,showComparison} from './compare'
 import {icon,type Icon} from './marks'
 import {area,blank,btn,el,esc,help,item,modal,n,notify,problem,round,sep} from './ui'
 import {act,detail,enter,pair,spirit,sync} from './client'
-import {create,edit,images,launch,origin,type Draft} from './spirit'
+import {create,edit,images,launch,origin,stepBudget,type Draft} from './spirit'
 import {mailbox,openLetter,refreshLetter,compose,configure} from './mail'
 import {list,pre,report,showMinds} from './records'
 import type {State,Profile,Detail,HostTool} from '../server/store.ts'
@@ -79,6 +79,8 @@ function show(view:Page){
     system.value=a.system
     system.oninput=()=>{a.system=system.value;el('charCount').textContent=a.system.length+' 字符 · 每次请求使用同一份文本'}
     const preset=el<HTMLSelectElement>('preset')
+    const steps=el<HTMLSelectElement>('steps')
+    steps.onchange=()=>{a.steps=Number(steps.value)}
     const timeout=el<HTMLInputElement>('timeout')
     timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
     preset.onchange=()=>{a.preset=Number(preset.value)}
@@ -113,6 +115,8 @@ function show(view:Page){
     const received=d.summary.mode==='letter'
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
     panel((received?'收信':'初念')+' · '+String(records.length-index).padStart(2,'0'),d.summary.name+' · '+(d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'本体'),
+      (live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
+      (d.pause&&!state.active?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.canVary&&!state.active?btn('variant','同线程对照','under','cycle',id):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
@@ -151,7 +155,7 @@ async function run(){
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
-    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,timeout:a.timeout,toolAccess:a.toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
+    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess:a.toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
     await inspect(id)
   }finally{busy=false}
 }
@@ -206,9 +210,22 @@ async function doAction(op:string,id:string){
       popup.querySelector('textarea')!.defaultValue=previous
       return
     }
+    case 'pause':
+      await act({op:'pause',id})
+      return refresh()
+    case 'resume':{
+      if(!d?.pause||id!==d.summary.id||busy||state.active)return
+      const after=d.pause.after
+      modal('从第 '+after+' 次思考后续发',help('沿用当前思维和模型，已执行的工具不会重放。新推理会使用订阅，模型仍可发起新的工具调用。')+
+        stepBudget(1)+'<label>追加输入（可选）<textarea name="text" rows="5" placeholder="留空时直接使用已保存的心思"></textarea></label>',
+        '续发',async data=>{
+          await inspect(await act({op:'resume',id,after,steps:Number(data.get('steps')),text:String(data.get('text'))}))
+        })
+      return
+    }
     case 'retry':
       if(busy||state.active||!d?.retryable||d.summary.id!==id)return
-      if(!confirm('从未收到回执的请求恢复心思，创建独立试跑。不会重放之前的工具。上次请求可能已计费，本次会再次使用订阅，模型新发出的寄信仍会真实送达。继续吗？'))return
+      if(!confirm('从未收到回执的请求恢复心思，创建独立试跑。不会重放之前的工具。上次请求可能已计费，本次会再次使用订阅，最多推理 '+d.retrySteps+' 次。模型新发出的寄信仍会真实送达。继续吗？'))return
       busy=true
       try{await inspect(await act({op:'retry',id}))}finally{busy=false}
       return
@@ -236,7 +253,7 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      drafts.set(p.name,{preset,timeout:r.timeout,toolAccess:r.toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
+      drafts.set(p.name,{preset,steps:r.steps,timeout:r.timeout,toolAccess:r.toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
       notify(d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
@@ -261,13 +278,14 @@ async function refresh(){
     if(rev!==revision)return
     const mailChanged=s.letters[0]?.id!==state.letters[0]?.id||s.receiveModel.model!==state.receiveModel.model||s.receiveModel.effort!==state.receiveModel.effort
     const systemChanged=s.systems.被唤醒!==state.systems.被唤醒
-    const changed=systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
+    const phaseChanged=s.records.some((r,i)=>r.status!==state.records[i]?.status||r.rounds!==state.records[i]?.rounds)
+    const changed=phaseChanged||systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
     if(!online){online=true;header()}
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
-    if(sameWait&&!mailChanged&&!systemChanged)return
+    if(sameWait&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
-    const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||mailChanged)?await detail(d.summary.id):null
+    const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
     if(rev!==revision)return
     const scroll=s.active?.pending&&s.active.pending.token!==state.active?.pending?.token?0:el('body')?.scrollTop??0

@@ -27,7 +27,8 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input'][runs++]}
+    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
+      'pause_post','continue','pause_branch','continue','pause_input','continue'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -177,6 +178,7 @@ try{
   const recovered=store.detail(resumed)
   assert.equal(recovered.summary.status,'done',recovered.summary.error)
   assert.equal(recovered.retryRound,2)
+  assert.equal(recovered.summary.steps,9)
   assert.deepEqual(recovered.materials[0],{added:[],removed:[],content:[],source:[],order:null})
   assert.equal(recovered.measurements[0]?.identity?.thread,true)
   assert.equal(recovered.measurements[0]?.comparison?.sameKey,true)
@@ -328,6 +330,57 @@ try{
     }
   }
   console.log('刷新后输入、多行原文、跳过、停止与过期标识通过。')
+  for(const mode of ['post','branch','input']){
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      steps:mode==='input'?5:1,toolAccess:{request_input:'initial'}})
+    if(mode==='input'){
+      for(let i=0;i<100&&!control.active()?.pending;i++)await pause(30)
+      assert.ok(control.active()?.pending)
+      await page.reload()
+      await page.locator('#toolInput').fill('青色')
+      await page.locator('[data-do=pause]').click()
+      await page.getByText(/^已请求本轮后暂停/).waitFor()
+      assert.equal(await page.locator('#toolInput').inputValue(),'青色')
+      await page.locator('[data-do=answer]').click()
+    }
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const saved=storage(dir,root).detail(id)
+    assert.equal(saved.summary.status,'paused',JSON.stringify({mode,summary:saved.summary,active:control.active()}))
+    assert.equal(saved.requests.length,1)
+    assert.equal(saved.pause?.reason,mode==='input'?'manual':'budget')
+    const next=saved.history.find(h=>h.title===saved.pause!.thought)!.heart!
+    const parts=next.parts.flatMap(p=>p.items)
+    const sent=()=>store.mail.list().filter(l=>'run' in l.source&&l.source.run===id)
+    const text=mode==='post'?'追加原文\n  第二行':''
+    if(mode==='post'){
+      assert.equal(sent().length,1)
+      assert.equal(JSON.parse(parts.at(-1)!.output!).id,sent()[0].id)
+      await page.reload()
+      await page.locator('#navigation [data-do=records]').click()
+      await page.locator('.record[data-id="'+id+'"]').click()
+      await page.locator('[data-do=resume]').click()
+      await page.locator('#popup textarea[name=text]').fill(text)
+      await page.locator('#popup button[type=submit]').click()
+      await page.locator('#monitor .tag').filter({hasText:'已结束'}).waitFor()
+    }else{
+      if(mode==='branch')assert.notEqual(saved.pause!.thought,'初念')
+      if(mode==='input')assert.equal(JSON.parse(parts.at(-1)!.output!).text,'青色')
+      assert.equal(control.act({op:'resume',id,after:1,steps:2}),id)
+    }
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,'done',JSON.stringify(d.summary))
+    assert.equal(d.requests.length,2)
+    assert.equal(d.requests[1].thought,saved.pause!.thought)
+    assert.equal(d.measurements[1]?.identity?.thread,true)
+    assert.deepEqual(d.requests[1].input.slice(0,parts.length),parts)
+    assert.deepEqual(d.receipts[0],saved.receipts[0])
+    assert.equal(d.requests[1].input.length,parts.length+(text?1:0))
+    if(text)assert.equal(d.requests[1].input.at(-1)?.content?.[0].text,text)
+    assert.throws(()=>control.act({op:'resume',id,after:1,steps:1}),/失效/)
+    assert.equal(sent().length,mode==='post'?1:0)
+  }
+  console.log('单步投递、刷新后网页追加输入、分支续发、交互中暂停均沿用原线程，投递仅一次。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{
