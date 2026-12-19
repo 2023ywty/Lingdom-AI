@@ -1,25 +1,34 @@
+import {openHeart} from './heart'
+import {reading} from './reading'
+import {commands} from './commands'
+import {traceRoute} from './trace'
 import './style.css'
+import {actions,pairing,people,selected,selection} from './session'
+import {header as renderHeader,keepView,workspace,inspector,setup,restoreTabs,rememberRound,collapseSide,getTab,closeTab,type Page} from './debug/workspace'
+import {overview,resources,bindResources} from './debug/overview'
+import {experiment,bindExperiment,compareWithPrevious} from './debug/experiment'
+import {updateDock} from './debug/dock'
 import {inbox,interact} from './interactions'
 import {openHttp} from './http'
 import {openSearch} from './search'
+import './workbench.css'
+import './debug/desk.css'
 import {openPatch} from './patch'
-import {bindPictures} from './pictures'
 import {openFiles} from './files'
 import {timerView} from './clock'
 import {pin,showComparison} from './compare'
-import {icon,type Icon} from './marks'
-import {area,blank,btn,el,esc,help,item,modal,n,notify,problem,round,sep} from './ui'
-import {act,detail,enter,pair,spirit,sync} from './client'
-import {create,edit,images,launch,origin,stepBudget,type Draft} from './spirit'
+import {area,blank,btn,el,esc,help,modal,notify,problem,round,sep} from './ui'
+import {act,detail,enter,spirit,sync} from './client'
+import {create,edit,images,origin} from './spirit'
+import {launch,bindLaunch,stepBudget,type Draft} from './launch'
 import {mailbox,openLetter,refreshLetter,compose,configure} from './mail'
-import {list,pre,report,showMinds} from './records'
-import type {State,Profile,Detail,HostTool} from '../server/store.ts'
+import {model,filtersView,bindRecords,bindReport,pre,report,showMinds} from './records'
+import type {State,Profile,Detail} from '../server/store.ts'
 
-let map:ReturnType<typeof import('./map').worldMap>|undefined
 const sheet=el('sheet'),popup=el<HTMLDialogElement>('popup')
-type Page='origin'|'mail'|'launch'|'records'|'detail'|'home'
-let page:Page='origin',state:State,p:Profile,d:Detail|undefined
+let page:Page='overview',state:State,p:Profile,d:Detail|undefined
 let revision=0,online=true,refreshing=false,busy=false
+const references=new Map<string,string>()
 const drafts=new Map<string,Draft>()
 function draft(){
   let current=drafts.get(p.name)
@@ -32,41 +41,44 @@ function draft(){
   return current
 }
 function header(){
-  const nav=(op:Page|'inbox'|'terminal'|'web_search'|'http_request',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
-    class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
-  const manual=state.manual.includes(p.name)
-  const count=(title:string,n:number)=>n?title+' '+n:title
-  el('navigation').innerHTML=nav('origin','原点','lotus')+(manual?'':nav('launch','初念','stars'))+
-    nav('mail','信件','mail')+(manual?'':nav('records','记录','clock'))+
-    nav('inbox',count('交互',state.records.reduce((n,r)=>n+r.unread+r.questions,0)),'chat')+
-    nav('web_search',count('搜索',state.searchCount),'search')+
-    nav('http_request',count('通信',state.httpCount),'network')+
-    nav('terminal',count('终端',state.terminalCount),'terminal')
-  const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.communicating?'通信中':live?.searching?'搜索中':live?.watch?'监听中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
-    <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
-    <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
+  renderHeader(page,p.name,state,online,page==='detail'?d:undefined)
 }
-function shell(){
-  header()
-  const open=page!=='home'
-  el('map').classList.toggle('show-sheet',open)
-  sheet.hidden=!open;map?.panel(open)
-  const count=state.records.filter(r=>r.name===p.name).length
-  el('welcome').innerHTML=`<button class="pick" data-do="people" aria-label="选择灵"><h1>${esc(p.name)}</h1>${icon('down',19)}</button>
-    <p>${esc(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写'))}　·　${count} 次记录</p>${open?'':btn('origin','查看原点','primary','lotus')}`
-  el('corner').innerHTML=btn('create','新建灵','pale','add')+`<div class="coord">${state.people.length} 个灵</div>`
-  el('lens').innerHTML=round('near','放大','add')+round('far','缩小','minus')+round('reset','适应全景','aperture')
+function dock(){
+  const round=Number(el('traceFocus')?.dataset.round)
+  updateDock(state,page==='detail'?d:undefined,round?round-1:undefined)
 }
-function panel(title:string,subtitle:string,body:string,foot:string,back=false){
+sheet.addEventListener('tracechange',()=>{rememberRound();dock()})
+function panel(title:string,subtitle:string,body:string,foot='',back=false){
+  const toggle=page==='launch'||page==='detail'?'<button type="button" id="toggleInspector" class="under"></button>':''
   sheet.innerHTML=`<div class="head">${back?round('records','返回记录','back'):''}
-    <div><h2>${esc(title)}</h2><small>${esc(subtitle)}</small></div>${round('home','收起','close')}</div>
+    <div><h2>${esc(title)}</h2><small>${esc(subtitle)}</small></div>${page==='launch'?btn('raw','查看原点','under','eye'):''}${toggle}</div>
     <div id="body" tabindex="-1">${body}</div><div id="foot">${foot}</div>`
 }
 function show(view:Page){
   page=view
-  shell()
-  if(view==='home'){sheet.replaceChildren();map?.all();return}
+  const restore=workspace(view,p.name,state,view==='detail'?d?.summary.id:'')
+  header()
+  if(view==='overview')panel('总览','全部灵 · '+state.records.length+' 次行动',overview(state,p.name))
+  if(view==='resources'){
+    panel('资源用量','按灵、模型与思考强度筛选',resources(state,p.name))
+    bindResources(state,p.name)
+  }
+  if(view==='experiment'){
+    panel('实验对比',p.name+' · 初念和试跑',experiment(state,p.name))
+    bindExperiment(state,p.name,restore)
+  }
+  if(view==='system'){
+    panel('系统',location.origin,`<div class="settings-grid">
+      <div><h3>本机服务</h3>
+      <div class="term"><b>Codex Core</b><span>${esc(location.origin)}</span></div>
+      <div class="term"><b>自动收信</b><span>每 ${state.batchMinutes} 分钟 · ${esc(model(state.receiveModel.model))} · ${esc(state.receiveModel.effort)}</span></div>
+      ${btn('configure','收信设置','plain','mail')} ${btn('environment','本机环境','plain','box')}
+      ${sep}<h3>系统上下文</h3>
+      ${btn('systems','被唤醒','plain','stars','被唤醒')} ${btn('systems','收信寄信','plain','mail','收信寄信')}
+      ${sep}<h3>工具与时钟</h3>
+      ${btn('skill','构思说明','plain','box')} ${btn('clock','读取服务器时间','plain','clock')}<div id="manualTimer">${timerView(state.timer)}</div></div>
+      <div><h3>本机模型目录</h3>${catalog()}</div></div>`)
+  }
   if(view==='origin'){
     panel('原点',p.name,origin(p),
       (p.name==='默认'?btn('create','新建灵','plain','add'):btn('edit','编辑原点','plain','settings'))+
@@ -78,84 +90,57 @@ function show(view:Page){
   }
   if(view==='records'){
     const rows=state.records.filter(r=>r.name===p.name)
-    const sum=rows.reduce((t,r)=>t+(r.total??0),0)
-    panel('思维记录',p.name+' · '+rows.length+' 次 · 已知 '+n(sum)+' Token',
-      list(state,p.name)||blank('clock','暂无记录','从初念开始一次试跑。'),
+    panel('思维记录',p.name+' · '+rows.length+' 次行动',
+      rows.length?filtersView:blank('clock','暂无记录','从初念开始一次试跑。'),
       btn('people','切换灵','plain','person')+btn('launch','进入初念','primary','stars'))
+    if(rows.length)bindRecords(rows,p.name)
   }
   if(view==='launch'){
     const a=draft()
     panel('初念',p.name+' · '+(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写')),launch(p,state,a),
-      state.active?btn('live','查看正在运行的思维','primary full','pulse'):
-      '<span class="hint">使用本机订阅额度</span>'+btn('run','','primary','play'))
-    bindPictures(a)
-    const system=el<HTMLTextAreaElement>('system')
-    // Setting the value also preserves the first newline in a multiline prompt.
-    system.value=a.system
-    system.oninput=()=>{a.system=system.value;el('charCount').textContent=a.system.length+' 字符 · 每次请求使用同一份文本'}
-    const directory=el<HTMLInputElement>('directory')
-    directory.oninput=()=>{
-      a.directory=directory.value.trim()
-      el('projectControls').hidden=!a.directory
-      if(a.directory)el<HTMLDetailsElement>('filePolicy').open=true
-    }
-    const preset=el<HTMLSelectElement>('preset')
-    const steps=el<HTMLSelectElement>('steps')
-    steps.onchange=()=>{a.steps=Number(steps.value)}
-    const timeout=el<HTMLInputElement>('timeout')
-    timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
-    preset.onchange=()=>{a.preset=Number(preset.value)}
-    for(const field of sheet.querySelectorAll<HTMLSelectElement>('select[data-tool]')){
-      const name=field.dataset.tool as HostTool
-      const confirm=sheet.querySelector<HTMLInputElement>('[data-confirm="'+name+'"]')!
-      confirm.onchange=()=>{
-        const selected=new Set(a.confirmTools)
-        if(confirm.checked)selected.add(name)
-        else selected.delete(name)
-        a.confirmTools=[...selected]
-      }
-      field.onchange=()=>{
-        a.toolAccess={...a.toolAccess,[name]:field.value}
-        confirm.disabled=field.value==='off'
-      }
-    }
-    const mode=el<HTMLSelectElement>('mode')
-    function hint(){
-      el('modeHint').textContent=a.mode==='trial'?'独立试跑会从空白初念开始，记录单独保存。':'心思和每次思考将写入这个灵的初念。'
-      const button=sheet.querySelector<HTMLButtonElement>('[data-do=run]')
-      if(button)button.innerHTML=icon('play',16)+(a.mode==='trial'?'独立试跑':'开启初念')
-    }
-    if(mode)mode.onchange=()=>{a.mode=mode.value as Draft['mode'];hint()}
-    hint()
+      state.running.some(l=>l.mode==='trial')?btn('live','查看正在运行的思维','primary full','pulse'):
+      '<div class="hint"><strong id="runSummary"></strong><br>使用本机订阅，文件改动和寄信真实生效</div>'+btn('run','','primary','play'))
+    bindLaunch(a,state,p.name)
   }
   if(view==='detail'&&d){
-    const id=d.summary.id,live=state.active?.id===id?state.active:undefined
+    const id=d.summary.id,live=state.running.find(l=>l.id===id)
     const records=state.records.filter(r=>r.name===d!.summary.name)
     const index=records.findIndex(r=>r.id===id)
     const prev=records[index+1],next=records[index-1]
     const received=d.summary.mode==='letter'
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
-    panel((received?'收信':'初念')+' · '+String(records.length-index).padStart(2,'0'),d.summary.name+' · '+(d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'本体'),
-      (live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
-      (d.pause&&!d.projectMissing&&!state.active?btn('resume','续发或追加输入','primary','play',id):'')+
+    panel(received?'收信':d.summary.mode==='wake'?'刻度唤醒':d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'初念',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
+      report(d,live,(live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
+      (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
-      (d.canVary&&!state.active?btn('variant','同线程对照','under','cycle',id):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
       (d.retryable&&!state.active?btn('retry','重试第 '+d.requests.length+' 次推理','pale','cycle',id):'')+
-      sent.map(e=>btn('letter','寄给 '+e.to+' · '+e.summary,'under','mail',e.id)).join('')+report(d,live),
+      sent.map(e=>btn('letter','寄给 '+e.to+' · '+e.summary,'under','mail',e.id)).join('')),
       `<div class="row">${prev?round('detail','上一条','back',prev.id):''}${next?round('detail','下一条','open',next.id):''}</div>`+
+      (!received&&records.some(r=>r.id!==id&&r.mode!=='letter')?btn('experimentFrom','对比记录','under','cycle',id):'')+
+      btn('copyRecord','复制记录链接','under','link',id)+
+      (d.canVary&&!state.active?btn('variant','同线程对照','under','cycle',id):'')+
       btn('history','思维','plain','pulse')+(live?btn('stop','停止','danger','stop',id):
-      received?btn('letter','查看来信','pale','mail',id):btn('reuse','复用设置','pale','cycle',id,'title="沿用模型和系统上下文，使用当前原点"')),true)
+      received?btn('letter','查看来信','pale','mail',id):btn('reuse','复用设置','primary','cycle',id,'title="沿用模型和系统上下文，使用当前原点"')),true)
+    bindReport(d,live)
   }
+  inspector(view)
+  restore?.()
+  dock()
+  if(view==='detail'&&!restore&&traceRoute()&&state.active?.id!==d?.summary.id)
+    sheet.querySelector('.round-item[aria-pressed=true]')?.scrollIntoView({block:'nearest'})
 }
-async function select(name:string,view:Page='origin'){
+function catalog(){
+  return state.capabilities.map(m=>'<div class="term"><b>'+esc(m.model)+'</b><span>'+
+    esc([m.window??'容量未知',m.inputs?.join(' / '),m.lite==null?'':m.lite?'Lite':'Responses',m.efforts.join(' / ')].filter(Boolean).join(' · '))+'</span></div>').join('')||help('无本机目录，仅显示预设')
+}
+async function select(name:string,view?:Page){
   const rev=++revision
   const [s,profile]=await Promise.all([sync(),spirit(name)])
   if(rev!==revision)return
   state=s;p=profile;d=undefined
-  if(state.manual.includes(name)&&view==='origin')view='mail'
-  localStorage.setItem('lingyu.core.spirit',name)
-  show(view)
+  localStorage.setItem(selection,name)
+  show(view??(state.manual.includes(name)?'mail':'origin'))
 }
 async function inspect(id:string){
   const rev=++revision
@@ -170,11 +155,6 @@ async function inspect(id:string){
   if(field&&draft!==undefined)field.value=draft
   if(state.active)schedulePoll()
 }
-function people(){
-  modal('选择灵','<div class="list">'+state.people.map(x=>
-    item('select',x.name===p.name?'tick':'lotus',x.name,state.manual.includes(x.name)?'亲自收发信件':x.domain||'域未填写',x.name)).join('')+
-    item('select','box','默认','初始模板 · 仅供查看与试跑','默认')+'</div>'+sep+btn('create','新建灵','primary full','add'))
-}
 function launchScope(){
   const a=draft(),toolAccess={...a.toolAccess}
   delete toolAccess.apply_patch;delete toolAccess.view_image
@@ -185,26 +165,40 @@ function launchScope(){
   return {name:p.name,directory:a.directory,toolAccess,confirmTools:a.confirmTools}
 }
 async function run(){
-  if(busy||state.active)return
+  if(busy)return
   const a=draft()
   if(a.loading)throw Error('图片读取中，请稍候')
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
     const id=await act({op:'run',...(a.images?.length?{images:a.images}:{}),...launchScope(),origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,mode:a.mode,...state.presets[a.preset]})
+    if(a.reference)references.set(id,a.reference)
     a.images=undefined
     await inspect(id)
   }finally{busy=false}
 }
 async function doAction(op:string,id:string){
-  if(op==='close'){popup.close();return}
   if(!p)return
+  if(state.manual.includes(p.name)&&['launch','records','experiment','filesHome'].includes(op))return show('mail')
   switch(op){
-    case 'origin':case 'launch':case 'home':case 'mail':case 'records':++revision;show(op);return
-    case 'near':map?.zoom(1/1.4);return
-    case 'far':map?.zoom(1.4);return
-    case 'reset':map?.all();return
-    case 'people':people();return
+    case 'overview':case 'origin':case 'launch':case 'experiment':case 'resources':case 'system':case 'mail':case 'records':
+      ++revision;show(op);return
+    case 'sidebar':collapseSide();return
+    case 'panel':el('dock-toggle').click();return
+    case 'filesHome':
+      ++revision;show('launch')
+      if(draft().directory)return openFiles(draft().directory!)
+      el('directory').focus();notify('先在初念填写工作目录');return
+    case 'tab':case 'closeTab':{
+      const tab=op==='tab'?getTab(id):closeTab(id)
+      if(!tab)return
+      if(tab.id)return inspect(tab.id)
+      if(tab.name&&tab.name!==p.name)return select(tab.name,tab.page)
+      ++revision;show(tab.page);return
+    }
+    case 'commands':commands(state,p.name,(op,key)=>void doAction(op,key).catch(e=>notify(problem(e))));return
+    case 'fullAnswer':if(d)modal('最后输出','<div class="editor">'+reading(d.summary.final)+'<details><summary>原文</summary>'+pre(d.summary.final)+'</details></div>');return
+    case 'people':people(state,p.name,true);return
     case 'inbox':return inbox(await sync())
     case 'openInbox':popup.close();return inspect(id)
     case 'choose':{
@@ -235,7 +229,7 @@ async function doAction(op:string,id:string){
       await act({op:'wake',id:'workbench',token:id})
       return poll()
     case 'wake':{
-      const live=state.active
+      const live=state.running.find(l=>l.pending?.token===id)
       if(!live?.pending?.wait||live.pending.token!==id)throw Error('这次等待已结束')
       await act({op:'wake',id:live.id,token:id})
       return inspect(live.id)
@@ -244,7 +238,7 @@ async function doAction(op:string,id:string){
     case 'compose':compose(state,p.name,()=>select(p.name,'mail'));return
     case 'systems':{
       const current=await sync()
-      const scene=page==='mail'?'收信寄信':'被唤醒'
+      const scene=page==='mail'||id==='收信寄信'?'收信寄信':'被唤醒'
       const previous=current.systems[scene]
       modal('系统上下文 · '+scene,'<div class="editor"><textarea rows="12" name="text" spellcheck="false" aria-label="系统上下文"></textarea>'+
         help(scene==='被唤醒'?'保存后用于所有灵的初念和试跑，并载入当前编辑框。':'单独成行的「信件地址：」和「对方留言：」同时存在时，收信自动填入链接与短讯。')+'</div>','保存',async data=>{
@@ -253,7 +247,7 @@ async function doAction(op:string,id:string){
           state.systems[scene]=text
           if(scene==='被唤醒'){
             for(const [name,a] of drafts)if(name===p.name||a.system===previous)a.system=text
-            show('launch')
+            if(page==='launch')show('launch')
           }
           notify('已保存「'+scene+'」')
         })
@@ -265,11 +259,14 @@ async function doAction(op:string,id:string){
     case 'select':popup.close();await select(id);return
     case 'create':create(select);return
     case 'edit':edit(p,select);return
+    case 'skill':modal('构思 · 工具说明','<div class="editor">'+pre(state.skill)+'</div>');return
+    case 'catalog':modal('本机模型目录',catalog());return
     case 'raw':modal('原点 · '+p.name,'<div class="editor">'+pre(p.origin)+'</div>');return
     case 'images':images(p);return
+    case 'heart':return openHeart(p.name)
     case 'minds':showMinds(p.minds);return
     case 'history':if(d)showMinds(d.history);return
-    case 'clear':{const e=el<HTMLTextAreaElement>('system');e.value='';e.dispatchEvent(new Event('input'));e.focus();return}
+
     case 'variant':{
       if(!d?.canVary||id!==d.summary.id||state.active||busy)return
       const previous=d.summary.system??''
@@ -286,7 +283,7 @@ async function doAction(op:string,id:string){
       await act({op:'pause',id})
       return refresh()
     case 'resume':{
-      if(!d?.pause||id!==d.summary.id||busy||state.active)return
+      if(!d?.pause||id!==d.summary.id||busy)return
       const after=d.pause.after
       modal('从第 '+after+' 次思考后续发',help('沿用当前思维和模型，已执行的工具不会重放。新推理会使用订阅，模型仍可发起新的工具调用。')+
         stepBudget(1)+'<label>追加输入（可选）<textarea name="text" rows="5" placeholder="留空时直接使用已保存的心思"></textarea></label>',
@@ -303,23 +300,38 @@ async function doAction(op:string,id:string){
       return
     case 'run':return run()
     case 'answer':case 'skip':{
-      const live=state.active
+      const live=state.running.find(l=>l.pending?.token===id)
       if(!live||live.pending?.token!==id)throw Error('这次输入已结束')
       const text=op==='answer'?el<HTMLTextAreaElement>('toolInput').value:null
       await act({op:'input',id:live.id,token:id,text})
       return inspect(live.id)
     }
     case 'allow':case 'deny':{
-      const live=state.active
+      const live=state.running.find(l=>l.pending?.token===id)
       if(!live||live.pending?.token!==id)throw Error('这次确认已结束')
       await act({op:'decide',id:live.id,token:id,allow:op==='allow'})
       return inspect(live.id)
     }
     case 'stop':await act({op:'stop',id});return
+    case 'copyRecord':
+      await navigator.clipboard.writeText(location.origin+'/debug'+(traceRoute()?.id===id?location.hash:'?record='+encodeURIComponent(id)))
+      notify('已复制本机记录链接')
+      return
     case 'pin':return pin(id)
     case 'compare':return showComparison(id)
     case 'detail':popup.close();return inspect(id)
-    case 'live':if(state.active)await inspect(state.active.id);return
+    case 'live':
+      if(state.running.length>1){
+        modal('正在运行的思维',state.running.map(l=>btn('detail',l.name+' · '+(l.thought??l.mode)+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join(sep))
+      }else if(state.active)await inspect(state.active.id)
+      return
+    case 'experimentFrom':
+      compareWithPrevious(state,p.name,id,d?.variantOf??references.get(id))
+      ++revision;show('experiment');return
+    case 'reuseRecord':
+      await inspect(id)
+      if(page!=='detail')return
+      return doAction('reuse',id)
     case 'reuse':{
       if(!d||d.summary.id!==id||d.summary.mode==='letter')return
       const r=d.summary
@@ -331,22 +343,40 @@ async function doAction(op:string,id:string){
         delete toolAccess.files;delete toolAccess.write_file
         if(r.onAttach){toolAccess.files=r.onAttach.files;toolAccess.write_file=r.onAttach.write_file}
       }
-      drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
+      drafts.set(p.name,{preset,reference:id,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
       notify(d.projectMissing?'原目录已失效，复用时已清空工作目录。':d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
     }
-    case 'status':modal('本机服务',help(location.origin+' · Codex Core')+help('网页已连接本机服务。初念和自动收信会使用本机订阅。')+
-      help('拖动旋转，滚轮缩放。可用左上角的灵域标记回到全景。')+btn('environment','本机环境','plain','box')+btn('refresh','重新读取文件','plain','cycle'));return
+    case 'status':modal('本机服务',state.running.map(l=>btn('detail',l.name+' · '+l.thought+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join('')+help(location.origin+' · Codex Core')+help('网页已连接本机服务。初念和自动收信会使用本机订阅。')+
+      help('Ctrl+K 快速前往 · Ctrl+B 切换侧栏 · Ctrl+J 切换辅助面板')+btn('environment','本机环境','plain','box')+btn('refresh','重新读取文件','plain','cycle'));return
     case 'refresh':popup.close();return select(p.name)
   }
 }
-document.addEventListener('click',e=>{
-  const button=(e.target as Element).closest<HTMLButtonElement>('button[data-do]')
-  if(!button||button.disabled)return
-  button.disabled=true
-  doAction(button.dataset.do!,button.dataset.id??'').catch(e=>notify(problem(e))).finally(()=>{button.disabled=false})
+window.addEventListener('popstate',()=>{
+  if(!state)return
+  const route=traceRoute()
+  if(route&&(route.id!==d?.summary.id||page!=='detail')){
+    if(state.records.some(r=>r.id===route.id))void inspect(route.id).catch(e=>notify(problem(e)))
+  }else if(page==='detail')el('plot')?.dispatchEvent(new Event('route'))
 })
+document.addEventListener('keydown',e=>{
+  if(!p||popup.open||e.isComposing||e.defaultPrevented||(e.target as Element)?.closest('.xterm'))return
+  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&['b','j'].includes(e.key.toLowerCase())){
+    e.preventDefault()
+    if(e.key.toLowerCase()==='b')collapseSide()
+    else el('dock-toggle').click()
+    return
+  }
+  const typing=(e.target as Element)?.closest('input,textarea,select,[contenteditable]')
+  if((e.key==='/'&&!typing||e.ctrlKey&&e.key.toLowerCase()==='k')&&!e.altKey){
+    e.preventDefault()
+    void doAction('commands','')
+  }else if(e.key==='Escape'&&!typing&&page!=='overview'){
+    void doAction(page==='detail'?'records':'overview','')
+  }
+})
+actions(doAction)
 let pollTimer:number|undefined
 function schedulePoll(delay?:number){
   clearTimeout(pollTimer)
@@ -378,48 +408,47 @@ async function refresh(){
     if(!online){online=true;header()}
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
-    if(sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
+    if(s.running.length===1&&sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
-    const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
+    const record=page==='detail'&&d&&(s.running.some(l=>l.id===d?.summary.id)||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
     if(rev!==revision)return
-    const scroll=s.active?.pending&&s.active.pending.token!==state.active?.pending?.token?0:el('body')?.scrollTop??0
-    const folds=Array.from(sheet.querySelectorAll('details')).map(e=>e.open)
+    const newWait=s.active?.pending&&s.active.pending.token!==state.active?.pending?.token
     const toggle=state.active?.id!==s.active?.id||s.records[0]?.id!==state.records[0]?.id
     if(systemChanged)for(const a of drafts.values())if(a.system===state.systems.被唤醒)a.system=s.systems.被唤醒
     state=s;p=profile
     refreshLetter(state)
     if(record)d=record
-    if(record||page==='mail'||page==='records'||page==='launch'&&(toggle||systemChanged)||page==='origin'&&toggle){
-      const draft=sameWait&&el<HTMLTextAreaElement>('toolInput')
+    const changedView=page==='overview'||page==='resources'&&phaseChanged||page==='system'&&mailChanged||
+      page==='mail'&&(mailChanged||phaseChanged)||page==='records'&&phaseChanged||
+      page==='launch'&&(toggle||systemChanged)||page==='origin'&&toggle
+    if(record||changedView){
+      const restore=keepView()
       show(page)
-      const field=el<HTMLTextAreaElement>('toolInput')
-      if(draft&&field)field.value=draft.value
-      sheet.querySelectorAll('details').forEach((x,i)=>x.open=folds[i]??false)
-      el('body').scrollTop=scroll
-    }else header()
+      restore()
+      if(newWait)sheet.querySelector('.approval')?.scrollIntoView({block:'nearest'})
+    }else {header();dock()}
   }catch{if(online){online=false;header()}}
   finally{refreshing=false}
 }
 async function init(){
   try{
     state=await enter()
-    const last=localStorage.getItem('lingyu.core.spirit')
-    const name=state.active?.name??(last&&(last==='默认'||state.people.some(x=>x.name===last))?last:state.people[0]?.name??'默认')
+    const params=new URLSearchParams(location.search)
+    const target=params.get('record')
+    const requested=params.get('spirit')
+    const reload=performance.getEntriesByType('navigation').some(e=>(e as PerformanceNavigationTiming).type==='reload')
+    const previous=reload?restoreTabs(state):undefined
+    const name=selected(state,requested||previous?.name||localStorage.getItem(selection))
     p=await spirit(name)
-    if(state.active)await inspect(state.active.id)
-    else show(state.manual.includes(name)?'mail':'origin')
+    const recordId=target??(reload&&state.active?.pending?state.active.id:traceRoute()?.id??previous?.id)
+    if(target||requested)history.replaceState(null,'',location.pathname+location.hash)
+    if(recordId&&state.records.some(r=>r.id===recordId))await inspect(recordId)
+    else if(state.active&&(reload||state.active.pending))await inspect(state.active.id)
+    else show(previous&&previous.page!=='detail'?previous.page:'overview')
+    if(recordId&&d?.summary.id!==recordId)notify('未找到这条行动记录')
     schedulePoll(750)
-  }catch(e){
-    el('welcome').innerHTML='<h1>灵域</h1>'
-    modal('连接本机灵域',help(problem(e))+'<label>本机配对码<input name="key" autocomplete="off" required></label>','连接',async data=>{
-      await pair(String(data.get('key')))
-      location.reload()
-    })
-  }
+  }catch(e){pairing(e)}
 }
+setup()
 void init()
-void import('./map').then(({worldMap})=>{
-  map=worldMap(el('field'))
-  map.panel(!sheet.hidden)
-}).catch(()=>notify('场景加载失败，仍可使用原点、初念、信件和记录'))

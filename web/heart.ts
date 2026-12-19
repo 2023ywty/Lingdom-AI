@@ -1,0 +1,134 @@
+import {act,heartAction} from './client'
+import {area,el,esc,help,modal,notify,opt,problem,time} from './ui'
+import {fold,pre} from './mind'
+import type {Store} from '../server/store.ts'
+import type {HeartInput,Ref} from '../server/heart.ts'
+import './heart.css'
+
+type View=ReturnType<ReturnType<Store['space']>['view']>
+const button=(key:string,label:string,style='plain')=>'<button type="button" class="'+style+'" data-heart="'+key+'">'+label+'</button>'
+
+export async function openHeart(name:string,thought='初念'){
+  const request=(args:HeartInput)=>heartAction({op:'select_context',name,thought,args})
+  const v=await request({op:'heart'}) as View
+  const rows:Ref[]=v.rows.map(({slot,path})=>({slot,path}))
+  const options=(paths:string[],value='')=>paths.map(path=>opt(path,path,path===value)).join('')
+  const advice='加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。初念加入后新收信思维随之加入。独立试跑仍即时运行。'
+  modal('心中 · '+name,`<div id="heartPanel">
+    <div class="row"><label class="grow">思维<select id="heartTitle">${options(v.thoughts,thought)}</select></label>
+    <label>当前刻度<strong>${v.tick}</strong></label><label>下一刻<strong>${time(v.next)}</strong></label>
+    ${button('reload','刷新')}</div>
+    <div class="heart-state"><b>${v.enrolled?'格林童话 · 已接入':'未接入刻度'}</b>
+    <span>${v.last!=null?'上次行动 '+v.last+' · ':''}待送提醒 ${v.pending.length}</span>
+    ${button('toggle',v.enrolled?'退出实验':'接入实验',v.enrolled?'plain':'pale')}</div>
+    ${help(advice)}
+    <div class="heart-grid"><section><h3>文件与位置</h3>
+    <div id="heartRows"></div>
+    <div class="row"><label class="grow">按原文件选入<select id="heartFiles">${options(v.catalog)}</select></label>${button('add','放入心中')}</div>
+    <label>新事件位置<input id="heartEvents" maxlength="3" pattern="[a-z][0-9]{2}" value="${esc(v.plan?.events??'z99')}"></label>
+    ${help('a00 至 z99。同位按列表顺序放入。保存构思只更新引用，每次请求前重读。')}
+    ${fold('当前已保存的内容',v.rows.map(r=>'<h3>'+esc(r.slot+' · '+r.path+('warning' in r?' · '+r.warning:''))+'</h3>'+pre('error' in r?r.error:r.text)).join('')||help('还没有选入文件'))}
+    ${v.pending.length?fold('待送提醒',pre(JSON.stringify(v.pending,null,2))):''}
+    </section><section>
+    <h3>原文件</h3>
+    <div class="row"><label class="grow">相对路径<input id="heartPath" list="documents" placeholder="印象/名称.md" autocomplete="off"></label>
+    <datalist id="documents">${options(v.catalog)}</datalist>${button('read','读取')}</div>
+    <div class="row">${button('once','定时')}${button('range','时段')}${button('cycle','周期')}</div>
+    ${area('body','正文或事项 JSON','新建时填写路径和正文。修改已有文件请先读取。',500000,false,'',7)}
+    <div class="row">${button('write','写入原文件','pale')}<span class="hint" id="heartSaved"></span></div>
+    ${help('写入后立即生效。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
+    <h3>下一刻提醒</h3><div class="row"><label class="grow">目标思维<select id="heartTarget">${options(v.thoughts,thought)}</select></label></div>
+    <div class="row"><input id="heartText" placeholder="提醒内容" aria-label="提醒内容">${button('send','送出')}</div>
+    <div role="alert" class="error" id="heartError"></div>
+    </section></div></div>`,'保存构思',async()=>{
+      if(modified)throw Error('正文尚未写入，请先写入原文件')
+      await request({op:'compose',refs:rows,events:value('heartEvents'),revision:v.revision})
+      notify('已保存心中引用')
+    })
+  const panel=el('heartPanel')
+  const refreshTime=()=>{
+    if(!panel.isConnected)return
+    const current=Math.floor(Date.now()/v.period)
+    const [tick,next]=panel.querySelectorAll('label strong')
+    tick.textContent=String(current)
+    next.textContent=time((current+1)*v.period)
+    setTimeout(refreshTime,Math.min(3000,v.period-Date.now()%v.period))
+  }
+  refreshTime()
+  const value=(key:string)=>el<HTMLInputElement>(key).value
+  const body=panel.querySelector<HTMLTextAreaElement>('textarea')!
+  const path=el<HTMLInputElement>('heartPath')
+  const files=el<HTMLSelectElement>('heartFiles')
+  const title=el<HTMLSelectElement>('heartTitle')
+  let loaded='',version='',dirty=false,modified=false
+  const leave=()=>!dirty&&!modified||confirm('尚有未保存内容，放弃这些改动吗？')
+  title.onchange=()=>{if(leave())void openHeart(name,title.value).catch(e=>notify(problem(e)));else title.value=thought}
+  body.oninput=()=>{modified=true}
+  el('heartEvents').oninput=()=>{dirty=true}
+  function render(){
+    const list=el('heartRows')
+    list.innerHTML=rows.map((r,i)=>`<div class="heart-ref"><input aria-label="位置 ${i+1}" pattern="[a-z][0-9]{2}" required maxlength="3" value="${esc(r.slot)}">
+    <button class="under" type="button" data-heart="load-${i}" title="${esc(r.path)}">${esc(r.path)}</button>
+    ${button('up-'+i,'↑','quiet')}${button('down-'+i,'↓','quiet')}${button('drop-'+i,'移出','quiet')}</div>`).join('')||help('空选时保留原点链接')
+    list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value})
+  }
+  render()
+  async function action(key:string){
+    const [op,n]=key.split('-'),i=Number(n)
+    if(op==='toggle'){
+      if(!v.enrolled&&!confirm(advice+'\n确认接入这段思维？'))return
+      await act({op:'experiment',name,thought,on:!v.enrolled})
+      v.enrolled=!v.enrolled
+      panel.querySelector('.heart-state b')!.textContent=v.enrolled?'格林童话 · 已接入':'未接入刻度'
+      panel.querySelector('[data-heart=toggle]')!.textContent=v.enrolled?'退出实验':'接入实验'
+      return
+    }
+    if(op==='reload'){if(leave())await openHeart(name,thought);return}
+    if(op==='send'){
+      await request({op:'remind',target:value('heartTarget'),text:value('heartText')})
+      el<HTMLInputElement>('heartText').value=''
+      notify('已排入下一刻，目标接入实验后处理')
+      return
+    }
+    if(op==='write'){
+      const result=await request({op:'document',path:path.value,text:body.value,version:loaded===path.value?version:''})
+      if(!('version' in result)||!result.version)return
+      loaded=path.value;version=result.version;modified=false
+      if(!v.catalog.includes(loaded)){v.catalog.push(loaded);files.add(new Option(loaded,loaded))}
+      files.value=loaded
+      el('heartSaved').textContent='已写入，可从左侧选入'
+      return
+    }
+    if(['load','read','once','range','cycle'].includes(op)){
+      if(modified&&!confirm('放弃正文中未写入的修改？'))return
+      el('heartSaved').textContent=''
+      if(op==='load'||op==='read'){
+        const key=op==='load'?rows[i].path:path.value
+        const result=await request({op:'document',path:key})
+        if('version' in result&&result.version&&'text' in result&&result.text!==undefined){
+          loaded=path.value=key;version=result.version;body.value=result.text;modified=false
+        }
+      }else{
+        loaded=version=''
+        path.value='事项/'+({once:'定时',range:'时段',cycle:'周期'}[op])+'.json'
+        const current=Math.floor(Date.now()/v.period)
+        const rule=op==='once'?{at:current+1}:op==='range'?{from:current+1,until:current+3}:{from:current+1,every:3}
+        body.value=JSON.stringify({text:'',...rule},null,2);modified=true
+      }
+      return
+    }
+    if(op==='add'&&files.value)rows.push({slot:rows.at(-1)?.slot??'a00',path:files.value})
+    if(op==='drop')rows.splice(i,1)
+    if(op==='up'&&i>0)rows.splice(i-1,0,...rows.splice(i,1))
+    if(op==='down'&&i+1<rows.length)rows.splice(i+1,0,...rows.splice(i,1))
+    dirty=true;render()
+  }
+  panel.onclick=e=>{
+    const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-heart]')
+    if(!b||b.disabled)return
+    b.disabled=true
+    const error=el('heartError')
+    error.textContent=''
+    action(b.dataset.heart!).catch(e=>{error.textContent=problem(e);error.scrollIntoView({block:'nearest'})}).finally(()=>b.disabled=false)
+  }
+}

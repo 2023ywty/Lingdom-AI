@@ -1,0 +1,16 @@
+#popup:has(#heartPanel){width:min(1120px,94vw)}
+#heartPanel .row,.heart-state{display:flex;align-items:center;gap:12px}
+#heartPanel label{min-width:0;margin:0}
+#heartPanel strong{display:block;font:500 15px/2 Consolas,monospace;color:#ebfff8}
+.heart-state{border-block:1px solid #98cbca2e;padding:9px 0;margin:16px 0 8px}
+.heart-state b{color:#86e1cb}
+.heart-state span{flex:1;color:#a1bfc3;font-size:13px}
+.heart-grid{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.heart-grid section{min-width:0}
+#heartPanel .heart-grid .row{margin:10px 0}
+#heartPanel .row button{flex:none;align-self:end}
+.heart-ref{display:grid;grid-template-columns:64px minmax(0,1fr) 38px 38px 60px;gap:4px;margin-bottom:6px}
+.heart-ref>button{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;padding:6px}
+.heart-ref>.under{text-align:left}
+#heartPanel textarea,.heart-ref input{font-family:Consolas,"Microsoft YaHei UI",monospace}
+#heartPanel .error{color:#ffb1a5}

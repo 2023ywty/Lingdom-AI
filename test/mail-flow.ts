@@ -70,8 +70,8 @@ try{
     assert.equal(record.summary.status,'done',record.summary.error)
     return record
   }
-  await page.goto(url)
-  await page.locator('.birth').waitFor()
+  await page.goto(url+'debug')
+  await page.locator('#desk .ov').waitFor()
   await click('people')
   await page.locator('#popup [data-id="甲"]').click()
   await page.locator('#account .profile .name').getByText('甲',{exact:true}).waitFor()
@@ -134,11 +134,14 @@ try{
   await page.screenshot({path:join(runtime,'mail-fixture.png')})
   await page.getByText('短讯甲',{exact:true}).click()
   await page.locator('#popup').getByText(/第 2 次请求含正文/).waitFor()
+  assert.equal(await page.locator('#popup .reading strong').count(),0)
+  await page.locator('#popup').getByText('Markdown 原文',{exact:true}).click()
   assert.match(await page.locator('#popup pre').innerText(),/正文甲 <strong>原文<\/strong>/)
   await page.locator('#popup [data-do=detail]').click()
   await page.locator('#monitor .round-item').nth(2).waitFor()
+  await page.locator('#monitor .round-item').nth(1).click()
+  const round=page.locator('#traceFocus[data-round="2"]')
   await page.locator('#monitor .call').filter({hasText:'寄信 · 甲'}).first().waitFor()
-  const round=page.locator('#monitor .round-item').nth(1)
   await round.getByText('工具 · 声明 '+first.requests[1].tools!.visible.length+' 项 · 进入处理 1 次',{exact:true}).click()
   await round.getByText('send_letter · 成功',{exact:true}).waitFor()
   await round.getByText('调用编号 · post',{exact:true}).waitFor()
@@ -155,7 +158,7 @@ try{
   assert.equal(material?.source,first.receipts[0].response_id)
   assert.equal(material?.count,first.receipts[0].items.length+1)
   await page.locator('#foot [data-do=letter]').click()
-  await page.locator('#popup pre').getByText(/正文甲/).waitFor()
+  await page.locator('#popup .reading').getByText(/正文甲/).waitFor()
   let previous=''
   for(const stop of [false,true]){
     const id=previous?control.act({op:'retry',id:previous}):control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],timeout:stop?8:1})

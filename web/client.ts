@@ -1,6 +1,6 @@
 import type {Envelope} from '../server/letters.ts'
 import type {Preview} from '../server/patch.ts'
-import type {Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand,EnvironmentCommand} from '../server/actions.ts'
+import type {HeartCommand,Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand,EnvironmentCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
 
 const storageKey='lingyu.core.access'
@@ -28,7 +28,8 @@ export const sync=()=>request<State>('state')
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,HeartCommand|FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand>)=>request<string>('action',action)
+export const heartAction=(input:HeartCommand)=>request<ReturnType<ReturnType<Store['space']>['apply']>>('action',input)
 export const inspectEnvironment=(input:EnvironmentCommand,signal:AbortSignal)=>request<Awaited<ReturnType<Store['environmentFor']>>>('action',input,access,signal)
 export const communicate=(args:HttpCommand['args'],signal?:AbortSignal)=>request<import('../server/http.ts').Receipt>('action',{op:'http_request',args},access,signal)
 export const httpHistory=()=>request<ReturnType<Store['http']['recent']>>('http')

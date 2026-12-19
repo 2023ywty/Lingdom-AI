@@ -1,0 +1,25 @@
+#experiment{font-variant-numeric:tabular-nums;line-height:1.55;overflow-wrap:anywhere}
+#experiment .exp-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#experiment .exp-pair>div{min-width:0;padding:7px 14px}
+#experiment .exp-pair>div+div{border-left:1px solid var(--line)}
+#experiment .exp-head{position:sticky;top:0;z-index:2;background:var(--panel);border-block:1px solid var(--line)}
+#experiment .exp-head label{display:flex;gap:9px;align-items:center;margin:0;white-space:nowrap;color:var(--accent)}
+#experiment .exp-head select{margin:0;min-width:0;width:100%;text-overflow:ellipsis}
+#experiment .exp-head .exp-pair>div:first-child{padding-right:24px}
+#experiment .exp-head .exp-pair>div:last-child{padding-left:24px}
+#experiment .exp-head button{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--base);border:1px solid var(--line);font-size:18px;padding:0;width:32px;height:28px}
+#experiment .exp-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#experiment .exp-actions span{margin-right:auto;color:var(--muted)}
+#experiment .exp-actions button{padding:2px 5px}
+#experiment .exp-sub{color:var(--muted);font-size:.92em;margin-top:2px}
+#experiment .exp-key{display:inline-block;color:var(--muted);min-width:9em;padding-right:.7em;font-family:Consolas,"Microsoft YaHei UI",monospace}
+#experiment .exp-settings .exp-pair>div{padding-block:4px}
+#experiment .exp-settings>.exp-pair{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+#experiment .exp-title,#experiment summary{padding:7px 14px;margin:0;font-weight:500}
+#experiment .exp-title,#experiment details{border-top:1px solid var(--line)}
+#experiment details details>summary{color:var(--muted);font-size:.92em}
+#experiment pre{margin:0 0 5px;padding:7px 10px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:2px;background:var(--base);font-size:.96em}
+#experiment pre mark{background:#eda86a35;color:#ffc58e}
+#experiment .exp-pair>div+div pre mark{background:#67e3c432;color:var(--accent)}
+#experiment .reading{margin-bottom:12px;font-size:1em;line-height:1.75}
+#experiment .reading p:first-child{margin-top:0}

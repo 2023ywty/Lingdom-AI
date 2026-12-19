@@ -1,6 +1,6 @@
 import {el,esc,help,notify,opt,problem} from './ui'
 import type {Upload} from '../server/images.ts'
-import type {Draft} from './spirit'
+import type {Draft} from './launch'
 
 export const precision=(selected='high')=>opt('high','高清',selected==='high')+opt('original','原始精度',selected==='original')
 export function picture(url:string,label:string){

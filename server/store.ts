@@ -1,3 +1,4 @@
+import {heartSpace,tickAt,type Delivery,type HeartInput} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
@@ -37,7 +38,7 @@ export type Scene='被唤醒'|'收信寄信'
 const channels=['request_input','notify','clock_wait'] as const
 export type Channels=Partial<Record<typeof channels[number],'off'|'deferred'|'confirm'>>
 export type Model={model:string,effort:string}
-export type Mode = 'trial'|'first'|'letter'
+export type Mode = 'trial'|'first'|'letter'|'wake'
 export type ToolMode='initial'|'deferred'|'off'
 export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment','notify'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
@@ -62,14 +63,14 @@ function confirmations(names:HostTool[]=[]){
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type Spec = Model & Scope & {interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
-export type Live = {next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
+type Spec = Model & Scope & {weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+export type Live = {thought?:string,waitingTick?:number,next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
 export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
-export type Request = {thread_id?:string,at:number,tools?:{registered:string[],visible:string[],access?:Record<string,ToolMode>},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
+export type Request = {tick?:number,thread_id?:string,at:number,tools?:{registered:string[],visible:string[],access?:Record<string,ToolMode>},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export const validName=(s:string)=>typeof s==='string' && s===s.trim() && /^[\p{L}\p{N}· _-]{1,64}$/u.test(s) && !/^(默认|CON|AUX|NUL|PRN|COM\d|LPT\d)$/i.test(s)
 const files=(p:string)=>readdirSync(p,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.name).sort()
@@ -151,11 +152,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   const path=(id:string)=>{
     if(typeof id!=='string'||!uuid.test(id))throw Error('记录编号无效')
-    const dir=existsSync(receiptDir(id))?receiptDir(id):join(evidence,'初念-'+id)
+    const wake=join(evidence,'唤醒-'+id)
+    const dir=existsSync(wake)?wake:existsSync(receiptDir(id))?receiptDir(id):join(evidence,'初念-'+id)
     if(!lstatSync(dir).isDirectory())throw Error('找不到记录')
     return dir
   }
-  const ids=()=>folders(evidence).filter(s=>/^(初念|收信)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
+  const ids=()=>folders(evidence).filter(s=>/^(初念|收信|唤醒)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
   function minds(base:string,requested?:Set<string>){
     const dir=join(base,'思维')
     if(!existsSync(dir))return []
@@ -217,10 +219,11 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const options=receiveTools(),access=accessFor(letter.to)
     for(const key of channels)if(options[key]==='off')access[key]='off'
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline,90,undefined,access,channels.filter(key=>options[key]==='confirm'))
+    if(space(letter.to,'初念').enrolled)space(letter.to,id).configure(true)
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment){
-    const dir=mode==='letter'?receiptDir(id):join(evidence,'初念-'+id)
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}){
+    const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'初念-')+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
       mkdirSync(join(spirit(name),'思维',id,'思考'),{recursive:true})
@@ -231,7 +234,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
-    const spec:Spec={interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+    const spec:Spec={weave:true,...wake,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
@@ -270,7 +273,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(s.project)verifyProject(s.project)
     const next={...p,steps:budget(steps),text,started:Date.now()}
     put(file,JSON.stringify({...s,interactive:true,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
-    return {id,name:s.name,mode:s.mode,...model,after}
+    return {id,name:s.name,mode:s.mode,...model,after,thought:p.thought}
   }
   function finish(id:string,status:Status,error?:string,forced=false,pause?:Pause){
     const file=join(path(id),'行动.json')
@@ -332,7 +335,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     let name=spec?.name||birth(text??'').name||'默认'
     if(!spec&&!text&&receipts.length)name=names().find(s=>minds(spirit(s)).some(m=>m.thoughts.some(r=>r.response_id===receipts[0].response_id)))||'未关联'
     const mode:Mode=spec?.mode??(existsSync(join(dir,'思维'))?'trial':'first')
-    const initial=mode==='letter'?id:'初念'
+    const initial=spec?.thought??(mode==='letter'?id:'初念')
     const requested=new Set([initial,...requests.map(r=>r.thought)])
     if(spec?.pause)requested.add(spec.pause.thought)
     const history=mode!=='trial'&&names().includes(name)?minds(spirit(name),requested):minds(dir)
@@ -345,7 +348,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const inbox=spec?.inbox??[]
     const unread=inbox.filter(m=>m.kind==='notify'&&!m.read).length
     const questions=['running','paused'].includes(status)?inbox.filter(m=>m.kind==='question'&&!m.answer).length:0
-    const summary={id,name,mode,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const summary={id,name,mode,thought:initial,delivery:spec?.delivery,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -420,18 +423,19 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     return {inbox,images,environmentChanges:spec?.environment?.changes,projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
-  function state(active?:Live){
+  function state(active?:Live,running:Live[]=active?[active]:[]){
     const records=ids().map(id=>{
-      if(id!==active?.id&&summaries.has(id))return summaries.get(id)!
+      const current=running.find(l=>l.id===id)
+      if(!current&&summaries.has(id))return summaries.get(id)!
       try{
-        const s=detail(id,active?.id,false).summary
-        if(id!==active?.id&&s.status==='done')summaries.set(id,s)
+        const s=detail(id,current?.id,false).summary
+        if(!current&&s.status==='done')summaries.set(id,s)
         return s
       }catch{return {id,unread:0,questions:0,messages:0,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {running,timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)
@@ -525,9 +529,58 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
     const confirm=spec.confirmTools?.includes(permission(tool))
-    return {thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
+    return {thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(request.at??spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  const space=(name:string,title:string)=>{
+    if(name==='默认')throw Error('默认模板只读')
+    return heartSpace(spirit(name),title,put)
+  }
+  function configureHeart(name:string,title:string,on:boolean){
+    if(typeof on!=='boolean'||manual().includes(name))throw Error('此灵不能加入实验')
+    space(name,title).configure(on)
+    return title
+  }
+  function* participants(){
+    const personal=manual()
+    for(const name of names()){
+      if(personal.includes(name))continue
+      const dir=join(spirit(name),'思维')
+      for(const thought of folders(dir)){
+        if(!existsSync(join(dir,thought,'心中.json')))continue
+        try{
+          const heart=space(name,thought)
+          if(heart.enrolled)yield {name,thought,heart}
+        }catch(e){console.error('心中读取失败',name,thought,e)}
+      }
+    }
+  }
+  function wake(name:string,thought:string,delivery:Delivery){
+    const model=presets[0]
+    const id=record(randomUUIDv7(),name,'wake',model,origin(name),'',undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,delivery})
+    return {id,name,thought,...model,mode:'wake' as const}
+  }
+  function scope(live:Live){
+    const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
+    if(live.stopping||spec.status!=='running'||spec.name!==live.name)throw Error('行动已结束')
+    const title=live.thought??spec.pause?.thought??spec.thought??(live.mode==='letter'?live.id:'初念')
+    const heart=live.mode==='trial'?heartSpace(dir,title,put):space(live.name,title)
+    return {spec,heart,dir,title}
+  }
+  function compose(live:Live,args:HeartInput,now:number){
+    const {dir,heart}=scope(live)
+    const req=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
+    if(req.thought!==live.thought||!req.tools?.visible.includes('select_context'))throw Error('当前思维没有构思工具')
+    return heart.apply(args,now)
+  }
+  function occupied(name:string,title:string){
+    return ids().some(id=>{
+      const file=join(path(id),'行动.json')
+      if(!existsSync(file))return false
+      const s=json<Spec>(file)
+      return s.mode!=='trial'&&s.status==='paused'&&s.name===name&&s.pause?.thought===title
+    })
+  }
+  return {space,configureHeart,participants,wake,scope,compose,occupied,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

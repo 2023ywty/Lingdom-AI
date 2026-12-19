@@ -1,0 +1,181 @@
+import {lstatSync,existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
+import {join} from 'node:path'
+import {randomUUID,createHash} from 'node:crypto'
+import {interval as period} from './letters.ts'
+
+export {period}
+export const tickAt=(ms:number)=>Math.floor(ms/period)
+export type Ref={slot:string,path:string}
+export type Reminder={id:string,tick:number,text:string}
+export type Plan={refs:Ref[],events:string}
+export type HeartInput=
+  |{op:'heart'}
+  |{op:'compose',refs:Ref[],events?:string,revision?:string}
+  |{op:'document',path:string,text?:string,version?:string}
+  |{op:'remind',target:string,text:string}
+export type Matter={text:string,at:number}|{text:string,from:number,until:number}|{text:string,from:number,every:number}
+const validTick=(n:unknown):n is number=>Number.isSafeInteger(n)&&Number(n)>=0
+export function matter(text:string):Matter{
+  const r=JSON.parse(text)
+  const exact=(...keys:string[])=>Object.keys(r).sort().join()===keys.sort().join()
+  if(typeof r?.text==='string'&&r.text.trim()){
+    if(exact('text','at')&&validTick(r.at))return r
+    if(validTick(r.from)){
+      if(exact('text','from','until')&&validTick(r.until)&&r.until>=r.from)return r
+      if(exact('text','from','every')&&validTick(r.every)&&r.every>0)return r
+    }
+  }
+  throw Error('事项需要 text 和 at、from + until 或 from + every，刻度为非负整数，周期间隔至少为 1')
+}
+export function due(r:Matter,tick:number){
+  if('at' in r)return r.at===tick
+  return tick>=r.from&&('until' in r?tick<=r.until:(tick-r.from)%r.every===0)
+}
+function slot(s:string){
+  if(typeof s!=='string'||!/^[a-z][0-9]{2}$/.test(s))throw Error('位置须在 a00 到 z99 之间')
+  return s
+}
+export const ordered=<T extends {slot:string}>(rows:T[])=>rows.toSorted((a,b)=>a.slot<b.slot?-1:a.slot>b.slot?1:0)
+const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
+const fileText=(p:string)=>readFileSync(p,'utf8')
+const validTitle=(s:string)=>typeof s==='string'&&/^(初念|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
+function directory(p:string){
+  if(!lstatSync(p).isDirectory())throw Error('无效目录')
+  return p
+}
+const checked=(p:string)=>{
+  if(!lstatSync(p).isFile())throw Error('无效文件')
+  return p
+}
+const subdirs=['意象','印象','经历','记忆','认识','见闻','念头','事项']
+const validPart=(v:string)=>v&&!/[<>:"\\|?*\x00-\x1f]/.test(v)&&!/[. ]$/.test(v)&&!/^(con|aux|nul|prn|com\d|lpt\d)(\.|$)/i.test(v)
+function resolve(base:string,path:string,write=false){
+  if(typeof path!=='string'||!path.split('/').every(validPart))throw Error('请使用灵目录内的相对路径')
+  const parts=path.split('/'),name=parts.pop()!
+  const head=parts[0]
+  if(!(parts.length?subdirs.includes(head):/^(原点|自我|关系|能力|造物|算力)\.md$/.test(name))||
+    !name.endsWith(head==='事项'?'.json':'.md')||write&&path==='原点.md')throw Error('此路径不属于可操作的文档，请通过原点编辑器修改原点')
+  let dir=directory(base)
+  for(const part of parts){
+    dir=join(dir,part)
+    if(write&&!existsSync(dir))mkdirSync(dir)
+    directory(dir)
+  }
+  const p=join(dir,name)
+  return write&&!lstatSync(p,{throwIfNoEntry:false})?p:checked(p)
+}
+function catalog(base:string,dir=''):string[]{
+  return readdirSync(join(base,dir),{withFileTypes:true}).flatMap(f=>{
+    const path=dir+f.name
+    if(f.isDirectory()&&(dir||subdirs.includes(f.name)))return catalog(base,path+'/')
+    if(!f.isFile())return []
+    try{resolve(base,path);return [path]}catch{return []}
+  })
+}
+
+export type Delivery={tick:number,events:{path:string,text:string}[],messages:Reminder[]}
+type Memory={enrolled?:boolean,plan?:Plan,pending:Reminder[],blocked?:number,last?:number,run?:string}
+export function heartSpace(base:string,title:string,put:(path:string,value:string)=>void){
+  if(!validTitle(title))throw Error('思维名称无效')
+  const minds=directory(join(directory(base),'思维'))
+  const dir=directory(join(minds,title)),file=join(dir,'心中.json')
+  const raw=existsSync(file)?fileText(checked(file)):''
+  const data:Memory=raw?JSON.parse(raw):{pending:[]}
+  const revision=hash(JSON.stringify(data.plan??null))
+  const save=()=>{
+    if((existsSync(file)?fileText(checked(file)):'')!==raw)throw Error('心中已变化，请重新查看')
+    put(file,JSON.stringify(data,null,2))
+  }
+  const doc=(path:string)=>fileText(resolve(base,path))
+  function inspect(now:number){
+    const tick=tickAt(now)
+    const rows=(data.plan?.refs??[]).map(ref=>{
+      try{
+        const text=doc(ref.path)
+        let rule:Matter|undefined
+        if(ref.path.startsWith('事项/')){
+          try{rule=matter(text)}catch{return {...ref,text,warning:'格式无效，不触发'}}
+        }
+        return {...ref,text,rule,due:!!rule&&due(rule,tick)}
+      }catch(e){return {...ref,error:String(e)}}
+    })
+    return {title,tick,period,next:(tick+1)*period,revision,...data,rows}
+  }
+  const view=(now:number)=>({...inspect(now),catalog:catalog(base),thoughts:readdirSync(minds).filter(validTitle)})
+  function apply(args:HeartInput,now:number){
+    if(args.op==='heart')return view(now)
+    if(args.op==='document'){
+      const {path,text}=args
+      if(text===undefined){
+        const value=doc(path)
+        return {path,text:value,version:hash(value)}
+      }
+      if(typeof text!=='string')throw Error('文档正文需要字符串')
+      if(path.startsWith('事项/'))matter(text)
+      const file=resolve(base,path,true)
+      if(args.version!==undefined&&args.version!==(existsSync(file)?hash(fileText(file)):''))throw Error('原文件已变化')
+      put(file,text)
+      return {path,version:hash(text)}
+    }
+    if(args.op==='compose'){
+      if(args.revision!==undefined&&revision!==args.revision)throw Error('心中已变化，请重新查看')
+      if(!Array.isArray(args.refs))throw Error('需要 refs 数组')
+      const refs=ordered(args.refs.map(r=>{
+        const text=doc(r.path)
+        if(r.path.startsWith('事项/'))matter(text)
+        return {slot:slot(r.slot),path:r.path}
+      }))
+      data.plan={refs,events:slot(args.events??data.plan?.events??'z99')}
+      save()
+      return {title,plan:data.plan}
+    }
+    if(args.op==='remind'){
+      if(typeof args.text!=='string'||!args.text.trim())throw Error('提醒不能为空')
+      const target=heartSpace(base,args.target,put)
+      const message={id:randomUUID(),text:args.text,tick:tickAt(now)+1}
+      target.queue(message)
+      return message
+    }
+    throw Error('未知构思操作')
+  }
+  function triggers(now:number){
+    const tick=tickAt(now)
+    if(Math.max(data.last??-1,data.blocked??-1)>=tick)return
+    const messages=data.pending.filter(m=>m.tick<=tick)
+    const remove=new Set<string>()
+    const events:Delivery['events']=[]
+    for(const path of new Set(data.plan?.refs.map(ref=>ref.path))){
+      if(!path.startsWith('事项/'))continue
+      let rule:Matter
+      try{rule=matter(doc(path))}catch{continue}
+      if(!due(rule,tick))continue
+      if('until' in rule)remove.add(path)
+      events.push({path,text:rule.text})
+    }
+    if(!events.length&&!messages.length)return
+    const delivery:Delivery={tick,events,messages}
+    return {delivery,remove}
+  }
+  function frame(now:number,delivery?:Delivery|Delivery[]){
+    const {rows,plan}=inspect(now)
+    const materials=rows.map(r=>{
+      if('error' in r)throw Error('心中文档无法读取 '+r.path+' '+r.error)
+      return {slot:r.slot,path:r.path,text:r.text}
+    })
+    const deliveries=Array.isArray(delivery)?delivery:delivery?[delivery]:[]
+    for(const entry of deliveries)materials.push({slot:plan?.events??'z99',path:'新事件/'+entry.tick,text:JSON.stringify(entry)})
+    return {active:!!plan||!!deliveries.length,planned:!!plan,rows:ordered(materials)}
+  }
+  return {apply,inspect,view,triggers,frame,exists:!!raw,enrolled:data.enrolled,blocked:data.blocked,last:data.last,
+    block(n:number){data.blocked=n;save()},
+    configure(enrolled?:boolean){data.enrolled=enrolled;save()},
+    queue(message:Reminder){data.pending.push(message);save()},
+    commit(tick:number,id:string,remove:Set<string>,messages:Reminder[]){
+      if(data.last!==undefined&&data.last>=tick)throw Error('此刻度已处理')
+      data.last=tick
+      data.run=id
+      data.pending=data.pending.filter(m=>!messages.includes(m))
+      if(data.plan)data.plan.refs=data.plan.refs.filter(r=>!remove.has(r.path))
+      save()
+    }}
+}

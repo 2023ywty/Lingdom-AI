@@ -1,0 +1,128 @@
+#desk[data-view=mail] .record{padding:.7em .2em}
+#desk[data-view=mail] .record>.grow{display:grid;grid-template-columns:1fr 2.1fr 1fr;gap:2vw;align-items:center}
+#desk[data-view=mail] .record .row{display:grid;gap:3px}
+#desk[data-view=mail] .record small{margin-left:0}
+#desk[data-view=mail] .record .hint{text-align:right}
+.record:hover,.record:focus-visible{background:#99ebd708}
+.record .excerpt{overflow-wrap:anywhere}
+.record .row small{white-space:nowrap}
+.filters{max-width:52em}
+#sheet #filterStatus{width:32%}
+#totals{margin:1em 0}
+#sheet .filters input{flex:1}
+#historyList .record{padding:.55em .5em}
+#historyList .record .grow{display:grid;grid-template-columns:minmax(12em,21%) minmax(0,1fr) minmax(13em,23%);gap:2vw;align-items:center}
+#historyList .record .row{display:grid;gap:.3em}
+#historyList .record small{margin-left:0}
+#historyList .hint{text-align:right;font-variant-numeric:tabular-nums}
+#historyList .ordinal{font-size:.9rem}
+.workbench{display:grid;grid-template-columns:var(--launch-size,56%) 5px minmax(0,1fr);height:100%;grid-template-rows:minmax(0,1fr);--gap:clamp(12px,1.3vw,26px)}
+.workbench .column{min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#6a91995e transparent;padding:14px var(--gap) 22px;overscroll-behavior:contain}
+.workbench .column:last-child{background:var(--panel)}
+.workbench .column>.line>strong,#plot .line strong,.answer .line strong{font-size:1.12rem;font-weight:500}
+#sheet .workbench select,#sheet .workbench option{background-color:var(--bg)}
+#sheet .workbench option{color:var(--text)}
+#sheet #launch .line{margin-bottom:.35em}
+#sheet #launch #system{line-height:1.8;padding:.7em 1.05em;font-size:1.04em;border-radius:0;border:none;border-left:2px solid #60978d}
+#launch #charCount{margin:.2em 0 .85em}
+#sheet .parameters label{margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-height:39px;font-size:1em}
+#sheet #launch .parameters :is(select,input),#sheet #launch .policy select,#sheet #directory{padding:.3em .45em;margin:0;min-height:2.25em;border:0;border-radius:0;background:transparent;font-size:1em}
+#sheet .parameters :is(select,input){width:58%;text-align:right;text-align-last:right}
+#sheet #launch :is(select,input,#system):focus-visible{outline:1px solid var(--mint);outline-offset:-1px}
+#sheet #launch :is(select,input):hover{background:#75dbce0a;cursor:pointer}
+#launch #preset,#launch .policy select:has([value=initial]:checked){color:var(--mint)}
+#launch #modeHint{margin:.85em 0 .35em}
+#sheet #launch #directory{padding-left:0;border-bottom:1px solid var(--line);margin-bottom:1.1em;cursor:text}
+#launch .policy{display:grid;grid-template-columns:minmax(0,1fr) 8.5em 5em;align-items:center;gap:.6em;padding:.24em 0;border-bottom:1px solid var(--line);min-height:34px}
+#launch .legend{color:var(--muted);min-height:2em}
+#launch .legend span{font-size:.84em}
+#launch .legend span:last-child{text-align:center}
+#sheet #launch .policy select{font-size:.94em}
+#sheet .policy select:has([value=off]:checked){color:var(--muter)}
+#sheet .policy summary{color:var(--text);font-size:1em}
+#sheet .policy summary::marker{font-size:.72em;color:var(--muter)}
+#sheet .policy summary:hover{color:var(--mint)}
+#launch .policy small{font:.88em Consolas,"Microsoft YaHei UI",sans-serif;color:var(--muted);margin-left:1em}
+#launch .policy .help{font-size:.84em;margin:4px 0}
+#sheet .policy .confirm-tool{justify-content:center;cursor:pointer;min-height:2em}
+#sheet .policy .confirm-tool input{accent-color:var(--mint);width:1em;height:1em;cursor:pointer}
+#launch #filePolicy{padding:.95em 0 .45em;color:var(--mint)}
+#launch .policy .confirm-tool:has(:disabled){opacity:.45}
+#runSummary{color:var(--text);font-weight:500;font-size:1.05em}
+#launch .manual{justify-content:start;gap:1em}
+#launch .policy+.help{margin-top:1em}
+#monitor{grid-template-columns:var(--detail-size,46%) 5px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+#monitor .measure{display:flex;justify-content:space-between;gap:.8em;flex-wrap:wrap;grid-column:1/-1;padding:10px var(--gap);border-bottom:1px solid var(--line)}
+#monitor .measure>div{display:flex;gap:.55em;align-items:baseline;white-space:nowrap}
+#monitor .measure small{color:var(--muted);font-size:.81rem}
+#monitor .measure strong{font-size:.97rem;font-weight:500}
+#monitor .measure>div:nth-child(2) strong{color:var(--mint)}
+#monitor .controls:not(:empty){display:flex;flex-wrap:wrap;gap:.35em;margin-bottom:.7em}
+#monitor .controls button{text-align:left;overflow-wrap:anywhere;max-width:100%}
+#monitor .row{flex-wrap:wrap}
+#monitor .tag{color:var(--mint)}
+#monitor .answer{padding:0;background:none;border:none;margin:1.5em 0}
+#monitor .answer .prose{font-size:1em;margin-top:.4em}
+#monitor .stream:empty{display:none}
+#monitor .column>details{border-top:1px solid var(--line);margin:0;padding:.8em 0}
+#monitor .column>details>summary{font-size:.96em}
+#monitor .column>details[open]{border-left:none}
+#monitor .approval{border-radius:0;border:0;border-left:2px solid var(--gold);background:#e6c4940c}
+#monitor .outcome{margin:1em 0;border-top:1px solid var(--line);padding-top:1em}
+#monitor .outcome strong,#monitor .focusTitle strong{color:var(--gold);font-size:1rem}
+#monitor .focusTitle{margin-top:1.3em;border-top:1px solid var(--line);padding-top:1em}
+#monitor .outcome pre,#traceFocus>pre{border-radius:0;border-left:2px solid #558e85;max-height:31vh;overflow:auto}
+#plot{margin-bottom:.85em}
+#plot .round-item{display:grid;width:100%;text-align:left;align-items:center;grid-template-columns:2em minmax(0,36%) 1fr 5em;min-height:36px;gap:.5em;padding:.4em .5em;border-bottom:1px solid var(--line);font-size:.96em}
+#plot .round-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plot .round-item svg{width:100%;min-width:0}
+#plot .round-item b{text-align:right;font-weight:500}
+#plot .round-item small{color:var(--muted)}
+#plot .round-item:hover,#plot [aria-pressed=true]{color:var(--mint);background:#70cbb710}
+#plot .round-item[aria-pressed=true]{box-shadow:inset 2px 0 var(--mint)}
+#plot .cached{color:#6598ac;fill:currentColor}
+#plot .fresh{color:var(--mint);fill:currentColor}
+#plot .time,#plot .output{fill:var(--gold)}
+#plot .input{fill:var(--muted)}
+#plot .viz-toolbar,#commands{font-variant-numeric:tabular-nums}
+#popup:has(#commands){width:clamp(520px,44vw,970px)}
+#matches{overflow:auto;max-height:50vh;margin:1em 0;scrollbar-width:thin}
+#commands button{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:1em;padding:.7em;border-top:1px solid var(--line)}
+#commands button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#commands small{color:var(--muted);white-space:nowrap}
+#commands button[aria-current],#commands button:hover{background:#88e8d710;color:var(--mint)}
+@media(max-width:1350px){
+  #monitor .measure{display:grid;grid-template-columns:repeat(5,auto);row-gap:2px}
+}
+@media(max-width:1100px){
+  #launch .policy details:not([open]) small{display:none}
+  #plot .round-item{grid-template-columns:1.6em minmax(0,40%) 1fr 4.5em}
+  #launch .policy{grid-template-columns:1fr 7.8em 4.6em}
+  .workbench{--gap:12px}
+}
+
+.reading{font-size:1rem;line-height:1.85;overflow-wrap:anywhere}
+.reading code,.reading .ref{font-family:Consolas,"Microsoft YaHei UI",sans-serif;color:var(--mint)}
+.reading mark{background:#e7c66720;color:var(--gold)}
+.reading h4,.reading ul{margin:.45em 0 .8em}
+.reading ul{padding-left:1.35em}
+.reading li::marker{color:var(--muted)}
+.reading li{white-space:pre-wrap}
+#monitor .outcome>details>pre{max-height:40vh;overflow:auto}
+#monitor .outcome .line strong{font-weight:500}
+#sheet #traceFocus>pre{margin:0 0 .9em}
+#monitor .column>details[open]>summary{color:var(--mint)}
+#plot .round-item:focus-visible{outline-offset:-2px}
+#monitor .outcome .line:last-child{margin:1em 0 .65em}
+#sheet #traceFocus .focusTitle{margin:.85em 0 .55em}
+#sheet .workbench .column>.line{gap:.5em}
+#monitor .outcome{margin:.7em 0}
+#sheet .head>div{min-width:0}
+#sheet .head h2{flex-shrink:0}
+#popup .list .item small{display:block}
+#sheet .head .under{white-space:nowrap}
+#popup:has([name=body], [name=patch]){width:min(78vw,max(670px,50vw))}
+#popup .term b{font-size:1rem}
+#popup .term{overflow-wrap:anywhere;flex-wrap:wrap}
+#popup .term span{flex:1;min-width:10em}
+#commands button:focus-visible{outline-offset:-2px}

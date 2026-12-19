@@ -8,7 +8,7 @@ export type Source={run:string,call:string}|{web:true}
 export type Envelope={id:string,from:string,to:string,summary:string,sent:number,due:number,link:string,source:Source}
 export const letterLink=(id:string)=>`../../往来/信件/${id}/正文.md`
 export const batchMinutes=3
-const interval=batchMinutes*60_000
+export const interval=batchMinutes*60_000
 export const nextBatch=(at:number)=>(Math.floor(at/interval)+1)*interval
 const valid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export function letters(root:string,names:()=>string[]){

@@ -52,6 +52,8 @@ pub struct Initial {
     access: Value,
     attached: Option<Value>,
     letter: Option<Incoming>,
+    planned: bool,
+    weave: bool,
 }
 
 fn spirit(name: &str) -> Result<PathBuf> {
@@ -88,6 +90,8 @@ impl Initial {
         let mut access = Value::Null;
         let mut attached = None;
         let mut letter = None;
+        let mut planned = false;
+        let mut weave = false;
         let mut segment = Segment::default();
         let (path, dir, prompt) = if args[0] == "--workbench" {
             let key = &args[1];
@@ -95,7 +99,8 @@ impl Initial {
                 return Err("invalid trial");
             }
             let receive = base.join(format!("收信-{key}"));
-            let path = if receive.is_dir() {
+            let wake = base.join(format!("唤醒-{key}"));
+            let path = if wake.is_dir() { wake } else if receive.is_dir() {
                 receive
             } else {
                 base.join(format!("初念-{key}"))
@@ -104,6 +109,7 @@ impl Initial {
                 &fs::read(path.join("行动.json")).map_err(|_| "missing action")?,
             )
             .map_err(|_| "invalid action")?;
+            weave = spec["weave"] == true;
             access = spec["toolAccess"].clone();
             if spec["pause"]["after"].is_number()
                 && spec["environment"]["attachedAfter"] == spec["pause"]["after"] {
@@ -124,6 +130,14 @@ impl Initial {
                     initial.with_file_name(key)
                 }
                 Some("trial") => path.join("思维/初念"),
+                Some("wake") => {
+                    planned = true;
+                    let title = spec["thought"].as_str().ok_or("missing thought")?;
+                    if title != "初念" && ThreadId::from_string(title).is_err() {
+                        return Err("invalid wake target");
+                    }
+                    spirit(spec["name"].as_str().ok_or("missing spirit")?)?.with_file_name(title)
+                }
                 Some("first") => spirit(spec["name"].as_str().ok_or("missing spirit")?)?,
                 _ => return Err("invalid action mode"),
             };
@@ -184,7 +198,7 @@ impl Initial {
             fs::write(path.join("系统提示词.txt"), &prompt).map_err(|_| "save system")?;
             (path, dir, prompt)
         };
-        if !dir.is_dir() || dir.join("心思.json").exists() != (segment.after > 0 || baseline.is_some() && !variant) {
+        if !dir.is_dir() || (!planned || segment.after > 0) && dir.join("心思.json").exists() != (segment.after > 0 || baseline.is_some() && !variant) {
             return Err("not a fresh thought");
         }
         Ok(Self {
@@ -200,6 +214,8 @@ impl Initial {
             access,
             attached,
             letter,
+            planned,
+            weave,
         })
     }
 
@@ -218,6 +234,9 @@ impl Initial {
         }
         let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, access)
             .map_err(|_| "open thought")?;
+        if self.planned && self.segment.after == 0 {
+            mind.reopen().map_err(|_| "open wake context")?;
+        }
         if let Some(modes) = self.attached {
             mind.attach_project(&modes, vision).map_err(|_| "resume project tools")?;
         }
@@ -235,6 +254,20 @@ impl Initial {
         let segment = &self.segment;
         for n in segment.after + 1..=segment.after + segment.steps {
             if stop.exists() { return Err("stopped before request"); }
+            let mut tick = None;
+            if self.weave && (self.baseline.is_none() || n > 1) {
+                let frame = exchange("heart", json!({"round":n,"thought":mind.path().file_name().unwrap().to_string_lossy()}))
+                    .map_err(|_| "heart boundary failed")?;
+                if let Some(error) = frame["error"].as_str() {
+                    eprintln!("{error}");
+                    return Err("heart unavailable");
+                }
+                tick = frame["tick"].as_u64();
+                mind.refresh_files().map_err(|_| "cannot refresh selected files")?;
+                if frame["active"] == true {
+                    mind.weave(&frame).map_err(|_| "invalid heart materials")?;
+                }
+            }
             if segment.interactive && n > 1 {
                 let inbox = boundary(n, false)?;
                 for entry in inbox.as_array().ok_or("invalid queued input")? {
@@ -254,7 +287,7 @@ impl Initial {
                 return Ok(());
             }
             let since = Instant::now();
-            let request = json!({"at":now(),"thread_id":self.thread,"model":info.slug,"effort":effort,
+            let mut request = json!({"at":now(),"thread_id":self.thread,"model":info.slug,"effort":effort,
                 "timeout_seconds":self.timeout_secs,"stage":"before_core","lite":info.use_responses_lite,"context_window":info.context_window,
                 "modalities":info.input_modalities,"summary":preview.summary,"service_tier":preview.service_tier,
                 "thought":mind.path().file_name().unwrap().to_string_lossy(),
@@ -263,6 +296,7 @@ impl Initial {
                 "parts":action.input().context().parts.iter().map(|(key,p)|
                     json!({"key":key,"source":p.source,"count":p.items.len()})).collect::<Vec<_>>(),
                 "base":input["base"],"input":input["input"]});
+            if let Some(tick) = tick { request["tick"] = json!(tick); }
             if n == 1 && let Some(previous) = &self.baseline {
                 for key in ["model","effort","summary","service_tier","lite","base","keys","input"] {
                     if self.variant && key == "base" { continue; }

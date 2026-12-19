@@ -44,10 +44,10 @@ export function messages(d:Detail,open:boolean){
   }).join('')
 }
 export function inbox(state:State){
-  const rows=state.records.filter(r=>r.messages||r.id===state.active?.id)
+  const rows=state.records.filter(r=>r.messages||state.running.some(l=>l.id===r.id))
   rows.sort((a,b)=>Number(!!(b.questions+b.unread))-Number(!!(a.questions+a.unread)))
-  modal('工作台交互',rows.map(r=>item('openInbox','mail',r.name+' · '+time(r.started),
-    r.questions+' 待答 · '+r.unread+' 未读 · '+r.messages+' 条交互',r.id)).join('')||help('暂无交互。行动运行时可在记录中主动追加文字。'))
+  modal('工作台交互','<div class="list">'+(rows.map(r=>item('openInbox','mail',r.name+' · '+time(r.started),
+    r.questions+' 待答 · '+r.unread+' 未读 · '+r.messages+' 条交互',r.id)).join('')||help('暂无交互。行动运行时可在记录中主动追加文字。'))+'</div>')
 }
 export function interact(op:string,id:string,d:Detail,inspect:(id:string)=>Promise<void>){
   const run=d.summary.id

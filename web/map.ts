@@ -25,7 +25,7 @@ export function worldMap(element:HTMLElement){
   scene.add(chaos.root)
 
   let panel=false,dirty=true,lastPaint=0
-  const pane=()=>panel?document.getElementById('sheet')!.offsetWidth+24:0
+  const pane=()=>panel?document.getElementById('sheet')!.offsetWidth:0
   const emptyDistance=()=>Math.max(21,height()*14/Math.max(1,width()-pane()))
   camera.position.copy(initial).multiplyScalar(emptyDistance())
   controls.enableDamping=true;controls.dampingFactor=.15
@@ -115,5 +115,9 @@ export function worldMap(element:HTMLElement){
     else if(painter)paintFallback(painter)
   }
   requestAnimationFrame(frame)
-  return {all,zoom,panel(open:boolean){if(panel!==open){panel=open;all()}}}
+  let previousWidth=0
+  return {all,zoom,panel(open:boolean){
+    panel=open
+    if(pane()!==previousWidth){previousWidth=pane();all()}
+  }}
 }

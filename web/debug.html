@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#101820">
+<link rel="icon" type="image/svg+xml" href="./sigil.svg">
+<title>调试终端 · 灵域</title>
+</head>
+<body>
+<main id="desk">
+  <header id="mast">
+    <a href="/" title="打开灵域" target="_blank" rel="noopener"><img alt="" src="./sigil.svg">灵域</a>
+    <span>调试终端</span>
+    <button data-do="commands" id="omnibox" aria-label="快速前往"></button>
+    <div id="account"></div>
+  </header>
+  <aside id="side">
+    <div id="corner"></div>
+    <nav id="navigation" aria-label="调试导航"></nav>
+  </aside>
+  <div id="sidebarGrip"></div>
+  <div id="workspace">
+    <div id="tabs" aria-label="打开的工作页"></div>
+    <section id="sheet"></section>
+    <div id="dockGrip"></div>
+    <section id="dock" aria-label="辅助面板"></section>
+  </div>
+  <footer id="statusbar"></footer>
+</main>
+<dialog id="popup" aria-labelledby="popup-title"></dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

@@ -98,8 +98,13 @@ impl Selector {
             .trim();
 
         let mut schema = json!({"type":"object","properties":{
-                "op":{"type":"string","enum":["inspect","set","append","compare","restore","branch","tools"]},
-                "keys":{"type":"array","items":{"type":"string"}}
+                "op":{"type":"string","enum":["inspect","set","append","compare","restore","branch","tools","heart","compose","document","remind"]},
+                "keys":{"type":"array","items":{"type":"string"}},
+                "events":{"type":"string"},"path":{"type":"string"},"target":{"type":"string"},
+                "text":{"type":"string"},"version":{"type":"string"},"revision":{"type":"string"},
+                "refs":{"type":"array","items":{"type":"object","properties":{
+                    "slot":{"type":"string"},"path":{"type":"string"}
+                },"required":["slot","path"],"additionalProperties":false}}
             },"additionalProperties":false});
         schema["properties"]["batch"] = json!({"type":"array","minItems":1,"items":schema});
         DynamicToolFunctionSpec {
@@ -146,6 +151,11 @@ impl Selector {
     }
 
     fn select(&self, call: Call<'_, '_>) -> Result<Effect, String> {
+        if matches!(call.args["op"].as_str(), Some("heart" | "compose" | "document" | "remind")) {
+            let result = call.host.ok_or("missing heart service")?(NAME, call.id, call.args)?;
+            return Ok(if result.get("error").is_some() { Effect::Failed(result) }
+                else { Effect::Append(result, Context::default(), false) });
+        }
         let Call {
             args,
             current,

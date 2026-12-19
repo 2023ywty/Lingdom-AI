@@ -1,0 +1,53 @@
+import type {Entry,Heart,Profile} from '../server/store.ts'
+import {esc,help,json,modal,sep} from './ui'
+import {picture} from './pictures'
+import {icon} from './marks'
+
+export const model=(name?:string)=>name==='gpt-6-luna'?'GPT-6 Luna':name==='gpt-6.2-sol'?'GPT-6.2 Sol':name||'—'
+export const fold=(title:string,body:string)=>`<details><summary>${esc(title)}</summary>${body}</details>`
+export const prose=(s?:string)=>`<p class="prose">${esc(s||'（空）')}</p>`
+export const pre=(s:string)=>'<pre>'+esc(s)+'</pre>'
+export const meta=(t:string)=>'<div class="hint">'+esc(t)+'</div>'
+function message(entry:Entry){
+  if(!entry.content?.length)return meta('无内容项')
+  return entry.content.map(c=>c.type==='input_image'&&c.image_url?picture(c.image_url,'输入图像 · '+(c.detail??'默认')):typeof c.text==='string'?prose(c.text):
+    meta((c.type??'未知内容类型')+(c.detail?' · '+c.detail:''))).join('')
+}
+export function tool(entry:Entry){
+  try{
+    const a=JSON.parse(entry.arguments??'{}')
+    if(entry.name==='send_letter')return '寄信 · '+a.to
+    if(entry.name!=='select_context')return entry.name
+    if(Array.isArray(a.batch))return '构思 · '+a.batch.map(s=>s?.op??'append').join(' → ')
+    return ['构思',a.op??'append',...(a.keys??[])].join(' · ')
+  }catch{return entry.name}
+}
+function callPreview(item:Entry){
+  const raw=item.arguments??''
+  let args
+  try{args=JSON.parse(raw)}catch{return pre(raw)}
+  const summary=args?.command??args?.path??args?.query??(typeof args?.patch==='string'?args.patch.split('\n',2)[1]:undefined)??args?.to??args?.op
+  return typeof summary==='string'?pre(summary)+fold('调用参数',pre(raw)):pre(raw)
+}
+export function entries(items:Entry[],preview=false){
+  return items.map(item=>{
+    switch(item.type){
+      case 'message':return meta(item.role??'message')+message(item)
+      case 'function_call':return `<div class="call">${icon('settings',15)} ${esc(tool(item))}</div>`+(preview?callPreview(item):pre(item.arguments??''))
+      case 'function_call_output':return meta('工具回执')+(typeof item.output==='string'?pre(item.output):Array.isArray(item.output)?message({...item,content:item.output}):json(item.output??null))
+      case 'additional_tools':return fold('developer · 工具声明',json(item))
+      case 'reasoning':return meta('推理项 · 详见原始记录')
+      default:return json(item)
+    }
+  }).join('')
+}
+export function heart(m:Heart){
+  return meta(model(m.model)+' · '+m.effort)+
+    '<h3>系统上下文</h3>'+prose(m.base)+m.parts.map(p=>'<h3>'+esc(p.key)+'</h3>'+meta('来源 · '+p.source)+entries(p.items)).join('')+
+    fold('心思 JSON',json(m))
+}
+export function showMinds(history:Profile['minds']){
+  modal('思维',`<div class="mind-pane">${history.map(m=>`<h3>${esc(m.title)} · ${m.thoughts.length} 次思考</h3>
+    ${m.heart?fold('当前心思',heart(m.heart)):help('还没有保存心思')}
+    ${m.thoughts.map((t,i)=>fold('思考 '+(i+1),entries(t.items)+fold('原始输出',json(t)))).join('')}`).join(sep)||help('没有思维记录')}</div>`)
+}

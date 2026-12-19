@@ -1,8 +1,9 @@
+import {reading} from './reading'
 import type {State} from '../server/store.ts'
 import type {Envelope} from '../server/letters.ts'
 import {act,letter} from './client'
 import {blank,btn,esc,help,modal,notify,opt,sep,time} from './ui'
-import {model,pre,prose,status} from './records'
+import {fold,model,pre,prose,status} from './records'
 import {icon} from './marks'
 
 const label=(p:State['receiveModel'])=>model(p.model)+' · '+p.effort
@@ -37,7 +38,7 @@ export async function openLetter(s:State,id:string){
   const e=await letter(id)
   modal('信件',`<div class="editor"><div class="line"><strong>${esc(e.from)} → ${esc(e.to)}</strong><small>${time(e.sent)}</small></div>`+
     prose(e.summary)+`<div id="mail-trace" data-letter="${esc(id)}"></div>`+sep+
-    '<h3>正文 · Markdown</h3>'+pre(e.body)+help(e.link)+'</div>')
+    reading(e.body)+fold('Markdown 原文',pre(e.body))+help(e.link)+'</div>')
   refreshLetter(s)
 }
 export function compose(s:State,name:string,done:()=>Promise<void>){

@@ -126,6 +126,55 @@ impl Thinking {
             menu,
         })
     }
+    // A new action starts with its own tools. The previous heart remains the last
+    // request's evidence until the next request is ready.
+    pub fn reopen(&mut self) -> Result<(), String> {
+        self.current = self.menu.opening()?;
+        Ok(())
+    }
+
+    pub fn refresh_files(&mut self) -> Result<(), String> {
+        let mut ctx = self.current.context().clone();
+        let base = self.path().parent().and_then(Path::parent).ok_or("missing spirit")?;
+        for (key, part) in &mut ctx.parts {
+            if key == "原点.md" || (key.starts_with("../../往来/信件/") && key.ends_with("/正文.md")
+                && key.split('/').nth(4).is_some_and(|id| ThreadId::from_string(id).is_ok())
+                && key.split('/').count() == 6) {
+                let text = fs::read_to_string(base.join(key)).map_err(|e| e.to_string())?;
+                *part = Part::text(key, "user", text);
+            }
+        }
+        self.current = ctx.snapshot();
+        Ok(())
+    }
+
+    pub fn weave(&mut self, frame: &Value) -> Result<(), String> {
+        let rows = frame["rows"].as_array().ok_or("missing heart materials")?;
+        let mut ctx = Context::default();
+        let current = self.current.context();
+        let mut tail = Context::default();
+        for (key, part) in &current.parts {
+            if key == "tool" || key.starts_with("tool/") {
+                ctx.parts.insert(key.clone(), part.clone());
+            } else if !key.starts_with("心中/") && !(key == "origin-link" && frame["planned"] == true && !rows.is_empty()) {
+                tail.parts.insert(key.clone(), part.clone());
+            }
+        }
+        for (i, row) in rows.iter().enumerate() {
+            let slot = row["slot"].as_str().ok_or("missing slot")?;
+            let path = row["path"].as_str().ok_or("missing path")?;
+            let text = row["text"].as_str().ok_or("missing source text")?;
+            ctx.parts.insert(format!("心中/{slot}/{i}/{path}"), Part::text(path, "user", text));
+        }
+        if rows.is_empty() && tail.parts.is_empty() {
+            ctx.parts.extend(self.menu.initial()?.context().parts.iter()
+                .filter(|(key,_)| key.as_str() == "origin-link").map(|(k,v)| (k.clone(),v.clone())));
+        }
+        ctx.parts.extend(tail.parts);
+        self.current = ctx.snapshot();
+        Ok(())
+    }
+
     pub fn attach_images(&mut self, images: Vec<Value>) -> Result<(), String> {
         use codex_protocol::models::{ContentItem, ResponseInputItem};
         let opening = !self.archive.0.join("心思.json").try_exists().map_err(|e| e.to_string())?;

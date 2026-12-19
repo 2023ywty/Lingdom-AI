@@ -1,3 +1,5 @@
+import {cadence} from './cadence.ts'
+import type {HeartInput} from './heart.ts'
 import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
 import {presets} from './store.ts'
@@ -25,8 +27,10 @@ export type TerminalCommand={op:'terminal',id?:string,directory?:string,args:Ter
 export type SearchCommand={op:'web_search',model?:string,session?:string,args:SearchArgs}
 export type HttpCommand={op:'http_request',args:HttpArgs}
 export type EnvironmentCommand={op:'environment',args:Parameters<Store['environmentFor']>[0]}&Parameters<Store['environmentFor']>[2]
-export type Command=EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type HeartCommand={op:'select_context',name:string,thought:string,args:HeartInput}
+export type Command=HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
+  | {op:'experiment',name:string,thought:string,on:boolean}
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
   | {op:'pause',id:string}
@@ -49,7 +53,10 @@ function launch(core:string,args:string[]){
   return spawn(join(core,binary),args,{cwd:core,windowsHide:true,stdio:['pipe','pipe','pipe']})
 }
 export function actions(store:Store,core:string,workerFactory=launch,now=Date.now){
-  let job:{live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}|undefined
+  type Job={live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}
+  const jobs=new Map<string,Job>()
+  const running=()=>Array.from(jobs.values(),j=>j.live)
+  const {tick,occupied,gate,cancel}=cadence(store,now,running,start)
   let timer:NodeJS.Timeout|undefined,closing=false
   const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
@@ -57,11 +64,11 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   }
   // The envelope is also the durable queue entry. A started action is never billed a second time.
   function drain(){
-    if(job||closing)return
+    if(closing)return
     try{
       for(const letter of store.pending()){
         if(letter.due>now())continue
-        try{return start(store.receive(letter))}
+        try{start(store.receive(letter))}
         catch(error){console.error('无法启动收信',letter.id,error)}
       }
     }catch(error){console.error('无法读取待收信件',error)}
@@ -73,11 +80,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     timer=setTimeout(schedule,nextBatch(at)-at)
     timer.unref()
     drain()
+    try{tick(at)}catch(e){console.error('刻度处理失败',e)}
   }
-  function start(input:Model & {id:string,name:string,mode:Mode,after?:number}){
+  function start(input:Model & {id:string,name:string,mode:Mode,after?:number,thought?:string}){
     const {id,name,mode}=input
     let pause:Pause|undefined
-    const live:Live={id,name,mode,next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
+    const live:Live={id,name,mode,thought:input.thought??(mode==='letter'?id:'初念'),next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
     let worker:ReturnType<typeof launch>
     try{worker=workerFactory(core,['--workbench',id,input.model,input.effort])}
     catch(e){
@@ -86,7 +94,9 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     }
     let deadline:NodeJS.Timeout|undefined,forced=false
     let error='',status:Status='done'
-    const tools=execution(store,live,clock,send,ack=>worker.stdin.write(JSON.stringify(ack)+'\n'),()=>job?.stop())
+    const answer=(ack:unknown)=>worker.stdin.write(JSON.stringify(ack)+'\n')
+    const tools=execution(store,live,clock,send,answer,()=>jobs.get(id)?.stop())
+    const prepareHeart=gate(live,answer)
     const lines=createInterface({input:worker.stdout})
     lines.on('line',line=>{
       if(line.startsWith('request=')){live.round=Number(line.slice(8));live.text=''}
@@ -103,7 +113,17 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
           worker.stdin.write('{}\n')
         }
       }
-      if(line.startsWith('tool='))tools.request(line.slice(5))
+      if(line.startsWith('heart='))prepareHeart(line.slice(6))
+      if(line.startsWith('tool=')){
+        const raw=line.slice(5)
+        let req
+        try{req=JSON.parse(raw)}catch{ /* execution reports malformed input */ }
+        if(req?.tool==='select_context'){
+          const {tool,call,args}=req
+          try{answer({tool,call,result:store.compose(live,args,now())})}
+          catch(e){answer({tool,call,result:{error:String(e)}})}
+        }else tools.request(raw)
+      }
       if(line.startsWith('paused=')){
         try{pause=JSON.parse(line.slice(7));status='paused'}catch{status='failed';error='无法读取暂停点'}
       }
@@ -121,20 +141,22 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       try{
         store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced,pause)
       }catch(e){console.error('无法更新行动状态',id,e)}
-      job=undefined
+      cancel(id)
+      jobs.delete(id)
       resolve()
       drain()
     }))
-    job={live,done,tools,stop(){
+    jobs.set(id,{live,done,tools,stop(){
       if(live.stopping)return
       live.stopping=true
       const terminate=()=>{forced=worker.kill()}
       try{
         store.requestStop(live)
         tools.cancel()
+        if(cancel(id))answer({error:'已停止'})
         deadline=setTimeout(terminate,2000)
       }catch(e){console.error('停止记录写入失败',e);terminate()}
-    }}
+    }})
     return id
   }
   const lifetime=new AbortController()
@@ -151,6 +173,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:HeartCommand):ReturnType<ReturnType<Store['space']>['apply']>
   function act(input:EnvironmentCommand,signal?:AbortSignal):ReturnType<Store['environmentFor']>
   function act(input:HttpCommand,signal?:AbortSignal):ReturnType<Store['http']['execute']>
   function act(input:SearchCommand,signal?:AbortSignal):ReturnType<Store['search']['execute']>
@@ -164,7 +187,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     if(closing)throw Error('服务正在退出')
     const abort=signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal
     abort.throwIfAborted()
+    const job='id' in input&&input.id?jobs.get(input.id):undefined
     switch(input.op){
+      case 'select_context':return store.space(input.name,input.thought).apply(input.args,now())
+      case 'experiment':
+        if(occupied(input.name,input.thought))throw Error('请在思维空闲时切换时序')
+        return store.configureHeart(input.name,input.thought,input.on)
       case 'environment':return store.environmentFor(input.args,abort,input)
       case 'http_request':return store.http.execute(input.args,abort)
       case 'web_search':{
@@ -184,7 +212,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'write_file':return writeText(project(input.directory),input.args)
       case 'create':return store.create(input.name,input.fields)
       case 'edit':
-        if(job?.live.name===input.name)throw Error('运行期间暂不能改写此灵的原点')
+        if(running().some(l=>l.name===input.name))throw Error('运行期间暂不能改写此灵的原点')
         store.edit(input.name,input.previous,input.origin)
         return input.name
       case 'system':store.saveSystem(input.scene,input.previous,input.text);return input.scene
@@ -192,7 +220,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'variant':
       case 'retry':
       case 'run':
-        if(job)throw Error('已有思维在运行')
+        if(input.op==='run'&&input.mode==='first'?occupied(input.name,'初念'):input.op!=='resume'&&running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
         if(workerFactory===launch&&!existsSync(join(core,binary)))throw Error('找不到 Core 调用程序，请重新启动灵域')
         if(input.op==='resume')return start(store.resume(input.id,input.after,input.steps,input.text))
         if(input.op==='variant')return start(store.variant(input.id,input.system))
@@ -201,7 +229,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(input.images!==undefined){
           return attachments(input.images,abort).then(images=>{
             abort.throwIfAborted()
-            if(job)throw Error('已有思维在运行')
+            if(input.mode==='first'?occupied(input.name,'初念'):running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
             return start({...run,after:0,id:store.prepare(run,undefined,images)})
           })
         }
@@ -235,12 +263,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       default:throw Error('未知操作')
     }
   }
-  return {act,schedule,active:()=>job?.live,async close(){
+  return {act,schedule,running,active:(id?:string)=>id?jobs.get(id)?.live:running()[0],async close(){
     closing=true
     lifetime.abort()
     store.timer.close()
     clearTimeout(timer)
-    job?.stop()
-    await Promise.all([job?.done,store.terminal.close(),store.search.drain(),store.http.drain()])
+    for(const job of jobs.values())job.stop()
+    await Promise.all([...Array.from(jobs.values(),j=>j.done),store.terminal.close(),store.search.drain(),store.http.drain()])
   }}
 }
