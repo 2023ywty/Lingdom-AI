@@ -1,4 +1,5 @@
 import './style.css'
+import {openHttp} from './http'
 import {openSearch} from './search'
 import {openPatch} from './patch'
 import {bindPictures} from './pictures'
@@ -30,11 +31,11 @@ function draft(){
   return current
 }
 function header(){
-  const nav=(op:Page|'terminal'|'web_search',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
+  const nav=(op:Page|'terminal'|'web_search'|'http_request',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
-  el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))+nav('web_search','搜索','search')+nav('terminal',state.terminalCount?'终端 '+state.terminalCount:'终端','terminal')
+  el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))+nav('web_search','搜索','search')+nav('http_request','通信','network')+nav('terminal',state.terminalCount?'终端 '+state.terminalCount:'终端','terminal')
   const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.searching?'搜索中':live?.watch?'监听中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
+  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.communicating?'通信中':live?.searching?'搜索中':live?.watch?'监听中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
     <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
 }
@@ -185,6 +186,7 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'http_request':return openHttp(id)
     case 'web_search':return openSearch([...new Set(state.presets.map(p=>p.model))])
     case 'terminal':return (await import('./terminal')).openTerminal(page==='launch'?draft().directory:undefined)
     case 'patch':return openPatch(draft().directory!)
@@ -291,7 +293,7 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      const toolAccess={web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
+      const toolAccess={http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
       delete toolAccess.apply_patch;delete toolAccess.view_image
       if(!r.project){delete toolAccess.files;delete toolAccess.write_file}
       drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})

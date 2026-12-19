@@ -1,3 +1,4 @@
+import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
 import type {TerminalArgs} from './terminal.ts'
 import {planPatch,commitPatch,type PatchArgs,type Plan} from './patch.ts'
@@ -10,7 +11,7 @@ import {clockWait,duration} from './clock.ts'
 import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'web_search',args:SearchArgs}|{tool:'terminal',args:TerminalArgs}|{tool:'view_image',args:ImageArgs}|{tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'http_request',args:HttpArgs}|{tool:'web_search',args:SearchArgs}|{tool:'terminal',args:TerminalArgs}|{tool:'view_image',args:ImageArgs}|{tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
@@ -99,6 +100,11 @@ export function execution(store:Store,live:Live,clock:()=>string,
           finally{delete live.watch}
         },expires)
       }
+      if(tool==='http_request')return runTask(async({signal})=>{
+        live.communicating=true
+        try{return await store.http.execute(args,signal,{run:live.id,round:live.round,call})}
+        finally{delete live.communicating}
+      },expires)
       if(tool==='web_search')return runTask(async({signal})=>{
         live.searching=true
         try{return await store.search.execute(args,grant.model,signal,grant.thread??live.id,

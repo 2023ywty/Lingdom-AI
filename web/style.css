@@ -215,6 +215,17 @@ svg{flex-shrink:0;vertical-align:middle}
 #console #stdin{min-width:80px;flex:1}
 #console .help{margin-top:12px}
 
+#popup:has(#httpPanel){width:min(1100px,94vw)}
+#httpPanel{display:grid;grid-template-columns:355px minmax(0,1fr);gap:24px}
+#httpPanel .line{align-items:flex-start}
+#httpPanel .line label:first-child{width:93px}
+.http-options{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:10px}
+#httpPanel>div:first-child{max-height:calc(90vh - 166px);overflow:auto;scrollbar-width:thin;padding-right:5px}
+#httpPanel .line label:last-child{flex:1;min-width:0}
+#httpPanel>div{min-width:0}
+#httpResult{margin-top:14px;max-height:58vh;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin}
+.http-reply{margin:14px 0}
+.http-reply pre{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #popup:has(#searchPanel){width:min(990px,94vw)}
 #searchPanel{display:grid;grid-template-columns:295px minmax(0,1fr);gap:24px}
 #searchPanel #filters{display:grid;grid-template-columns:2fr 1fr;gap:10px}

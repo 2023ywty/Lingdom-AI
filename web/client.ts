@@ -1,6 +1,6 @@
 import type {Envelope} from '../server/letters.ts'
 import type {Preview} from '../server/patch.ts'
-import type {Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand} from '../server/actions.ts'
+import type {Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
 
 const storageKey='lingyu.core.access'
@@ -28,7 +28,10 @@ export const sync=()=>request<State>('state')
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand>)=>request<string>('action',action)
+export const communicate=(args:HttpCommand['args'],signal?:AbortSignal)=>request<import('../server/http.ts').Receipt>('action',{op:'http_request',args},access,signal)
+export const httpHistory=()=>request<ReturnType<Store['http']['recent']>>('http')
+export const httpRecord=(key:string)=>request<ReturnType<Store['http']['read']>>('http?id='+encodeURIComponent(key))
 export const searchAction=(action:SearchCommand,signal:AbortSignal)=>request<import('../server/search.ts').SearchRecord>('action',action,access,signal)
 export const searches=()=>request<ReturnType<Store['search']['recent']>>('search')
 export const searchRecord=(id:string)=>request<import('../server/search.ts').SearchRecord>('search?id='+encodeURIComponent(id))

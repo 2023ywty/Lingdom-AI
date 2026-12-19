@@ -32,6 +32,7 @@
 | `select_context` | 初念 → 构思 · 工具说明 | [构思操作表](../.agents/skills/select-context/SKILL.md)由工具声明和网页共用。可选材料由本次思维提供，见[选取上下文](../engine/选取上下文.md) |
 | `clock_now` | 初念 → 本次工具设置 → 读取服务器时间 | 读取当前服务器的 UTC 时间，网页手动读取不调用模型 |
 | `files` | 初念 → 工作目录 → 查看、搜索与监听 | [定位、枚举、读取、搜索、监听](../engine/files.rs)使用工作目录内的相对路径 |
+| `http_request` | 顶栏 → 通信，初念 → 本次工具设置 | [HTTP 与 HTTPS](../engine/http_request.rs)，初念、试跑和自动收信默认按需加载 |
 | `web_search` | 顶栏 → 搜索，初念 → 本次工具设置 | [独立网络搜索](../engine/web_search.rs)，初念、试跑和自动收信默认按需加载 |
 | `terminal` | 顶栏 → 终端，初念 → 本机终端 | [命令与进程](../engine/terminal.rs)使用当前 Windows 用户权限。默认起始加载，包括自动收信 |
 | `view_image` | 初念 → 工作目录 → 操作文件 → 查看图片 | [图像回执](../engine/view_image.rs)与文件读取共用加载和确认设置 |
@@ -50,6 +51,22 @@
 需要模型在行动中提问时，把「请求输入」设为起始加载或按需加载。提交的文字会进入工具回执和后续模型请求，保留在本机行动记录中。跳过会返回一条错误回执，模型仍可继续。要结束行动请点「停止」。等待与工具确认共用本段的 90 秒时限。刷新后可找回问题，尚未提交的文字不落盘。
 
 接口使用 `"toolAccess":{"request_input":"initial"}`。当 `active.pending.question` 有值时，向同一入口提交 `{"op":"input","id":"当前行动编号","token":"本次输入标识","text":"答复原文"}`，跳过时传 `"text":null`。若同时要求执行前确认，先用 `decide` 允许本次提问，再读取新标识答复。服务会拒绝旧标识、空白答复以及跨行动输入。
+
+### 网络通信
+
+顶栏「通信」填写 HTTP 或 HTTPS 地址和方法，每行一个请求头（如 `Content-Type: application/json`）。提交 JSON 时把 JSON 原文写在正文中。可以直接访问公网、本机和局域网。网页与模型使用同一个[执行器](http.ts)。**请求和响应含凭据明文保存到数据目录的 `网络通信`，模型的请求参数和返回段也会进入行动记录。** 不继承浏览器 Cookie、灵域鉴权或 Codex 凭据。关闭弹窗取消本机等待，不能撤销已经发出的操作。
+
+初念、独立试跑、自动收信默认按需加载，无须逐次确认。模型通过构思 `{"op":"tools","keys":["http_request"]}` 加载，下一次推理可调用。初念页面可改为起始加载、关闭或勾选逐次确认。旧行动原样续发不自动添加此工具。网络搜索单独使用订阅，直接 HTTP 不需要模型推理，目标服务可能收费。
+
+网页和自动化向 `POST /api/action` 发送下列对象，模型只提供 `args`。发送会真实访问目标，按编号读取只读本地，二者不能混用。
+
+```json
+{"op":"http_request","args":{"url":"http://127.0.0.1:18768/health","limit":12}}
+```
+
+- 请求可选 `method`（默认 GET）、`headers`（如 `[{"name":"Accept","value":"application/json"}]`）、`body`（文本）、`bodyEncoding`（utf8 或标准 base64）、`timeoutMs`（默认 45000，最大 90000）。网页接口整体上限 1 MiB。传输层负责 Host、连接和长度，不接受重复头、CONNECT、协议升级或 URL 内嵌账号。默认请求无压缩正文，收到压缩数据时可选 Base64 读取原字节。
+- 读取用 `{"key":"上次返回的编号","offset":12}`，实际偏移用上一段的 `next`，缺省从头读。两种操作都支持 `limit`（每段 4 至 262144 字节，默认 16384）和 `encoding`（auto、utf8、base64）。自动模式遇到非 UTF-8 或空字节返回 Base64。网页可选历史、读下一段或重读首段。历史只展示原记录，不将旧凭据填进新请求。
+- 不自动跟随重定向或重发。HTTP 4xx、5xx 也有响应，核对 `status` 和正文。取消、超时或传输失败另有 `error`，可能只收到部分字节。每次实际请求按编号保留 `.jsonl` 事件和 `.bin` 响应正文，分段长度不限制落盘大小。
 
 ### 网络搜索
 
@@ -247,6 +264,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | HTTP | 作用 | 网页 |
 |---|---|---|
 | GET /health | 服务标识 | 启动检查 |
+| GET /api/http?id=通信编号 | 请求、来源、时间与响应头。省略 id 返回最近 24 次摘要。正文用 `http_request` 按编号读 | 通信 → 历史 |
 | GET /api/search?id=搜索编号 | 单次完整搜索记录。省略 id 返回最近 24 次摘要 | 搜索 → 历史 |
 | GET /api/state | 灵、信封、收信设置、记录摘要、运行状态、试用计时、模型组合与构思说明 | 页面同步 |
 | GET /api/spirit?id=名字 | 灵的原点、意象和本体思维 | 原点 |
@@ -272,6 +290,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | `retry` | id 中断的试跑编号 | 重试第 N 次推理 | 新行动编号 |
 | `variant` | id 来源试跑编号、system 本次系统文字 | 同线程对照 | 新行动编号 |
 | `files` | directory、args | 操作文件 → 定位、枚举、读取、搜索、监听 | 对应操作结果 |
+| `http_request` | args 传 url 发请求，传 key 只读本地 | 顶栏 → 通信 | 状态、时间、响应头、正文、偏移和下一段位置或错误 |
 | `web_search` | args 搜索指令，可选 model、session | 顶栏 → 搜索 | 搜索编号、请求、返回正文、来源、时间或错误 |
 | `terminal` | args.op 及下文终端参数，启动时可选 directory | 顶栏 → 终端 | 进程列表或进程编号、输出、状态、分页与退出码 |
 | `view_image` | directory、args.path、可选 args.detail | 操作文件 → 查看图片 | 编码后的图像数据、原始与输出尺寸、格式和字节数 |

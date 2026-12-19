@@ -14,5 +14,6 @@ mod patch;
 mod view_image;
 mod terminal;
 mod web_search;
+mod http_request;
 mod input;
 mod dispatch;

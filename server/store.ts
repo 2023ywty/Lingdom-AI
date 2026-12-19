@@ -1,3 +1,4 @@
+import {communications} from './http.ts'
 import {searches,type SearchTransport} from './search.ts'
 import {terminals} from './terminal.ts'
 import type {Attachment} from './images.ts'
@@ -34,7 +35,7 @@ export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search'] as const
+export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
@@ -45,7 +46,7 @@ function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):
   if(!workspace&&(files!=='off'||write_file!=='off'))throw Error('请先填写工作目录')
   if(input.apply_patch!==undefined&&input.apply_patch!==write_file)throw Error('补丁与写入共用加载设置')
   if(input.view_image!==undefined&&input.view_image!==files)throw Error('看图与读取共用加载设置')
-  return {web_search:input.web_search??'deferred',terminal:input.terminal??'initial',files,view_image:files,write_file,apply_patch:write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  return {http_request:input.http_request??'deferred',web_search:input.web_search??'deferred',terminal:input.terminal??'initial',files,view_image:files,write_file,apply_patch:write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
 export type Approval={preview?:Preview,wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
@@ -58,7 +59,7 @@ export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostToo
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
 type Spec = Model & {project?:Project,steps?:number,segments?:Segment[],pause?:Pause,seal?:string,confirmTools?:HostTool[],toolAccess?:ToolAccess,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
-export type Live = {searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
+export type Live = {communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
@@ -108,6 +109,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const origin=(name:string)=>read(join(spirit(name),'原点.md'))
   const mail=letters(root,names)
   const timer=workbenchClock(),terminal=terminals(root)
+  const http=communications(root)
   const search=searches(root,searchTransport)
   const contexts=join(root,'系统上下文')
   function systemFor(scene:Scene){
@@ -410,7 +412,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const thread=measurements[0]?.thread
     if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
     const {model,effort,name,timeout}=r
-    const run={model,effort,name,timeout,steps:r.steps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{web_search:'off' as const,terminal:'off' as const,...r.toolAccess},system,mode:'trial' as const,origin}
+    const run={model,effort,name,timeout,steps:r.steps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess},system,mode:'trial' as const,origin}
     return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread},images)}
   }
   function retry(id:string){
@@ -420,12 +422,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
-    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{web_search:'off' as const,terminal:'off' as const,...r.toolAccess}},retry,images)}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}},retry,images)}
   }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
-       ((tool==='terminal'||tool==='web_search')&&!spec.toolAccess?.[tool])||
+       ((tool==='terminal'||tool==='web_search'||tool==='http_request')&&!spec.toolAccess?.[tool])||
        ((tool==='request_input'||tool==='clock_wait')&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        ((permission(tool)==='files'||permission(tool)==='write_file')&&(!spec.project||spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
@@ -434,7 +436,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const confirm=spec.confirmTools?.includes(permission(tool))
     return {thread:request.thread_id,model:spec.model,workspace:spec.project,confirm:!!confirm,expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

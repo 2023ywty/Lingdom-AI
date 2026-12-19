@@ -1,3 +1,4 @@
+import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
 import {presets} from './store.ts'
 import type {TerminalArgs} from './terminal.ts'
@@ -22,7 +23,8 @@ type RunCommand={op:'run',system?:string}&Omit<Run,'system'>
 type ImageRun=RunCommand&{images:Upload[]}
 export type TerminalCommand={op:'terminal',directory?:string,args:TerminalArgs}
 export type SearchCommand={op:'web_search',model?:string,session?:string,args:SearchArgs}
-export type Command=SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type HttpCommand={op:'http_request',args:HttpArgs}
+export type Command=HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
@@ -132,6 +134,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:HttpCommand,signal?:AbortSignal):ReturnType<Store['http']['execute']>
   function act(input:SearchCommand,signal?:AbortSignal):ReturnType<Store['search']['execute']>
   function act(input:TerminalCommand,signal?:AbortSignal):ReturnType<Store['terminal']['execute']>
   function act(input:ImageCommand,signal?:AbortSignal):ReturnType<typeof viewImage>
@@ -142,6 +145,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   function act(input:Command,signal?:AbortSignal){
     // Direct workbench calls use the same project and file handlers as Core.
     switch(input.op){
+      case 'http_request':return store.http.execute(input.args,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
       case 'web_search':{
         const model=input.model??presets[0].model
         if(!presets.some(p=>p.model===model))throw Error('请检查搜索使用的模型')

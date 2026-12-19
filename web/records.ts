@@ -1,5 +1,7 @@
 import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../server/store.ts'
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
+import {httpView} from './http'
+import type {Receipt} from '../server/http.ts'
 import {searchView} from './search'
 import type {SearchRecord} from '../server/search.ts'
 import {picture} from './pictures'
@@ -98,6 +100,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
       const matches=events.filter(e=>e[1]===id)
       const reject=matches.find(e=>e[0]==='tool_rejected'),end=matches.find(e=>e[0]==='tool_end')
       const result=end?.[4] as {results?:{ok:boolean}[]}|undefined
+      const http=call.name==='http_request'?end?.[4] as Receipt|undefined:undefined
       const search=call.name==='web_search'?end?.[4] as SearchRecord|undefined:undefined
       const preview=matches.find(e=>e[0]==='patch')?.[4] as Preview|undefined
       const partial=call.name==='select_context'&&Array.isArray(result?.results)&&result.results.some(s=>s?.ok)
@@ -113,7 +116,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
         next?'下一次输入无独立回执':'尚无下一次请求'
       return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+meta('模型已请求 · '+(end?'已记录处理结果 · ':'')+delivery)+
         (preview?fold(end?.[3]?'已应用的差异':'预览差异 · 未确认应用',differences(preview)):'')+
-        (reject?meta(String(reject[2])):search?.key?searchView(search):end?.[4]!=null?json(end[4]):'')
+        (reject?meta(String(reject[2])):http?.key?httpView(http)+btn('http_request','查看通信记录','under','network',http.key):search?.key?searchView(search):end?.[4]!=null?json(end[4]):'')
     }).join(''):meta(calls?'模型没有请求工具':'尚无完整模型回执')))
 }
 function incomplete(events:unknown[]=[],fallback=''){
@@ -243,6 +246,7 @@ export function report(d:Detail,live?:Live){
     ${d.images?.length?fold('本次附图 · '+d.images.length,d.images.map((x,i)=>picture(x.url,'图像/'+(i+1)+' · '+(x.send?'随首轮发送':'仅供构思选取')+' · '+x.detail+' · '+x.width+' × '+x.height)).join('')):''}
     ${r.project?help('工作目录 · '+r.project.directory):''}
     ${d.projectMissing?help('原工作目录不可用或已被替换。历史记录仍可查阅，续发、重试和对照需要原目录。'):''}
+    ${live?.communicating?help('正在等待 HTTP 响应'):''}
     ${live?.searching?help('正在等待网络搜索回执'):''}
     ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}
     ${live?.pausing?help('已请求本轮后暂停。当前工具仍会执行，若模型直接给出最终回答则结束。'):''}
