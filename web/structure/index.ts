@@ -114,6 +114,7 @@ function show(){
   if(open){
     el('shelf').innerHTML='<nav>'+tabs.map(p=>'<div class="tab '+(p===selected?'active':split&&p===left?'pinned':'')+'"><button data-open="'+esc(p)+'" title="'+esc(p)+'">'+esc(tabName(p))+'</button><button data-close="'+esc(p)+'" aria-label="关闭 '+esc(tabName(p))+'">'+icon('close',13)+'</button></div>').join('')+'</nav>'+
       '<button data-cmd="split" title="'+(split?'合为一栏':'并排阅读')+'" aria-pressed="'+split+'" '+(tabs.length<2?'disabled':'')+'>'+icon('split',16)+(split?'单栏':'并排')+'</button>'
+    sortable(el('shelf').querySelector('nav')!)
     el('shelf').querySelector('.active')?.scrollIntoView({inline:'nearest',block:'nearest'})
     pages.innerHTML='<section id="firstPage"></section>'+(split?'<section id="secondPage"></section>':'')
     void page(left,'firstPage')
@@ -121,6 +122,44 @@ function show(){
   }
   else {pages.replaceChildren();el('shelf').replaceChildren()}
   mark()
+}
+function sortable(nav:HTMLElement){
+  const nodes=Array.from(nav.querySelectorAll<HTMLElement>('.tab'))
+  let moving:HTMLElement|undefined
+  const clear=()=>nodes.forEach(n=>n.classList.remove('before','after'))
+  for(const node of nodes){
+    const handle=node.querySelector<HTMLButtonElement>('[data-open]')!
+    handle.draggable=true
+    handle.ondragstart=e=>{
+      moving=node
+      e.dataTransfer!.effectAllowed='move'
+      node.classList.add('moving')
+    }
+    handle.ondragend=()=>{clear();node.classList.remove('moving');moving=undefined}
+  }
+  nav.ondragover=e=>{
+    if(!moving)return
+    e.preventDefault()
+    e.dataTransfer!.dropEffect='move'
+    const box=nav.getBoundingClientRect()
+    if(e.clientX<box.left+24)nav.scrollLeft-=14
+    else if(e.clientX>box.right-24)nav.scrollLeft+=14
+    clear()
+    const target=(e.target as Element).closest<HTMLElement>('.tab')
+    if(!target||target===moving)return
+    const rect=target.getBoundingClientRect()
+    target.classList.add(e.clientX<rect.left+rect.width/2?'before':'after')
+  }
+  nav.ondragleave=e=>{if(!nav.contains(e.relatedTarget as Node|null))clear()}
+  nav.ondrop=e=>{
+    if(!moving)return
+    e.preventDefault()
+    const target=nav.querySelector('.before,.after')
+    if(!target)return
+    nav.insertBefore(moving,target.classList.contains('before')?target:target.nextSibling)
+    tabs.splice(0,tabs.length,...Array.from(nav.querySelectorAll<HTMLElement>('[data-open]'),b=>b.dataset.open!))
+    clear()
+  }
 }
 function select(p:string){
   if(!p.startsWith('@')&&!m.byPath.has(p))return

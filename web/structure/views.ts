@@ -19,7 +19,7 @@ export function tree(m:Model,closed:Set<string>){
       const expand=folder&&!closed.has(p)
       const label=virtual?'尚未生成':dir?(count?count+' 项':'空目录'):p.endsWith('.json')?'JSON':'Markdown'
       return '<div class="branch'+(virtual?' future':'')+'" style="--level:'+depth+'">'+
-        (folder?'<button data-fold="'+esc(p)+'" aria-expanded="'+expand+'" title="展开或折叠">'+icon(expand?'down':'chevron',15)+'</button>':'<i></i>')+
+        (folder?'<button data-fold="'+esc(p)+'" aria-expanded="'+expand+'" title="展开或折叠">'+icon(expand?'down':'chevron',19)+'</button>':'<i></i>')+
         '<button'+attr(p)+' title="'+esc(p)+'">'+icon(dir?'folder':'paper',17)+'<span>'+esc(base(p))+'</span><small>'+esc(m.meaning(p))+'</small><em>'+label+'</em></button></div>'+
         (expand?rows(p,depth+1):'')
     }).join('')
