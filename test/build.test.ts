@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {runtime} from '../server/entry.ts'
 import {webReady} from '../server/build.ts'
 
-test('启动器检查双网页入口、样式和延迟加载的地图资源',()=>{
+test('启动器检查三个网页入口、样式和延迟加载的地图资源',()=>{
   mkdirSync(runtime,{recursive:true})
   using fixture=mkdtempDisposableSync(join(runtime,'build-'))
   const dist=fixture.path
@@ -13,7 +13,7 @@ test('启动器检查双网页入口、样式和延迟加载的地图资源',()=
   mkdirSync(join(dist,'.vite'))
   write('index.html')
   assert.equal(webReady(dist),false)
-  write('.vite/manifest.json',JSON.stringify({'index.html':{file:'index.js',css:['main.css']},'debug.html':{file:'debug.js'},map:{file:'map.js'}}))
+  write('.vite/manifest.json',JSON.stringify({'index.html':{file:'index.js',css:['main.css']},'debug.html':{file:'debug.js'},'structure.html':{file:'structure.js'},map:{file:'map.js'}}))
   write('index.js')
   write('main.css')
   assert.equal(webReady(dist),false)
@@ -21,6 +21,9 @@ test('启动器检查双网页入口、样式和延迟加载的地图资源',()=
   write('debug.js')
   assert.equal(webReady(dist),false)
   write('debug.html')
+  assert.equal(webReady(dist),false)
+  write('structure.html')
+  write('structure.js')
   assert.equal(webReady(dist),true)
   write('main.css','')
   assert.equal(webReady(dist),false)

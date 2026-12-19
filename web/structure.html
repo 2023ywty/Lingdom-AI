@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#09141f">
+<link rel="icon" type="image/svg+xml" href="./sigil.svg">
+<title>灵的结构 · 灵域</title>
+</head>
+<body>
+<main id="atlas">
+  <header class="top">
+    <a href="/" title="返回灵域"><img src="./sigil.svg" alt="">灵域</a>
+    <span class="divider"></span><h1>灵的结构</h1>
+    <label id="identity"><select aria-label="观察对象" id="who"></select></label>
+    <nav id="views" aria-label="结构视图"></nav>
+    <div id="commands"></div>
+  </header>
+  <div id="panes">
+    <section id="visual" aria-label="内部结构">
+      <div id="info"></div>
+      <div id="viewport" tabindex="0"><div id="board"></div></div>
+      <div id="controls"></div>
+    </section>
+    <div id="grip" role="separator" aria-orientation="vertical" aria-label="调整结构宽度" tabindex="0"></div>
+    <section id="reader" aria-label="文档对照"><div id="shelf"></div><div id="pages"></div></section>
+  </div>
+  <footer id="bar"></footer>
+</main>
+<dialog id="popup" aria-labelledby="popup-title"></dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<script type="module" src="./structure/index.ts"></script>
+</body>
+</html>

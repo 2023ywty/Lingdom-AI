@@ -43,6 +43,8 @@ async function start(){
       if(!page.ok||!(await page.text()).includes('id="map"'))throw Error('网页不可用')
       const debug=await fetch(url+'debug',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!debug.ok||!(await debug.text()).includes('id="desk"'))throw Error('调试终端不可用，请重启灵域服务')
+      const structure=await fetch(url+'structure',{redirect:'error',signal:AbortSignal.timeout(2500)})
+      if(!structure.ok||!(await structure.text()).includes('id="atlas"'))throw Error('结构页不可用，请重启灵域服务')
       if(!mode)return show(key)
       return console.log('已核对网页、Core 身份与运行记录',url)
     }

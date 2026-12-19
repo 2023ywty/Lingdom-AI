@@ -182,6 +182,7 @@ async function doAction(op:string,id:string){
   if(!p)return
   if(state.manual.includes(p.name)&&['launch','records','experiment','filesHome'].includes(op))return show('mail')
   switch(op){
+    case 'structure':window.open('/structure?spirit='+encodeURIComponent(p.name),'_blank','noopener');return
     case 'overview':case 'origin':case 'launch':case 'experiment':case 'resources':case 'system':case 'mail':case 'records':
       ++revision;show(op);return
     case 'sidebar':collapseSide();return

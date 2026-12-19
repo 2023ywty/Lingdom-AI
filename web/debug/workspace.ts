@@ -119,7 +119,7 @@ export function header(page:Page,name:string,state:State,online:boolean,d?:Detai
     el(id).innerHTML=html
   }
   update('navigation',section('工作台')+link('overview')+link('resources')+nav('inbox','交互', 'chat',pending)+
-    section('当前灵')+link('origin')+(manual?'':link('launch')+link('records',records.length)+link('experiment'))+link('mail')+
+    section('当前灵')+link('origin')+nav('structure','灵的结构','network')+(manual?'':link('launch')+link('records',records.length)+link('experiment'))+link('mail')+
     section('工具')+nav('terminal','终端','terminal',state.terminalCount)+nav('web_search','网络搜索','search',state.searchCount)+
     nav('http_request','网络通信','network',state.httpCount)+nav('environment','执行环境','box')+
     (manual?'':nav('filesHome','项目文件','link'))+section('本机')+link('system'))

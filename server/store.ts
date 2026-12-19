@@ -1,3 +1,4 @@
+import {outline,readPart,excerpts} from './structure.ts'
 import {actionTrail,finishedAction,readActionFile} from './trail.ts'
 import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
@@ -187,6 +188,10 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
         thoughts:existsSync(outputs)?files(outputs).filter(f=>f.endsWith('.json')).map(f=>json<Pick<Receipt,'response_id'|'items'>>(join(outputs,f))):[]}
     })
   }
+  function structure(name:string){
+    return {name,people:['默认',...names()],items:outline(spirit(name)),code:excerpts(assets)}
+  }
+  const part=(name:string,path:string)=>readPart(spirit(name),path)
   function profile(name:string){
     const dir=spirit(name),text=origin(name)
     return {name,origin:text,birth:birth(text),images:read(join(dir,'意象/初始意象.md')),minds:minds(dir)}
@@ -663,7 +668,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

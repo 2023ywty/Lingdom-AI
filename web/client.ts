@@ -20,11 +20,16 @@ export async function pair(code:string){
   access=await request<string>('pair',{},code.trim())
   localStorage.setItem(storageKey,access)
 }
-export async function enter(){
+export async function connect(){
   if(ticket)try{await pair(ticket)}catch(e){if(!access)throw e}
+}
+export async function enter(){
+  await connect()
   return sync()
 }
 export const sync=()=>request<State>('state')
+export const structure=(id:string)=>request<ReturnType<Store['structure']>>('structure?'+new URLSearchParams({id}))
+export const part=(id:string,path:string)=>request<string>('structure?'+new URLSearchParams({id,path}))
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const impressions=(name:string)=>request<ReturnType<Store['impressions']>>('impressions?id='+encodeURIComponent(name))

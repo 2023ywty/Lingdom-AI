@@ -6,12 +6,13 @@ import {storage,type Store,type Live} from './store.ts'
 import {core,data,root,host,port,url,sign,valid} from './entry.ts'
 
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript'}
-export function query(store:Store,live:Live|undefined,path:string,id:string,against='',running?:Live[]){
+export function query(store:Store,live:Live|undefined,path:string,id:string,against='',running?:Live[],part=''){
   switch(path){
     case '/api/http':return id?store.http.read(id):store.http.recent()
     case '/api/search':return id?store.search.read(id):store.search.recent()
     case '/api/state':return store.state(live,running)
     case '/api/letter':return store.mail.open(id)
+    case '/api/structure':return part?store.part(id,part):store.structure(id)
     case '/api/spirit':return store.profile(id)
     case '/api/compare':return store.compare(against,id)
     case '/api/impressions':return store.impressions(id)
@@ -35,9 +36,9 @@ export async function serve(key:string){
       const {pathname,searchParams}=new URL(req.url!,url)
       const get=req.method==='GET'
       if(get&&pathname==='/health')return reply(200,{service:'lingyu-core'})
-      const debug=pathname==='/debug'||pathname==='/debug/'
-      if(get&&(debug||/^\/(?:sigil\.svg|assets\/[\w.-]+\.(?:js|css|svg))?$/.test(pathname))){
-        const file=join(root,'dist',debug?'debug.html':pathname==='/'?'index.html':pathname.slice(1))
+      const page=pathname.match(/^\/(debug|structure)\/?$/)?.[1]
+      if(get&&(page||/^\/(?:sigil\.svg|assets\/[\w.-]+\.(?:js|css|svg))?$/.test(pathname))){
+        const file=join(root,'dist',page?page+'.html':pathname==='/'?'index.html':pathname.slice(1))
         if(!existsSync(file))return reply(404,{error:'文件不存在'})
         if(pathname.startsWith('/assets/'))res.setHeader('Cache-Control','private, max-age=31536000, immutable')
         res.setHeader('Content-Type',mime[extname(file)])
@@ -47,7 +48,7 @@ export async function serve(key:string){
       if(!get&&pathname==='/api/pair'&&valid(key,req.headers.authorization?.slice(7)??''))return reply(200,{value:bearer.slice(7)})
       if(req.headers.authorization!==bearer)return reply(401,{error:'请双击新版灵域.cmd，在本机配对'})
       if(get){
-        const value=query(store,control.active(pathname==='/api/run'?searchParams.get('id')??'':undefined),pathname,searchParams.get('id')??'',searchParams.get('against')??'',control.running())
+        const value=query(store,control.active(pathname==='/api/run'?searchParams.get('id')??'':undefined),pathname,searchParams.get('id')??'',searchParams.get('against')??'',control.running(),searchParams.get('path')??'')
         if(value!==undefined)return reply(200,{value})
       }else if(pathname==='/api/action'){
         let size=0

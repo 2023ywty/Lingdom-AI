@@ -1,4 +1,12 @@
 const shapes={
+ folder:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20',
+ paper:'M6 2h8l5 5v15H5V2zM14 2v6h5M9 12h6M9 16h5',
+ tree:'M4 3v15h7M4 8h7M11 5h9v6h-9zM11 15h9v6h-9z',
+ nodes:'M11 5a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM2 17a3 3 0 1 1 6 0 3 3 0 1 1-6 0Zm14 1a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM7 14l5-6m3 0 3 7m-10 2 8 1',
+ split:'M3 4h18v16H3zM12 4v16',
+ full:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+ shrink:'M9 3v6H3m12-6v6h6m0 6h-6v6m-6 0v-6H3',
+ book:'M12 6Q9 3 2 4v15q6-1 10 2 4-3 10-2V4q-7-1-10 2v15',
  chat:'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
  network:'M3 8h18l-5-5M21 16H3l5 5',
  search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0m-2 6 6 6',
