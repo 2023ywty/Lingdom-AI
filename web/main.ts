@@ -1,3 +1,4 @@
+import {showImpressions,showTrail} from './trail'
 import {openHeart} from './heart'
 import {reading} from './reading'
 import {commands} from './commands'
@@ -109,8 +110,8 @@ function show(view:Page){
     const prev=records[index+1],next=records[index-1]
     const received=d.summary.mode==='letter'
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
-    panel(received?'收信':d.summary.mode==='wake'?'刻度唤醒':d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'初念',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
-      report(d,live,(live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
+    panel(received?'收信':d.summary.mode==='wake'?(d.summary.thought==='梳理印象'?'梳理印象':'刻度唤醒'):d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'初念',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
+      report(d,live,btn('trail','行动脉络','under','link',id)+(live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
       (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
@@ -238,10 +239,10 @@ async function doAction(op:string,id:string){
     case 'compose':compose(state,p.name,()=>select(p.name,'mail'));return
     case 'systems':{
       const current=await sync()
-      const scene=page==='mail'||id==='收信寄信'?'收信寄信':'被唤醒'
+      const scene=id==='格林童话·梳理印象'?'格林童话·梳理印象':page==='mail'||id==='收信寄信'?'收信寄信':'被唤醒'
       const previous=current.systems[scene]
       modal('系统上下文 · '+scene,'<div class="editor"><textarea rows="12" name="text" spellcheck="false" aria-label="系统上下文"></textarea>'+
-        help(scene==='被唤醒'?'保存后用于所有灵的初念和试跑，并载入当前编辑框。':'单独成行的「信件地址：」和「对方留言：」同时存在时，收信自动填入链接与短讯。')+'</div>','保存',async data=>{
+        help(scene==='格林童话·梳理印象'?'格林童话域共用。保存后只影响新开始的梳理行动。':scene==='被唤醒'?'保存后用于所有灵的初念和试跑，并载入当前编辑框。':'单独成行的「信件地址：」和「对方留言：」同时存在时，收信自动填入链接与短讯。')+'</div>','保存',async data=>{
           const text=String(data.get('text'))
           await act({op:'system',scene,previous,text})
           state.systems[scene]=text
@@ -263,6 +264,9 @@ async function doAction(op:string,id:string){
     case 'catalog':modal('本机模型目录',catalog());return
     case 'raw':modal('原点 · '+p.name,'<div class="editor">'+pre(p.origin)+'</div>');return
     case 'images':images(p);return
+    case 'impressions':return showImpressions(p.name)
+    case 'reviewHeart':return openHeart(p.name,'梳理印象')
+    case 'trail':return showTrail(id)
     case 'heart':return openHeart(p.name)
     case 'minds':showMinds(p.minds);return
     case 'history':if(d)showMinds(d.history);return

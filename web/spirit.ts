@@ -46,6 +46,7 @@ export function origin(p:Profile){
     ${sep}
     <div class="list">${item('images','box','初始意象','意象与对应含义')}
     ${p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 格林童话实验')}
+    ${p.birth.domain==='格林童话'?item('impressions','box','梳理印象','格林童话 · 待梳理的行动 · 心中预览 · 自动梳理'):''}
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }

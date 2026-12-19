@@ -133,7 +133,7 @@ impl Initial {
                 Some("wake") => {
                     planned = true;
                     let title = spec["thought"].as_str().ok_or("missing thought")?;
-                    if title != "初念" && ThreadId::from_string(title).is_err() {
+                    if !matches!(title, "初念" | "梳理印象") && ThreadId::from_string(title).is_err() {
                         return Err("invalid wake target");
                     }
                     spirit(spec["name"].as_str().ok_or("missing spirit")?)?.with_file_name(title)

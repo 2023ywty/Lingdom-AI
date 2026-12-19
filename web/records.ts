@@ -51,7 +51,7 @@ function list(rows:RecordRow[],ordinals:Map<string,number>){
     <span class="grow"><span class="row"><strong>${esc(model(r.model))} · ${esc(r.effort)}</strong>
     <small>${r.started?time(r.started):''}</small></span>
     <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||status[r.status])}</span>
-    <span class="hint">${r.mode==='wake'?'刻度唤醒':r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
+    <span class="hint">${r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
 const decisions:Record<string,string>={waiting:'等待确认',allowed:'已允许',denied:'已拒绝',cancelled:'已取消',expired:'确认超时',closed:'进程退出，未执行'}

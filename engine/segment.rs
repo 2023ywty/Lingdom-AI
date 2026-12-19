@@ -53,7 +53,7 @@ impl Segment {
         let prior = read("请求")?;
         let receipt = read("回执")?;
         let thought = prev["thought"].as_str().ok_or("missing thought")?;
-        if thought != "初念" && ThreadId::from_string(thought).is_err() {
+        if !matches!(thought, "初念" | "梳理印象") && ThreadId::from_string(thought).is_err() {
             return Err("invalid thought");
         }
         *dir = dir.with_file_name(thought);

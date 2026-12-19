@@ -13,7 +13,7 @@ export async function openHeart(name:string,thought='初念'){
   const v=await request({op:'heart'}) as View
   const rows:Ref[]=v.rows.map(({slot,path})=>({slot,path}))
   const options=(paths:string[],value='')=>paths.map(path=>opt(path,path,path===value)).join('')
-  const advice='加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。初念加入后新收信思维随之加入。独立试跑仍即时运行。'
+  const advice=thought==='梳理印象'?'接入后，新的本体行动只要留下思考，结束后就会排队。自动梳理使用 Luna low，后台会消耗订阅。':'加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。初念加入后新收信思维随之加入。独立试跑仍即时运行。'
   modal('心中 · '+name,`<div id="heartPanel">
     <div class="row"><label class="grow">思维<select id="heartTitle">${options(v.thoughts,thought)}</select></label>
     <label>当前刻度<strong>${v.tick}</strong></label><label>下一刻<strong>${time(v.next)}</strong></label>

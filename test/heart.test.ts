@@ -21,7 +21,7 @@ function setup(t:test.TestContext,worker='setTimeout(()=>{},5000)'){
     return spawn(process.execPath,['-e',worker,store.detail(args[1],args[1]).summary.thought],{windowsHide:true,stdio:['pipe','pipe','pipe']})
   },()=>clock.tick*period+50)
   t.after(async()=>{await control.close();rmSync(dir,{force:true,recursive:true})})
-  control.act({op:'create',name,fields:{}})
+  control.act({op:'create',name,fields:{domain:'格林童话'}})
   const run=(args:HeartInput,title=thought)=>control.act({op:'select_context',name,thought:title,args})
   const enroll=(on=true,title=thought)=>control.act({op:'experiment',name,thought:title,on})
   const heart=(title=thought)=>store.space(name,title)
@@ -33,6 +33,110 @@ async function until(fn:()=>boolean){
   for(let i=0;i<150&&!fn();i++)await wait(20)
   assert.ok(fn())
 }
+
+const review='梳理印象'
+function complete(f:ReturnType<typeof setup>,status:'failed'|'stopped'|'done'='done',title='初念'){
+  const {name,store,dir,clock:{tick}}=f
+  const {id}=store.wake(name,title,{tick,events:[],messages:[]})
+  const folder=join(dir,'行动','唤醒-'+id)
+  const write=(path:string,o:unknown)=>writeFileSync(join(folder,path),JSON.stringify(o))
+  const req={thought:title,input:[],keys:[]}
+  write('请求-01.json',req)
+  write('回执-01.json',{items:[{type:'message',content:[{text:'前一段'}]}]})
+  write('请求-02.json',req)
+  write('回执-02.json',{items:[{type:'function_call',name:'select_context',arguments:'{}',encrypted_content:'opaque'}]})
+  if(status==='failed')write('请求-03.json',req)
+  store.finish(id,status,undefined,false,undefined,tick*period+20)
+  return id
+}
+
+test('格林童话自动接入，按行动合并最后一段思考与脉络，梳理自身和无回执的失败不入队',async t=>{
+  const f=setup(t,`
+    const rl=require('node:readline').createInterface({input:process.stdin})
+    rl.once('line',line=>{
+      const data=JSON.parse(line)
+      if(!data.planned||data.rows.length!==2||data.rows[0].text!=='原件'||JSON.parse(data.rows[1].text).actions.length!==3)process.exit(1)
+      process.stdout.write('request=1\\n',()=>process.exit(0))
+    })
+    console.log('heart='+JSON.stringify({thought:process.argv[1],round:1}))
+  `)
+  const {store,name,write,run,schedule,control,commands}=f
+  assert.equal(store.impressions(name).on,true)
+  const ids=[complete(f),complete(f,'failed'),complete(f,'stopped')]
+  complete(f,'done',review)
+  store.finish(store.wake(name,'初念',{tick:10,events:[],messages:[]}).id,'failed')
+  write('印象/甲.md','原件')
+  write('记忆/甲.md','不能带入')
+  run({op:'compose',refs:[{slot:'b01',path:'印象/甲.md'},{slot:'b02',path:'记忆/甲.md'}]},review)
+  const v=store.impressions(name,10*period)
+  assert.deepEqual(v.rows.map(r=>r.path),['印象/甲.md','新事件/11'])
+  const {actions}=JSON.parse(v.rows[1].text)
+  assert.deepEqual(v.pending.map(r=>r.id),ids)
+  assert.deepEqual(actions.map((a:{status:string})=>a.status),['done','failed','stopped'])
+  assert.equal(actions[1].last.round,2)
+  assert.equal(actions[1].last.output[0].name,'select_context')
+  assert.doesNotMatch(v.rows[1].text,/opaque|前一段/)
+  const path='行动/'+ids[1]+'/请求-03.json'
+  assert.deepEqual(actions[1].trail.rounds.at(-1),{round:3,request:path})
+  assert.deepEqual(run({op:'document',path},review),run({op:'document',path}))
+  assert.throws(()=>run({op:'document',path,text:'x'},review))
+  assert.throws(()=>run({op:'document',path:path+'/../行动.json'},review))
+  store.create('乙',{})
+  assert.throws(()=>store.space('乙','初念').apply({op:'document',path},0))
+  assert.throws(()=>store.impressions('乙'))
+  schedule(10)
+  assert.equal(commands.length,0)
+  schedule(11)
+  const id=control.active()!.id
+  assert.deepEqual(commands[0].slice(-2),['gpt-6-luna','low'])
+  await until(()=>!control.active())
+  assert.equal(store.detail(id).summary.status,'done')
+  assert.equal(store.detail(id).summary.system,v.system)
+  assert.deepEqual(store.impressions(name).pending,[])
+  schedule(12)
+  assert.equal(commands.length,1)
+})
+
+test('梳理忙时新结束的行动只进入下一段，重启保留排队和手动关闭，不补历史',t=>{
+  const f=setup(t)
+  const {store,name,dir,heart,enroll}=f
+  complete(f)
+  const first=heart(review).triggers(11*period)!
+  heart(review).reserve(11,'第一段')
+  f.clock.tick=11
+  const ids=[complete(f),complete(f)]
+  assert.equal(heart(review).triggers(12*period,false),undefined)
+  heart(review).delivered(first)
+  enroll(false,review)
+  complete(f)
+  const saved=storage(dir,root).impressions(name,12*period)
+  assert.equal(saved.on,false)
+  assert.deepEqual(saved.pending.map(a=>a.id),ids)
+  enroll(true,review)
+  assert.deepEqual(heart(review).triggers(13*period)!.delivery.actions!.map(a=>a.trail.id),ids)
+  const id=store.prepare({name,mode:'trial',origin:store.profile(name).origin,system:'',...saved.model})
+  const path=join(dir,'行动','初念-'+id)
+  writeFileSync(join(path,'请求-01.json'),'{"thought":"初念"}')
+  writeFileSync(join(path,'回执-01.json'),'{"items":[]}')
+  store.finish(id,'done')
+  assert.equal(store.impressions(name).pending.length,2)
+  assert.throws(()=>store.linkedFile('行动/'+id+'/请求-01.json',name))
+})
+
+test('个别原件损坏时其余行动仍能交接，修复后在下一刻处理',t=>{
+  const f=setup(t)
+  const broken=complete(f),ok=complete(f)
+  const file=join(f.dir,'行动','唤醒-'+broken,'回执-02.json')
+  const bytes=readFileSync(file)
+  writeFileSync(file,'{')
+  const preview=f.store.impressions(f.name,10*period)
+  assert.ok(preview.warning.includes(broken))
+  const batch=f.heart(review).triggers(11*period,true,()=>{})!
+  assert.deepEqual(batch.delivery.actions!.map(a=>a.trail.id),[ok])
+  f.heart(review).delivered(batch)
+  writeFileSync(file,bytes)
+  assert.deepEqual(f.heart(review).triggers(12*period)!.delivery.actions!.map(a=>a.trail.id),[broken])
+})
 
 test('文件按位置及同位放入顺序读取，共享原件，修改不改变旧心思',t=>{
   const {dir,name,write,run,heart}=setup(t)
@@ -162,10 +266,12 @@ test('暂停后续发从已保存的心思恢复各刻的新事件，并对原�
   writeFileSync(join(folder,'请求-02.json'),'{"thought":"初念","input":[]}')
   writeFileSync(join(folder,'回执-02.json'),'{"items":[]}')
   store.finish(id,'paused',undefined,false,{after:2,thought:'初念',reason:'budget'})
+  assert.deepEqual(store.impressions(name).pending,[])
   write('记忆/共享.md','第二版')
   control.act({op:'resume',id,after:2,steps:1})
   await until(()=>!control.active())
   assert.equal(store.detail(id).summary.status,'done')
+  assert.deepEqual(store.impressions(name).pending,[{id,tick:11}])
 })
 
 test('同灵不同思维并行，跨刻推理错过定时任务，后续推理等下一可用刻度',async t=>{

@@ -71,7 +71,7 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
             return
           }
           if(!claimed){
-            const hit=heart.triggers(at)
+            const hit=heart.triggers(at,false)
             if(hit){
               staged.set(id,hit)
               deliveries.push(hit.delivery)
@@ -82,7 +82,7 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
         }
         waiting.delete(id)
         delete live.waitingTick
-        answer({...heart.frame(at,deliveries,staged.get(id)?.remove),tick:previousTick})
+        answer({...heart.frame(at,deliveries,staged.get(id)?.remove,round===1),tick:previousTick})
       }catch(e){waiting.delete(id);answer({error:String(e)})}
     }
     return prepareHeart

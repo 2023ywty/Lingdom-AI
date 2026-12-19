@@ -14,6 +14,8 @@ export function query(store:Store,live:Live|undefined,path:string,id:string,agai
     case '/api/letter':return store.mail.open(id)
     case '/api/spirit':return store.profile(id)
     case '/api/compare':return store.compare(against,id)
+    case '/api/impressions':return store.impressions(id)
+    case '/api/trail':return id.startsWith('行动/')?store.linkedFile(id):store.trail(id)
     case '/api/run':return store.detail(id,live?.id)
   }
 }

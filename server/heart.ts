@@ -1,9 +1,11 @@
+import type {FinishedAction} from './trail.ts'
 import {lstatSync,existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
 import {interval as period} from './letters.ts'
 
 export {period}
+export const reviewer='梳理印象'
 export const tickAt=(ms:number)=>Math.floor(ms/period)
 export type Ref={slot:string,path:string}
 export type Reminder={id:string,tick:number,text:string}
@@ -38,7 +40,7 @@ function slot(s:string){
 export const ordered=<T extends {slot:string}>(rows:T[])=>rows.toSorted((a,b)=>a.slot<b.slot?-1:a.slot>b.slot?1:0)
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
 const fileText=(p:string)=>readFileSync(p,'utf8')
-const validTitle=(s:string)=>typeof s==='string'&&/^(初念|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
+const validTitle=(s:string)=>typeof s==='string'&&/^(初念|梳理印象|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
 function directory(p:string){
   if(!lstatSync(p).isDirectory())throw Error('无效目录')
   return p
@@ -73,10 +75,10 @@ function catalog(base:string,dir=''):string[]{
   })
 }
 
-export type Delivery={tick:number,events:{path:string,text:string}[],messages:Reminder[]}
+export type Delivery={tick:number,actions?:FinishedAction[],events:{path:string,text:string}[],messages:Reminder[]}
 export type Trigger={delivery:Delivery,remove:Map<string,string>}
-type Memory={enrolled?:boolean,plan?:Plan,pending:Reminder[],blocked?:number,last?:number,run?:string}
-export function heartSpace(base:string,title:string,put:(path:string,value:string)=>void){
+type Memory={completed?:{id:string,tick:number}[],enrolled?:boolean,plan?:Plan,pending:Reminder[],blocked?:number,last?:number,run?:string}
+export function heartSpace(base:string,title:string,put:(path:string,value:string)=>void,linkedFile?:(link:string)=>string,completedAction?:(id:string)=>FinishedAction|undefined){
   if(!validTitle(title))throw Error('思维名称无效')
   const minds=directory(join(directory(base),'思维'))
   const dir=directory(join(minds,title)),file=join(dir,'心中.json')
@@ -108,7 +110,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     if(args.op==='document'){
       const {path,text}=args
       if(text===undefined){
-        const value=doc(path)
+        const value=linkedFile&&path.startsWith('行动/')?linkedFile(path):doc(path)
         return {path,text:value,version:hash(value)}
       }
       if(typeof text!=='string')throw Error('文档正文需要字符串')
@@ -139,7 +141,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     }
     throw Error('未知构思操作')
   }
-  function triggers(now:number){
+  function triggers(now:number,opening=true,warn:(message:string)=>void=console.error){
     const tick=tickAt(now)
     if(Math.max(data.last??-1,data.blocked??-1)>=tick)return
     const messages=data.pending.filter(m=>m.tick<=tick)
@@ -153,24 +155,42 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
       if('until' in rule)remove.set(path,hash(text))
       events.push({path,text:rule.text})
     }
-    if(!events.length&&!messages.length)return
-    const delivery:Delivery={tick,events,messages}
+    const actions:FinishedAction[]=[]
+    if(opening&&title===reviewer&&completedAction){
+      for(const source of data.completed??[]){
+        if(source.tick>tick)continue
+        try{
+          const action=completedAction(source.id)
+          if(action)actions.push(action)
+          else warn('待梳理行动缺少可交接的思考 '+source.id)
+        }catch(e){warn('待梳理行动无法读取 '+source.id+' '+String(e))}
+      }
+    }
+    if(!events.length&&!messages.length&&!actions.length)return
+    const delivery:Delivery={tick,events,messages,...(actions.length?{actions}:{})}
     return {delivery,remove}
   }
-  function frame(now:number,delivery?:Delivery|Delivery[],remove?:Map<string,string>){
+  function frame(now:number,delivery?:Delivery|Delivery[],remove?:Map<string,string>,opening=true){
     const {rows,plan}=inspect(now)
+    const onlyImpressions=title===reviewer&&opening
     const materials=rows.flatMap(r=>{
+      if(onlyImpressions&&!r.path.startsWith('印象/'))return []
       if('error' in r)throw Error('心中文档无法读取 '+r.path+' '+r.error)
       if(remove?.has(r.path)&&remove.get(r.path)===hash(r.text))return []
       return [{slot:r.slot,path:r.path,text:r.text}]
     })
     const deliveries=Array.isArray(delivery)?delivery:delivery?[delivery]:[]
     for(const entry of deliveries)materials.push({slot:plan?.events??'z99',path:'新事件/'+entry.tick,text:JSON.stringify(entry)})
-    return {active:!!plan||!!deliveries.length,planned:!!plan,rows:ordered(materials)}
+    return {active:!!plan||!!deliveries.length,planned:onlyImpressions||!!plan,rows:ordered(materials)}
   }
   return {apply,inspect,view,triggers,frame,exists:!!raw,enrolled:data.enrolled,blocked:data.blocked,last:data.last,
     block(n:number){data.blocked=n;save()},
     configure(enrolled?:boolean){data.enrolled=enrolled;save()},
+    collect(id:string,ended:number){
+      if(title!==reviewer||!data.enrolled||data.completed?.some(a=>a.id===id))return
+      ;(data.completed??=[]).push({id,tick:tickAt(ended)+1})
+      save()
+    },
     queue(message:Reminder){data.pending.push(message);save()},
     reserve(tick:number,id:string){
       if(data.last!==undefined&&data.last>=tick)throw Error('此刻度已处理')
@@ -180,7 +200,9 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     },
     delivered({delivery,remove}:Trigger){
       const ids=new Set(delivery.messages.map(m=>m.id))
-      if(!ids.size&&!remove.size)return
+      const completed=new Set(delivery.actions?.map(a=>a.trail.id))
+      if(!ids.size&&!remove.size&&!completed.size)return
+      if(completed.size)data.completed=data.completed?.filter(a=>!completed.has(a.id))
       data.pending=data.pending.filter(m=>!ids.has(m.id))
       if(data.plan)data.plan.refs=data.plan.refs.filter(({path})=>{
         if(!remove.has(path))return true

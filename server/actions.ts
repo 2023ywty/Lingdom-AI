@@ -142,7 +142,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       if(live.stopping)status='stopped'
       else if(code!==0)status='failed'
       try{
-        store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced,pause)
+        store.finish(id,status,status==='failed'?error.trim()||'Core 意外退出':undefined,forced,pause,now())
       }catch(e){console.error('无法更新行动状态',id,e)}
       cancel(id)
       jobs.delete(id)

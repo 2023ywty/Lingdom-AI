@@ -6,7 +6,7 @@ import './overview.css'
 type Rows=State['records']
 type Row=Rows[number]
 const when=(r:Row)=>r.started?time(r.started):'—'
-const source=(r:Row)=>r.mode==='wake'?'刻度唤醒':r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'
+const source=(r:Row)=>r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'
 const engine=(r:Row)=>model(r.model)+' · '+(r.effort||'—')
 const tokens=(r:Row)=>r.total==null?'用量未知':n(r.total)+' Token'
 const title=(r:Row)=>[when(r),r.name,source(r),engine(r),status[r.status],tokens(r)].join('　')

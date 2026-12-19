@@ -52,7 +52,7 @@ function compareRuns(runs:Detail[],state:State){
   const rows=runs.map(d=>d.summary)
   const links=rows.map(r=>{
     const reuse=r.system!=null&&state.presets.some(m=>m.model===r.model&&m.effort===r.effort)
-    return '<div class="exp-actions"><span>'+esc(status[r.status])+' · '+(r.mode==='trial'?'试跑':r.mode==='wake'?'刻度唤醒':'初念')+'</span>'+
+    return '<div class="exp-actions"><span>'+esc(status[r.status])+' · '+(r.mode==='trial'?'试跑':r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):'初念')+'</span>'+
       btn('detail','详情','under','open',r.id)+(reuse?btn('reuseRecord','复用设置','under','cycle',r.id,'title="将设置载入初念，使用当前原点，不复制附图"'):'')+'</div>'
   })
   const usage=(d:Detail,key:keyof Usage)=>d.summary.total==null||d.receipts.some(r=>r.usage?.[key]==null)?undefined:

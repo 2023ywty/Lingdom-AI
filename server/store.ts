@@ -1,4 +1,5 @@
-import {heartSpace,type Delivery,type HeartInput} from './heart.ts'
+import {actionTrail,finishedAction,readActionFile} from './trail.ts'
+import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
@@ -34,7 +35,7 @@ function catalog():CatalogItem[]{
 const models=catalog()
 const capabilities=models.map(m=>({model:m.slug,window:m.context_window,inputs:m.input_modalities,lite:m.use_responses_lite,efforts:m.supported_reasoning_levels.map(r=>r.effort)}))
 export const presets=[...defaults,...capabilities.flatMap(m=>m.efforts.map(effort=>({model:m.model,effort}))).filter(p=>!defaults.some(d=>d.model===p.model&&d.effort===p.effort))]
-export type Scene='被唤醒'|'收信寄信'
+export type Scene='被唤醒'|'收信寄信'|'格林童话·梳理印象'
 const channels=['request_input','notify','clock_wait'] as const
 export type Channels=Partial<Record<typeof channels[number],'off'|'deferred'|'confirm'>>
 export type Model={model:string,effort:string}
@@ -118,9 +119,10 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const search=searches(root,searchTransport)
   const contexts=join(root,'系统上下文')
   function systemFor(scene:Scene){
-    if(scene!=='被唤醒'&&scene!=='收信寄信')throw Error('未知系统上下文')
+    if(scene!=='被唤醒'&&scene!=='收信寄信'&&scene!=='格林童话·梳理印象')throw Error('未知系统上下文')
     const file=join(contexts,scene+'.md')
-    return existsSync(file)?read(file):''
+    if(existsSync(file))return read(file)
+    return scene==='格林童话·梳理印象'?read(join(assets,'域/格林童话/梳理印象.md')).trimEnd():''
   }
   function saveSystem(scene:Scene,previous:string,text:string){
     if(typeof text!=='string'||systemFor(scene)!==previous)throw Error('请重新打开，核对系统上下文')
@@ -157,11 +159,29 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(!lstatSync(dir).isDirectory())throw Error('找不到记录')
     return dir
   }
+  function trail(id:string){
+    const dir=path(id)
+    const file=join(dir,'行动.json')
+    const spec=existsSync(file)?json<Spec>(file):undefined
+    const completed=spec?.ended&&spec.status!=='paused'&&spec.status!=='running'
+      ?finishedAction(id,dir,spec.status,spec.ended):undefined
+    return {index:completed?.trail??actionTrail(id,dir),last:completed?.last}
+  }
+  function linkedFile(link:string,name?:string){
+    const keys=link.split('/')
+    if(keys.length!==3||keys[0]!=='行动')throw Error('行动索引无效')
+    const dir=path(keys[1])
+    if(name!==undefined){
+      const spec=json<Spec>(join(dir,'行动.json'))
+      if(spec.name!==name||spec.mode==='trial')throw Error('请使用本灵的本体行动索引')
+    }
+    return readActionFile(dir,keys[2])
+  }
   const ids=()=>folders(evidence).filter(s=>/^(初念|收信|唤醒)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
   function minds(base:string,requested?:Set<string>){
     const dir=join(base,'思维')
     if(!existsSync(dir))return []
-    return folders(dir).filter(f=>(!requested||requested.has(f))&&(f==='初念'||uuid.test(f))).map(title=>{
+    return folders(dir).filter(f=>(!requested||requested.has(f))&&(f==='初念'||f===reviewer||uuid.test(f))).map(title=>{
       const file=join(dir,title,'心思.json'), outputs=join(dir,title,'思考')
       return {title,heart:existsSync(file)?json<Heart>(file):null,
         thoughts:existsSync(outputs)?files(outputs).filter(f=>f.endsWith('.json')).map(f=>json<Pick<Receipt,'response_id'|'items'>>(join(outputs,f))):[]}
@@ -182,12 +202,14 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       writeFileSync(join(stage,'原点.md'),text)
       publishDirectory(stage,join(spirits,name))
     }finally{rmSync(stage,{recursive:true,force:true})}
+    enrollReview(name,text)
     return name
   }
   function edit(name:string,was:string,text:string){
     if(!validName(name)||typeof text!=='string'||birth(text).name!==name)throw Error('请保留诞生表与灵的名字')
     if(origin(name)!==was)throw Error('原点已在别处修改，请重新打开后核对')
     put(join(spirit(name),'原点.md'),text)
+    enrollReview(name,text)
   }
 
   function retryEnvironment(id:string){
@@ -275,7 +297,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     put(file,JSON.stringify({...s,interactive:true,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
     return {id,name:s.name,mode:s.mode,...model,after,thought:p.thought}
   }
-  function finish(id:string,status:Status,error?:string,forced=false,pause?:Pause){
+  function finish(id:string,status:Status,error?:string,forced=false,pause?:Pause,ended=Date.now()){
     const file=join(path(id),'行动.json')
     const spec=json<Spec>(file)
     let seal:string|undefined
@@ -296,7 +318,11 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       try{seal=stamp(id,spec,pause!)}
       catch{status='failed';error='暂停现场不完整，未开放续发'}
     }
-    put(file,JSON.stringify({...spec,status,ended:Date.now(),error,forced,pause:seal?pause:undefined,seal}))
+    put(file,JSON.stringify({...spec,status,ended,error,forced,pause:seal?pause:undefined,seal}))
+    if(status==='paused'||spec.mode==='trial'||spec.thought===reviewer)return
+    const target=join(spirits,spec.name,'思维',reviewer,'心中.json')
+    if(existsSync(target)&&!manual().includes(spec.name)&&birth(origin(spec.name)).domain==='格林童话'&&files(path(id)).some(f=>/^回执-\d+\.json$/.test(f)))
+      space(spec.name,reviewer).collect(id,ended)
   }
   function rows(folder:string,round:number){
     return lines(join(folder,'事件-'+String(round).padStart(2,'0')+'.jsonl'))
@@ -352,7 +378,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const inbox=spec?.inbox??[]
     const unread=inbox.filter(m=>m.kind==='notify'&&!m.read).length
     const questions=['running','paused'].includes(status)?inbox.filter(m=>m.kind==='question'&&!m.answer).length:0
-    const summary={id,name,mode,thought:initial,delivery:spec?.delivery,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const summary={id,name,mode,thought:initial,delivery:includeEvents?spec?.delivery:undefined,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requestFiles.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -439,7 +465,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {running,timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {running,timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信'),'格林童话·梳理印象':systemFor('格林童话·梳理印象')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)
@@ -535,14 +561,51 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const confirm=spec.confirmTools?.includes(permission(tool))
     return {thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(request.at??spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
+  function completed(name:string,id:string){
+    const dir=path(id),s=json<Spec>(join(dir,'行动.json'))
+    if(s.name!==name||s.mode==='trial'||s.thought===reviewer||s.status==='paused'||s.status==='running'||!s.ended)return
+    return finishedAction(id,dir,s.status,s.ended)
+  }
   const space=(name:string,title:string)=>{
     if(name==='默认')throw Error('默认模板只读')
-    return heartSpace(spirit(name),title,put)
+    return heartSpace(spirit(name),title,put,link=>linkedFile(link,name),id=>completed(name,id))
+  }
+  function impressions(name:string,at=Date.now()){
+    if(name==='默认'||manual().includes(name)||birth(origin(name)).domain!=='格林童话')throw Error('请在格林童话域中选择灵')
+    const exists=existsSync(join(spirit(name),'思维',reviewer))
+    const heart=exists?space(name,reviewer):undefined
+    const next=(tickAt(at)+1)*period
+    const state={exists,on:!!heart?.enrolled,next,pending:heart?.inspect(at).completed??[],
+      model:presets[0],system:systemFor('格林童话·梳理印象')}
+    try{
+      const warnings:string[]=[]
+      const batch=heart?.triggers(next,true,message=>warnings.push(message))
+      const frame=heart?.frame(next,batch?.delivery,batch?.remove)
+      return {...state,rows:frame?.rows??[],warning:warnings.join('\n')}
+    }catch(e){return {...state,rows:[],warning:String(e)}}
   }
   function configureHeart(name:string,title:string,on:boolean){
     if(typeof on!=='boolean'||manual().includes(name))throw Error('此灵不能加入实验')
+    if(title===reviewer){
+      if(name==='默认'||on&&birth(origin(name)).domain!=='格林童话')throw Error('梳理印象当前接入格林童话域')
+      const dir=join(spirit(name),'思维')
+      if(!lstatSync(dir).isDirectory())throw Error('思维目录无效')
+      const review=join(dir,reviewer)
+      if(!existsSync(review))mkdirSync(review)
+      if(!lstatSync(review).isDirectory())throw Error('梳理印象目录无效')
+      mkdirSync(join(review,'思考'),{recursive:true})
+    }
     space(name,title).configure(on)
     return title
+  }
+  // Enrol once, never scan historical actions or override an explicit opt-out.
+  function enrollReview(name:string,text:string){
+    if(birth(text).domain!=='格林童话'||manual().includes(name))return
+    if(!existsSync(join(spirits,name,'思维',reviewer,'心中.json')))configureHeart(name,reviewer,true)
+  }
+  for(const name of names()){
+    try{enrollReview(name,origin(name))}
+    catch(e){console.error('梳理印象接入失败',name,e)}
   }
   function* participants(){
     const personal=manual()
@@ -553,7 +616,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       for(const thought of folders(dir)){
         if(!existsSync(join(dir,thought,'心中.json')))continue
         try{
-          const heart=heartSpace(base,thought,put)
+          if(thought===reviewer&&birth(origin(name)).domain!=='格林童话')continue
+          const heart=heartSpace(base,thought,put,undefined,id=>completed(name,id))
           if(heart.enrolled)yield {name,thought,heart}
         }catch(e){console.error('心中读取失败',name,thought,e)}
       }
@@ -561,7 +625,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function wake(name:string,thought:string,delivery:Delivery){
     const model=presets[0]
-    const id=record(randomUUIDv7(),name,'wake',model,origin(name),'',undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,delivery})
+    const system=thought===reviewer?systemFor('格林童话·梳理印象'):''
+    const id=record(randomUUIDv7(),name,'wake',model,origin(name),system,undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,delivery})
     return {id,name,thought,...model,mode:'wake' as const}
   }
   function scope(live:Live){
@@ -598,7 +663,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>
