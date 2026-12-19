@@ -20,7 +20,7 @@ import {timerView} from './clock'
 import {pin,showComparison} from './compare'
 import {area,blank,btn,el,esc,help,modal,notify,problem,round,sep} from './ui'
 import {act,detail,enter,spirit,sync} from './client'
-import {create,edit,images,origin} from './spirit'
+import {create,images,origin} from './spirit'
 import {launch,bindLaunch,stepBudget,type Draft} from './launch'
 import {mailbox,openLetter,refreshLetter,compose,configure} from './mail'
 import {model,filtersView,bindRecords,bindReport,pre,report,showMinds} from './records'
@@ -82,7 +82,7 @@ function show(view:Page){
   }
   if(view==='origin'){
     panel('原点',p.name,origin(p),
-      (p.name==='默认'?btn('create','新建灵','plain','add'):btn('edit','编辑原点','plain','settings'))+
+      (p.name==='默认'?btn('create','新建灵','plain','add'):btn('raw','原点全文','plain','eye'))+
       (state.manual.includes(p.name)?btn('mail','进入信件','primary','mail'):btn('launch','进入启蒙','primary','open')))
   }
   if(view==='mail'){
@@ -260,7 +260,6 @@ async function doAction(op:string,id:string){
     case 'letter':return openLetter(await sync(),id)
     case 'select':popup.close();await select(id);return
     case 'create':create(select);return
-    case 'edit':edit(p,select);return
     case 'skill':modal('构思 · 工具说明','<div class="editor">'+pre(state.skill)+'</div>');return
     case 'catalog':modal('本机模型目录',catalog());return
     case 'raw':modal('原点 · '+p.name,'<div class="editor">'+pre(p.origin)+'</div>');return

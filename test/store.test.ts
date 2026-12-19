@@ -40,7 +40,7 @@ test('new spirit copies the template and retains exact text, without starting a 
   assert.ok(existsSync(join(dir,'灵',name,'往来/消息')))
   assert.equal(store.state().records.length,0)
   assert.throws(()=>act({op:'create',name,fields:{}}),/同名/)
-  assert.throws(()=>act({op:'edit',name:'默认',previous:'',origin:p.origin}))
+  assert.throws(()=>act({op:'edit',name:'默认'} as never))
   assert.equal(store.profile('默认').origin,readFileSync(join(root,'灵/默认/原点.md'),'utf8'))
 })
 
@@ -49,18 +49,28 @@ test('creating an origin treats headings inside every submitted field as literal
   const fields={idea:'引用\n## 唤醒祈愿\n保留 $& 和 ## 初始关系',wish:'## 初始关系\n祈愿原文',relations:'实际关系'}
   act({op:'create',name:'引用测试',fields})
   const text=store.profile('引用测试').origin.replaceAll('\r\n','\n')
-  assert.ok(text.includes('## 最初的念头\n\n'+fields.idea+'\n\n## 唤醒祈愿\n\n'+fields.wish+'\n\n## 初始脉络'))
+  assert.ok(text.includes("灵域，AI-native world，L'灵 est condamné à être libre。——To 灵\n\n"+fields.idea+'\n\n## 唤醒祈愿\n\n希望你能在灵域中自由生长，积极乐观，善于探索。\n\n'+fields.wish+'\n\n## 初始脉络'))
   assert.ok(text.trimEnd().endsWith('## 初始关系\n\n'+fields.relations))
 })
 
-test('origin edit checks concurrent edits and the name, rejects filesystem escapes',t=>{
-  const {store,act,name,input}=sample(t)
-  const previous=input.origin,origin=previous.replace('原文','修改')
-  act({op:'edit',previous,name,origin})
-  assert.equal(store.profile(name).origin,origin)
-  assert.throws(()=>act({op:'edit',previous,name,origin}),/别处/)
-  assert.throws(()=>act({op:'edit',previous:origin,name,origin:origin.replace(name,'别的名字')}),/名字/)
+test('原点按灵独立封存，刻度与重启恢复改写和缺失的原件',t=>{
+  const {dir,store,act,name,input}=sample(t)
+  const file=join(dir,'灵',name,'原点.md')
+  const master=join(dir,'原点',name+'.md')
+  const previous=input.origin
+  assert.equal(readFileSync(master,'utf8'),previous)
+  assert.throws(()=>act({op:'edit',name,previous,origin:'改'} as never))
+  store.create('另一灵',{})
+  const other=store.profile('另一灵').origin
+  writeFileSync(file,'改')
   assert.throws(()=>store.prepare(input),/变动/)
+  assert.throws(()=>store.prepare({...input,origin:'改'}),/封存/)
+  store.enforce()
+  assert.equal(store.profile(name).origin,previous)
+  assert.equal(store.profile('另一灵').origin,other)
+  rmSync(file)
+  assert.equal(storage(dir,root).profile(name).origin,previous)
+  assert.equal(readFileSync(master,'utf8'),previous)
   for(const bad of ['默认','CON','../x','x:y','..','a/b','a\\b',' a','a.','']){
     assert.equal(validName(bad),false)
     assert.throws(()=>act({op:'create',name:bad,fields:{}}))
@@ -70,7 +80,7 @@ test('origin edit checks concurrent edits and the name, rejects filesystem escap
 })
 
 test('independent run keeps origin, prompt, request, receipt and latest heart distinct',t=>{
-  const {store,evidence,name,input}=sample(t)
+  const {dir,store,evidence,name,input}=sample(t)
   const id=store.prepare(input)
   const path=join(evidence,'启蒙-'+id)
   const write=(key:string,data:unknown)=>writeFileSync(join(path,key),JSON.stringify(data))
@@ -82,7 +92,7 @@ test('independent run keeps origin, prompt, request, receipt and latest heart di
   assert.equal(store.profile(name).minds[0].heart,null)
   write('回执-01.json',{elapsed_ms:123,items:[{type:'message',content:[{text:'示例'}]}],usage:{total_tokens:8}})
   store.finish(id,'done')
-  store.edit(name,input.origin,input.origin+'\n变更')
+  writeFileSync(join(dir,'灵',name,'原点.md'),input.origin+'\n变更')
   const d=store.detail(id)
   assert.equal(d.summary.total,8)
   assert.equal(d.summary.final,'示例')
@@ -508,9 +518,9 @@ test('暂停点与脑海、原点、名单和轮次绑定，重复续发不会�
   writeFileSync(heart,'{"parts":[{}]}')
   assert.throws(()=>fresh.resume(id,1,1),/变动/)
   writeFileSync(heart,'{"parts":[]}')
-  act({op:'edit',name:input.name,previous:input.origin,origin:input.origin+'改'})
+  writeFileSync(join(dir,'灵',input.name,'原点.md'),input.origin+'改')
   assert.throws(()=>fresh.resume(id,1,1),/变动/)
-  act({op:'edit',name:input.name,previous:input.origin+'改',origin:input.origin})
+  fresh.enforce()
   assert.equal(fresh.resume(id,1,2,'继续').after,1)
   assert.throws(()=>fresh.resume(id,1,1),/失效/)
   assert.equal(fresh.detail(id,id).segments[0].text,'继续')

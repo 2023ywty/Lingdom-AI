@@ -26,6 +26,9 @@ function ensure(base:string,path:string,policy:Policy,initial:()=>string,put:(p:
     if(readFileSync(p,'utf8')!==text)put(p,text)
   }
 }
+export function restoreOrigin(base:string,text:string,put:(p:string,v:string)=>void){
+  ensure(base,'原点.md','mirror',()=>text,put)
+}
 export function initializeMind(base:string,title:string){
   const dir=directory(join(directory(join(directory(base),'思维')),title))
   for(const [path,text] of Object.entries(layout))ensure(dir,path,'missing',()=>text,writeFileSync)

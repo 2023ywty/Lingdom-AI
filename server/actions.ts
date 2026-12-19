@@ -32,7 +32,6 @@ export type Command=HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|Te
 type NormalCommand=
   | {op:'experiment',name:string,thought:string,on:boolean}
   | {op:'create',name:string,fields:Record<string,string>}
-  | {op:'edit',name:string,previous:string,origin:string}
   | {op:'pause',id:string}
   | {op:'resume',id:string,after:number,steps:number,text?:string}
   | {op:'stop',id:string}
@@ -215,10 +214,6 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'files':return files(project(input.directory),input.args,abort)
       case 'write_file':return writeText(project(input.directory),input.args)
       case 'create':return store.create(input.name,input.fields)
-      case 'edit':
-        if(running().some(l=>l.name===input.name))throw Error('运行期间暂不能改写此灵的原点')
-        store.edit(input.name,input.previous,input.origin)
-        return input.name
       case 'system':store.saveSystem(input.scene,input.previous,input.text);return input.scene
       case 'resume':
       case 'variant':

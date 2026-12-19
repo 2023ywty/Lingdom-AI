@@ -177,9 +177,7 @@ try{
   await click('images')
   await page.getByText('所有索引构成的结构',{exact:true}).waitFor()
   await click('close')
-  await click('edit')
-  assert.match(await page.locator('#popup textarea').inputValue(),/甲/)
-  await click('close')
+  assert.equal(await page.locator('[data-do=edit]').count(),0)
   await click('minds')
   await page.getByText('还没有保存脑海',{exact:true}).first().waitFor()
   await click('close')
@@ -463,7 +461,7 @@ try{
   await page.locator('textarea[name=wish]').fill('实际祈愿')
   await page.locator('#popup button[type=submit]').click()
   await page.getByText('原点包含同名章节，以下显示完整原文。').waitFor()
-  assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n实际祈愿/)
+  assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n希望你能在灵域中自由生长，积极乐观，善于探索。\n\n实际祈愿/)
   // Two simultaneous input requests must not inherit each other's draft.
   parallel=[testId,other].map((id,i)=>({id,name:'甲',mode:'trial',round:1,text:'',stopping:false,
     pending:{question:'问题'+i,tool:'request_input',call:'ask',args:{},token:'token'+i,expires:Date.now()+90000}}))
@@ -476,5 +474,5 @@ try{
   await page.locator('.approval').getByText('问题0').waitFor()
   assert.equal(await page.locator('#toolInput').inputValue(),'仅属于问题零')
   assert.deepEqual(errors,[])
-  console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
+  console.log('Edge: paired, reload, origin, read-only origin, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();await shutdown?.();rmSync(dir,{recursive:true,force:true})}

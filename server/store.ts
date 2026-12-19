@@ -1,4 +1,4 @@
-import {defaults as spiritDefaults,initializeMind} from './defaults.ts'
+import {defaults as spiritDefaults,initializeMind,restoreOrigin} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
 import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
 import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
@@ -100,7 +100,13 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
   const sections:Record<string,string>={'最初的念头':idea,'唤醒祈愿':wish,'初始关系':relations}
   // Match only the original template. Submitted Markdown may quote another section's heading.
   const text=template.replace('| | | | 祈愿 |',()=>['',name,domain,by,'祈愿',''].join(' | ').trim())
-    .replace(/^## (最初的念头|唤醒祈愿|初始关系)$/gm,(title,key)=>sections[key]?title+'\n\n'+sections[key]:title)
+    .split(/(?=^## )/m).map(block=>{
+      const key=block.split(/\r?\n/,1)[0].slice(3)
+      const extra=sections[key]
+      if(!extra?.trim())return block
+      const body=block.trimEnd()
+      return body+'\n\n'+extra+block.slice(body.length)
+    }).join('')
   if(birth(text).name!==name)throw Error('默认原点的诞生表已改变')
   return text
 }
@@ -109,7 +115,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const spirits=join(root,'灵'), evidence=join(root,'行动')
   const source=join(assets,'灵/默认')
   for(const dir of [spirits,evidence])mkdirSync(dir,{recursive:true})
-  const names=()=>folders(spirits).filter(name=>validName(name)&&existsSync(join(spirits,name,'原点.md')))
+  const originals=join(root,'原点')
+  mkdirSync(originals,{recursive:true})
+  const master=(name:string)=>join(originals,name+'.md')
+  const template=read(join(source,'原点.md'))
+  const original=(name:string)=>name==='默认'?template:read(master(name))
+  const names=()=>folders(spirits).filter(name=>validName(name)&&existsSync(master(name)))
   const spirit=(name:string)=>{
     if(name!=='默认'&&!names().includes(name))throw Error('找不到这个灵')
     return name==='默认'?source:join(spirits,name)
@@ -118,10 +129,14 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const applyDefaults=spiritDefaults(source,put)
   initializeMind(source,'启蒙')
   function enforce(){
-    for(const base of [source,...names().map(name=>join(spirits,name))]){
+    for(const name of ['默认',...names()]){
+      const base=name==='默认'?source:join(spirits,name)
+      try{restoreOrigin(base,original(name),put)}
+      catch(e){console.error('原点校正失败',name,e)}
       try{applyDefaults(base,{tick:true})}catch(e){console.error('初始文件校正失败',base,e)}
     }
   }
+  enforce()
   const mail=letters(root,names)
   const timer=workbenchClock(),terminal=terminals(root)
   const http=communications(root)
@@ -208,23 +223,19 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(!validName(name))throw Error('名字可用文字、数字、空格、·、_、-，最长 64 字，不能用保留名')
     if(existsSync(join(spirits,name)))throw Error('已有同名的灵')
     if(Object.values(fields).some(v=>typeof v!=='string'))throw Error('原点字段必须是文本')
-    const text=createOrigin(origin('默认'),name,fields)
+    const text=createOrigin(template,name,fields)
     const stage=join(spirits,'.new-'+randomUUID())
     try {
       cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')&&!s.endsWith('.gitkeep')})
       applyDefaults(stage)
       initializeMind(stage,'启蒙')
       writeFileSync(join(stage,'原点.md'),text)
-      publishDirectory(stage,join(spirits,name))
+      writeFileSync(master(name),text,{flag:'wx',mode:0o444})
+      try{publishDirectory(stage,join(spirits,name))}
+      catch(e){rmSync(master(name),{force:true});throw e}
     }finally{rmSync(stage,{recursive:true,force:true})}
     enrollReview(name,text)
     return name
-  }
-  function edit(name:string,was:string,text:string){
-    if(!validName(name)||typeof text!=='string'||birth(text).name!==name)throw Error('请保留诞生表与灵的名字')
-    if(origin(name)!==was)throw Error('原点已在别处修改，请重新打开后核对')
-    put(join(spirit(name),'原点.md'),text)
-    enrollReview(name,text)
   }
 
   function retryEnvironment(id:string){
@@ -260,6 +271,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
   function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}){
+    if(text!==original(name))throw Error('原点与系统封存的原文不符，请等待刻度校正')
     const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
@@ -654,6 +666,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name)throw Error('行动已结束')
     const title=live.thought??spec.pause?.thought??spec.thought??(live.mode==='letter'?live.id:'启蒙')
+    if(live.mode!=='trial')restoreOrigin(spirit(live.name),original(live.name),put)
     const heart=live.mode==='trial'?heartSpace(dir,title,put):space(live.name,title)
     return {spec,heart,dir,title}
   }
@@ -684,7 +697,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

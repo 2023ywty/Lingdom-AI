@@ -8,23 +8,15 @@ const field=(key:string,label:string,value='',required=false)=>`<label class="gr
 export function create(done:(name:string)=>Promise<void>){
   modal('新建灵',field('name','名字','',true)+
     '<div class="row">'+field('domain','诞生的域')+field('by','唤醒者','羽')+'</div>'+
-    area('idea','最初的念头','',32000,false,'',3)+area('wish','唤醒祈愿','',32000,false,'',2)+
+    area('idea','追加念头','',32000,false,'',3)+area('wish','来自唤醒者的祈愿','',32000,false,'',2)+
     fold('初始关系',area('relations','关系原文','',32000,false,'',2))+
-    help('使用默认灵的初始结构。保存后可再开启启蒙，不会自动调用模型。'),'创建',async data=>{
+    help('念头与祈愿分别空一行追加到默认原文后。创建后原点不可编辑。保存后可再开启启蒙，不会自动调用模型。'),'创建',async data=>{
       const name=String(data.get('name')).trim()
       const fields=Object.fromEntries(data) as Record<string,string>
       await act({op:'create',name,fields})
       await done(name)
     })
 }
-export function edit(p:Profile,done:(name:string)=>Promise<void>){
-  modal('编辑原点','<div class="editor">'+area('text','原点.md','',250000,true,p.origin,18)+
-    help('保存到这个灵的原点，已留存的思考和试跑记录保持原样。')+'</div>','保存原点',async data=>{
-      await act({op:'edit',name:p.name,previous:p.origin,origin:String(data.get('text'))})
-      await done(p.name)
-    })
-}
-
 export function images(p:Profile){
   const rows=p.images.trim().split(/\r?\n/).slice(4)
   modal('初始意象',rows.map(r=>{

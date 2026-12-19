@@ -57,7 +57,7 @@ function resolve(base:string,path:string,write=false){
   const head=parts[0]
   if(head==='经历'&&write)throw Error('经历只读')
   if(!(parts.length?subdirs.includes(head):/^(原点|自我|算力)\.md$/.test(name))||
-    !(head==='经历'?/\.(md|txt|json|jsonl)$/.test(name):name.endsWith(head==='事项'?'.json':'.md'))||write&&path==='原点.md')throw Error('此路径不属于可操作的文档，请通过原点编辑器修改原点')
+    !(head==='经历'?/\.(md|txt|json|jsonl)$/.test(name):name.endsWith(head==='事项'?'.json':'.md'))||write&&path==='原点.md')throw Error('此路径不属于可操作的文档，原点只读')
   let dir=directory(base)
   for(const part of parts){
     dir=join(dir,part)
