@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {mkdtempDisposableSync,mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as pause} from 'node:timers/promises'
@@ -583,4 +584,32 @@ test('等待受声明、逐次确认、预算与进程生命周期管理',async 
   assert.equal(replies.length,0)
   assert.equal(live.pending,undefined)
   assert.match(readFileSync(join(folder,'交互.jsonl'),'utf8'),/closed/)
+})
+
+test('项目跟随行动授权，关掉写入或替换目录都不能落盘',t=>{
+  using temp=mkdtempDisposableSync(join(tmpdir(),'ly-grant-'))
+  const {store,input,evidence,name}=sample(t)
+  assert.throws(()=>store.prepare({...input,toolAccess:{files:'initial'}}),/工作目录/)
+  const directory=join(temp.path,'项目')
+  mkdirSync(directory)
+  for(const enabled of [false,true]){
+    const id=store.prepare({...input,directory,toolAccess:enabled?{}:{write_file:'off'},confirmTools:['write_file']})
+    const folder=join(evidence,'初念-'+id)
+    writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['write_file']},input:[],keys:[]}))
+    const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
+    const replies:unknown[]=[]
+    const env=execution(store,live,()=>'',()=>{throw Error()},r=>replies.push(r),()=>{})
+    t.after(()=>env.close())
+    env.request(JSON.stringify({tool:'write_file',call:'save',args:{path:'a',text:'x'}}))
+    if(enabled){
+      const token=live.pending!.token
+      renameSync(directory,directory+'-old')
+      mkdirSync(directory)
+      env.decide(token,true)
+      assert.match(JSON.stringify(replies),/替换/)
+      assert.equal(store.detail(id).projectMissing,true)
+    }else assert.match(JSON.stringify(replies),/无权/)
+    assert.equal(existsSync(join(directory,'a')),false)
+    assert.equal(live.pending,undefined)
+  }
 })

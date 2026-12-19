@@ -1,4 +1,5 @@
 import './style.css'
+import {openFiles} from './files'
 import {timerView} from './clock'
 import {pin,showComparison} from './compare'
 import {icon,type Icon} from './marks'
@@ -30,7 +31,7 @@ function header(){
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
   el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))
   const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
+  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.watch?'监听中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
     <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
 }
@@ -79,6 +80,11 @@ function show(view:Page){
     // Setting the value also preserves the first newline in a multiline prompt.
     system.value=a.system
     system.oninput=()=>{a.system=system.value;el('charCount').textContent=a.system.length+' 字符 · 每次请求使用同一份文本'}
+    const directory=el<HTMLInputElement>('directory')
+    directory.oninput=()=>{
+      a.directory=directory.value.trim()
+      el('projectControls').hidden=!a.directory
+    }
     const preset=el<HTMLSelectElement>('preset')
     const steps=el<HTMLSelectElement>('steps')
     steps.onchange=()=>{a.steps=Number(steps.value)}
@@ -117,7 +123,7 @@ function show(view:Page){
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
     panel((received?'收信':'初念')+' · '+String(records.length-index).padStart(2,'0'),d.summary.name+' · '+(d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'本体'),
       (live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
-      (d.pause&&!state.active?btn('resume','续发或追加输入','primary','play',id):'')+
+      (d.pause&&!d.projectMissing&&!state.active?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.canVary&&!state.active?btn('variant','同线程对照','under','cycle',id):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
@@ -157,7 +163,9 @@ async function run(){
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
-    const id=await act({op:'run',name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess:a.toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
+    const toolAccess={...a.toolAccess}
+    if(!a.directory){delete toolAccess.files;delete toolAccess.write_file}
+    const id=await act({op:'run',directory:a.directory,name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
     await inspect(id)
   }finally{busy=false}
 }
@@ -170,6 +178,7 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'project':return openFiles(draft().directory!)
     case 'timer':
       modal('试用计时',help('仅在本机计时，不启动模型。工作台共用一个试用计时器。')+
         '<label>等待时长（毫秒）<input type="number" min="1" max="2147483647" name="ms" value="5000" required></label>',
@@ -272,9 +281,11 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      drafts.set(p.name,{preset,steps:r.steps,timeout:r.timeout,toolAccess:r.toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
+      const toolAccess={...r.toolAccess}
+      if(!r.project){delete toolAccess.files;delete toolAccess.write_file}
+      drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
-      notify(d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
+      notify(d.projectMissing?'原目录已失效，复用时已清空工作目录。':d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
     }
     case 'status':modal('本机服务',help(location.origin+' · Codex Core')+help('网页已连接本机服务。初念和自动收信会使用本机订阅。')+

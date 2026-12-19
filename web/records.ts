@@ -232,8 +232,11 @@ export function report(d:Detail,live?:Live){
   }).join('')
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
+    ${r.project?help('工作目录 · '+r.project.directory):''}
+    ${d.projectMissing?help('原工作目录不可用或已被替换。历史记录仍可查阅，续发、重试和对照需要原目录。'):''}
+    ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}
     ${live?.pausing?help('已请求本轮后暂停。当前工具仍会执行，若模型直接给出最终回答则结束。'):''}
-    ${d.pause?help((d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的心思已保存，等待续发。'):''}
+    ${d.pause&&!d.projectMissing?help((d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的心思已保存，等待续发。'):''}
     ${r.steps?meta('首段最多 '+r.steps+' 次推理')+d.segments.map(s=>s.error?help('第 '+s.after+' 次后续发未启动 · '+s.error):meta('第 '+s.after+' 次后续发 · 本段最多 '+s.steps+' 次')+(s.text?fold('追加输入',pre(s.text)):'')).join(''):''}
     ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
     ${live?.pending?approval(live):live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}

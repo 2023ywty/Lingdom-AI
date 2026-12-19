@@ -49,7 +49,7 @@ export function origin(p:Profile){
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }
-export type Draft={steps?:number,confirmTools?:(keyof ToolAccess)[],toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
+export type Draft={directory?:string,steps?:number,confirmTools?:(keyof ToolAccess)[],toolAccess?:Partial<ToolAccess>,timeout?:number,system:string,preset:number,mode:'trial'|'first'}
 export const stepBudget=(steps=10)=>'<label>本段最多推理次数<select id="steps" name="steps">'+
   Array.from({length:10},(_,i)=>opt(String(i+1),i===0?'1 次 · 单步':(i+1)+' 次 · 自动续发',steps===i+1)).join('')+'</select></label>'
 export function launch(p:Profile,state:State,draft:Draft){
@@ -70,6 +70,12 @@ export function launch(p:Profile,state:State,draft:Draft){
     <label>单次推理超时（秒）<input type="number" min="1" max="90" step="1" id="timeout" value="${draft.timeout??90}"></label>
     ${stepBudget(draft.steps)}${help('本段最多运行 90 秒。用完次数且仍需续发时，保存心思并暂停。超时不自动重试。')}
     ${modes}<div class="hint" id="modeHint"></div>
+    <label>工作目录（可选）<input id="directory" autocomplete="off" placeholder="本机项目的绝对路径" value="${esc(draft.directory)}"></label>
+    <div id="projectControls" ${draft.directory?'':'hidden'}>
+      <div class="line"><strong>项目文件</strong>${btn('project','操作文件','under','open')}</div>
+      ${help('填入目录即允许本次行动读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。')}
+      ${choice('files','查看、搜索与监听','initial')+choice('write_file','写入文件','initial')}
+    </div>
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
       choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+

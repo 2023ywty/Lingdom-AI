@@ -40,6 +40,8 @@ pub(crate) const TOOLS: &[Tool] = &[
     clock::TOOL,
     crate::input::TOOL,
     crate::wait::TOOL,
+    crate::files::TOOL,
+    crate::write_file::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {

@@ -2,7 +2,8 @@
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {mkdtempDisposableSync,readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs'
 import {storage,presets} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
 import {query} from '../server/host.ts'
@@ -69,7 +70,7 @@ try{
   await page.route(url+'api/**',async route=>{
     const req=route.request(),u=new URL(req.url())
     try{
-      const value=req.method()==='POST'&&u.pathname==='/api/action'?control.act(req.postDataJSON()):
+      const value=req.method()==='POST'&&u.pathname==='/api/action'?await control.act(req.postDataJSON()):
         query(store,control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'')
       assert.notEqual(value,undefined)
       await route.fulfill({json:{value}})
@@ -161,6 +162,30 @@ try{
   await page.locator('#popup button[type=submit]').click()
   await page.locator('#manualTimer').getByText(/上次计时到时/).waitFor()
   await snap('launch')
+  using project=mkdtempDisposableSync(join(tmpdir(),'ly-browser-project-'))
+  await page.locator('#directory').fill(project.path)
+  for(const name of ['files','write_file'])assert.equal(await page.locator('[data-tool='+name+']').inputValue(),'initial')
+  await click('project')
+  const operation=page.locator('#operation'),submit=page.locator('#popup button[type=submit]')
+  await operation.selectOption('write')
+  await page.locator('#popup input[name=path]').fill('例子.md')
+  await page.locator('#popup textarea[name=text]').fill('测试 <b>原文</b>')
+  await submit.click()
+  await page.locator('#fileResult').getByText(/"created": true/).waitFor()
+  assert.equal(readFileSync(join(project.path,'例子.md'),'utf8'),'测试 <b>原文</b>')
+  await operation.selectOption('read')
+  await submit.click()
+  await page.locator('#fileResult').getByText(/测试 <b>原文/).waitFor()
+  assert.equal(await page.locator('#fileResult b').count(),0)
+  await page.locator('#fileResult button').click()
+  assert.equal(await operation.inputValue(),'write')
+  assert.equal(await page.locator('#popup textarea[name=text]').inputValue(),'测试 <b>原文</b>')
+  await page.locator('#popup textarea[name=text]').fill('新正文')
+  await submit.click()
+  await page.locator('#fileResult').getByText(/"created": false/).waitFor()
+  assert.equal(readFileSync(join(project.path,'例子.md'),'utf8'),'新正文')
+  await click('close')
+  await page.locator('#directory').fill('')
   await click('systems')
   await page.getByText('系统上下文 · 被唤醒',{exact:true}).waitFor()
   await click('close')
@@ -187,5 +212,5 @@ try{
   await page.getByText('原点包含同名章节，以下显示完整原文。').waitFor()
   assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n实际祈愿/)
   assert.deepEqual(errors,[])
-  console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
+  console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, project files, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();rmSync(dir,{recursive:true,force:true})}

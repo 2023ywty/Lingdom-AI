@@ -1,3 +1,5 @@
+import {files,type FileArgs} from './files.ts'
+import {project,writeText,type WriteArgs} from './project.ts'
 import type {Pause} from './segments.ts'
 import {execution} from './execution.ts'
 import {spawn} from 'node:child_process'
@@ -8,7 +10,9 @@ import type {Live, Mode, Model, Run, Scene, Status, Store} from './store.ts'
 import {nextBatch,type Letter,type Source} from './letters.ts'
 
 export const binary='target/dev-small/context-skill.exe'
-export type Command=
+export type FileCommand={directory:string}&({op:'files',args:FileArgs}|{op:'write_file',args:WriteArgs})
+export type Command=FileCommand|NormalCommand
+type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
   | {op:'pause',id:string}
@@ -103,8 +107,15 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     }}
     return id
   }
-  function act(input:Command){
+  const lifetime=new AbortController()
+  function act(input:NormalCommand):string
+  function act(input:FileCommand,signal?:AbortSignal):ReturnType<typeof files>|ReturnType<typeof writeText>
+  function act(input:Command,signal?:AbortSignal){
+    // Direct workbench calls use the same project and file handlers as Core.
     switch(input.op){
+      case 'files':return files(project(input.directory),input.args,
+        signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
+      case 'write_file':return writeText(project(input.directory),input.args)
       case 'create':return store.create(input.name,input.fields)
       case 'edit':
         if(job?.live.name===input.name)throw Error('运行期间暂不能改写此灵的原点')
@@ -151,6 +162,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   }
   return {act,schedule,active:()=>job?.live,async close(){
     closing=true
+    lifetime.abort()
     store.timer.close()
     clearTimeout(timer)
     job?.stop()

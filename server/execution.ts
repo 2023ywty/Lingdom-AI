@@ -1,10 +1,12 @@
+import {files,type FileArgs} from './files.ts'
+import {writeText,type Project,type WriteArgs} from './project.ts'
 import {task,type Handler} from './task.ts'
 import {randomUUID} from 'node:crypto'
 import {clockWait,duration} from './clock.ts'
 import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
@@ -61,7 +63,16 @@ export function execution(store:Store,live:Live,clock:()=>string,
         if(!settled){clear();fail(e)}
       })
     }
-    function execute(expires:number){
+    function execute({expires,workspace}:{expires:number,workspace?:Project}){
+      if(tool==='files'||tool==='write_file'){
+        if(!workspace||Date.now()>=expires)throw Error('工作目录授权已失效')
+        if(tool==='write_file')return answer(writeText(workspace,args))
+        return runTask(async({signal})=>{
+          if(args.op==='watch')live.watch={path:args.path??'.',ms:args.ms??5000}
+          try{return await files(workspace,args,signal,expires)}
+          finally{delete live.watch}
+        },expires)
+      }
       if(tool==='clock_now')return answer({utc:clock()})
       if(tool==='clock_wait')return runTask(async({signal})=>{
         const timer=clockWait(args.ms,expires)
@@ -85,12 +96,12 @@ export function execution(store:Store,live:Live,clock:()=>string,
       if(!args||typeof args!=='object'||Array.isArray(args)||
         (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
         (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
-      const {confirm,expires}=check()
+      const grant=check(),{confirm,expires}=grant
       if(tool==='clock_wait'){
         if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
         duration(args.ms)
       }
-      if(!confirm)return execute(expires)
+      if(!confirm)return execute(grant)
       const pending={tool,call,args,token:randomUUID(),expires}
       store.toolEvent(live,pending,'waiting')
       live.pending=pending
@@ -103,7 +114,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
           store.toolEvent(live,pending,state)
           if(state==='closed')return
           if(state!=='allowed')return fail(state==='denied'?'本次调用未获允许':'本次调用已取消')
-          execute(check().expires)
+          execute(check())
         }catch(e){if(state!=='closed')fail(e)}
       }
     }catch(e){fail(e)}

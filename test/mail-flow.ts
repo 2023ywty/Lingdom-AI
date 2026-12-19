@@ -2,7 +2,8 @@
 // No writable request from this test reaches the user's service. No extra application port.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {existsSync,mkdirSync,mkdtempDisposableSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {existsSync,mkdirSync,mkdtempDisposableSync,writeFileSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
@@ -28,7 +29,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -42,7 +43,7 @@ try{
     if(!req.url().startsWith(url))return route.abort()
     if(req.method()==='GET'&&!u.pathname.startsWith('/api/'))return route.continue()
     try{
-      const value=req.method()==='POST'&&u.pathname==='/api/action'?control.act(req.postDataJSON()):
+      const value=req.method()==='POST'&&u.pathname==='/api/action'?await control.act(req.postDataJSON()):
         query(store,control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'')
       assert.notEqual(value,undefined)
       await route.fulfill({json:{value}})
@@ -225,8 +226,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -412,6 +413,30 @@ try{
       assert.equal(result.elapsedMs>=result.ms,end==='elapsed')
     }
   }
+  for(const allow of [false,true]){
+    using sample=mkdtempDisposableSync(join(tmpdir(),'ly-core-project-'))
+    const directory=sample.path,target=join(directory,'记录.txt')
+    writeFileSync(join(directory,'样本.md'),'来自项目的文字')
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      directory,confirmTools:['write_file']})
+    for(let i=0;i<150&&!control.active()?.pending;i++)await pause(30)
+    assert.equal(control.active()?.pending?.tool,'write_file')
+    assert.equal(existsSync(target),false)
+    await page.reload()
+    await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,'done',d.summary.error)
+    const replies=d.requests[1].input.filter(r=>r.type==='function_call_output')
+    assert.deepEqual(replies.map(r=>r.call_id),['see','save'])
+    assert.equal(JSON.parse(replies[0].output!).text,'来自项目的文字')
+    assert.equal(existsSync(target),allow)
+    if(allow){
+      assert.equal(readFileSync(target,'utf8'),'真实落盘')
+      assert.ok(JSON.parse(replies[1].output!).created)
+    }else assert.match(replies[1].output!,/未获允许/)
+  }
+  console.log('项目读写默认加载，刷新后拒绝或批准真实写入，回执顺序通过。')
   console.log('等待到时、重载后提前结束、完整回执续发及停止不续发通过。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')

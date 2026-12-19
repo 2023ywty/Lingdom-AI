@@ -53,7 +53,9 @@ export async function serve(key:string){
           parts.push(part)
         }
         const action=JSON.parse(Buffer.concat(parts).toString('utf8'))
-        return reply(200,{value:control.act(action)})
+        const abort=new AbortController()
+        res.once('close',()=>abort.abort())
+        return reply(200,{value:await control.act(action,abort.signal)})
       }
       reply(404,{error:'没有这个入口'})
     }catch(e:any){reply(400,{error:e.code?'本地文件读写失败（'+e.code+'）':e.message})}
