@@ -1,4 +1,5 @@
 const shapes={
+ search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0m-2 6 6 6',
  terminal:'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',
  add:'M12 5v14M5 12h14',
  minus:'M5 12h14',

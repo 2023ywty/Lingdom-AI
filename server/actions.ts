@@ -1,3 +1,5 @@
+import type {SearchArgs} from './search.ts'
+import {presets} from './store.ts'
 import type {TerminalArgs} from './terminal.ts'
 import {attachments,viewImage,type ImageArgs,type Upload} from './images.ts'
 import {planPatch,commitPatch,type PatchArgs,type Preview} from './patch.ts'
@@ -19,7 +21,8 @@ export type ImageCommand={op:'view_image',directory:string,args:ImageArgs}
 type RunCommand={op:'run',system?:string}&Omit<Run,'system'>
 type ImageRun=RunCommand&{images:Upload[]}
 export type TerminalCommand={op:'terminal',directory?:string,args:TerminalArgs}
-export type Command=TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type SearchCommand={op:'web_search',model?:string,session?:string,args:SearchArgs}
+export type Command=SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
@@ -129,6 +132,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:SearchCommand,signal?:AbortSignal):ReturnType<Store['search']['execute']>
   function act(input:TerminalCommand,signal?:AbortSignal):ReturnType<Store['terminal']['execute']>
   function act(input:ImageCommand,signal?:AbortSignal):ReturnType<typeof viewImage>
   function act(input:ImageRun,signal?:AbortSignal):Promise<string>
@@ -138,6 +142,11 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   function act(input:Command,signal?:AbortSignal){
     // Direct workbench calls use the same project and file handlers as Core.
     switch(input.op){
+      case 'web_search':{
+        const model=input.model??presets[0].model
+        if(!presets.some(p=>p.model===model))throw Error('请检查搜索使用的模型')
+        return store.search.execute(input.args,model,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal,input.session)
+      }
       case 'terminal':return store.terminal.execute(input.args,signal??lifetime.signal,
         input.directory&&input.args?.op==='start'?project(input.directory):undefined)
       case 'view_image':return viewImage(project(input.directory),input.args,

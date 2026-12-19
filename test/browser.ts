@@ -55,7 +55,12 @@ try{
     console.log('live',id)
   }
   // Use deterministic, disposable records for the remaining UI checks.
-  const store=storage(dir,root)
+  const store=storage(dir,root,async({id,model,args},_,submit)=>{
+    const {context,...commands}=args
+    submit({id,model,commands,...(context?{input:context}:{})})
+    return {output:'离线来源 (https://example.org/manual)\n仅在正文中的网址',results:[
+      {url:'javascript:alert(1)',title:'无效协议'},{url:'https://example.org/test',ref_id:'test0',title:'<b>外部文字</b>'}]}
+  })
   const control=actions(store,dir,()=>{throw Error('fixture cannot start a worker')})
   shutdown=control.close
   for(const name of ['甲','乙'])store.create(name,{wish:'页面测试'})
@@ -164,6 +169,21 @@ try{
   await page.locator('#popup button[type=submit]').click()
   await page.locator('#manualTimer').getByText(/上次计时到时/).waitFor()
   await snap('launch')
+  assert.equal(await page.locator('[data-tool=web_search]').inputValue(),'deferred')
+  await click('web_search','#navigation')
+  await page.locator('#searchText').fill('仅测试')
+  await page.locator('#context').fill('用户选取')
+  await page.locator('#popup button[type=submit]').click()
+  await page.locator('#searchResult .source-card').nth(1).waitFor()
+  assert.equal(await page.locator('#searchResult .source-link').count(),2)
+  assert.equal(await page.locator('#searchResult b').count(),0)
+  await page.locator('#searchResult').getByText('从正文提取').waitFor()
+  await page.locator('[data-source=test0]').click()
+  assert.equal(await page.locator('#searchText').inputValue(),'test0')
+  assert.equal(await page.locator('#kind').inputValue(),'find')
+  assert.equal(await page.locator('#context').inputValue(),'')
+  await snap('search')
+  await click('close','#popup')
   assert.equal(await page.locator('[data-tool=terminal]').inputValue(),'initial')
   await click('terminal','#navigation')
   await page.locator('#cmd').fill('Write-Output "READY"; $line=[Console]::ReadLine(); Write-Output ("DONE-"+$line); exit 6')

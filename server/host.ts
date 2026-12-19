@@ -8,6 +8,7 @@ import {core,data,root,host,port,url,sign,valid} from './entry.ts'
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript'}
 export function query(store:Store,live:Live|undefined,path:string,id:string,against=''){
   switch(path){
+    case '/api/search':return id?store.search.read(id):store.search.recent()
     case '/api/state':return store.state(live)
     case '/api/letter':return store.mail.open(id)
     case '/api/spirit':return store.profile(id)

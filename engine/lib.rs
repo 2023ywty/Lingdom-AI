@@ -13,5 +13,6 @@ mod write_file;
 mod patch;
 mod view_image;
 mod terminal;
+mod web_search;
 mod input;
 mod dispatch;

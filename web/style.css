@@ -214,3 +214,14 @@ svg{flex-shrink:0;vertical-align:middle}
 #console #process{padding:6px 0;font-size:11px}
 #console #stdin{min-width:80px;flex:1}
 #console .help{margin-top:12px}
+
+#popup:has(#searchPanel){width:min(990px,94vw)}
+#searchPanel{display:grid;grid-template-columns:295px minmax(0,1fr);gap:24px}
+#searchPanel #filters{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+#searchPanel #filters[hidden],#searchPanel #extra[hidden]{display:none}
+#searchResult{margin-top:14px;max-height:57vh;overflow:auto;scrollbar-width:thin}
+.source-card{padding:10px 12px;margin:6px 0;border:1px solid var(--line);border-radius:9px}
+.source-card .line{color:var(--muted);margin-top:3px}
+.source-link{display:block;overflow-wrap:anywhere;color:var(--mint);text-decoration:none}
+.source-link small{display:block;color:var(--muted);font-size:11px}
+.source-link:hover{background:#99ebd710}

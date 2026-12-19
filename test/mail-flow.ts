@@ -20,7 +20,13 @@ const temp=fixture.path,dir=join(temp,'灵域·AI-数据'),cwd=join(temp,'codex-
 mkdirSync(cwd)
 mkdirSync(join(temp,'home'))
 mkdirSync(join(dir,'行动'),{recursive:true})
-const store=storage(dir,root)
+let searchFails=false
+const store=storage(dir,root,async({id,model,args},_signal,submit)=>{
+  const {context,...commands}=args
+  submit({id,model,input:context,commands})
+  if(searchFails)return {error:'搜索服务 HTTP 429'}
+  return {output:'离线搜索正文',results:[{url:'https://doc.rust-lang.org/',title:'Rust 文档'}]}
+})
 const intro="灵域，AI-native world，L'灵 est condamné à être libre。——To 灵"
 store.saveSystem('收信寄信','',intro+'\n信件地址：\n对方留言：')
 let at=Date.now(),runs=0
@@ -29,7 +35,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image','search','search','search'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -83,6 +89,7 @@ try{
   assert.equal(first.summary.name,'乙')
   assert.equal(first.requests.length,3)
   assert.ok(first.requests.every(r=>r.tools?.visible.includes('terminal')))
+  assert.equal(first.requests[0].tools?.access?.web_search,'deferred')
   assert.equal(first.events.length,3)
   for(const [i,events] of first.events.entries()){
     const names=events.map(row=>(row as {event:string[]}).event[0])
@@ -233,8 +240,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal'],visible:['select_context','send_letter','terminal'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search'],visible:['select_context','send_letter','terminal'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial',web_search:'deferred'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -261,7 +268,7 @@ try{
   assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
   assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
   const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(String(i.output!)))
-  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['select_context','send_letter'])
+  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['select_context','send_letter','web_search'])
   assert.ok(outputs2[1].error)
   assert.deepEqual(outputs2[2].loaded,['send_letter'])
   assert.match(outputs2[3].error,/not loaded/)
@@ -496,6 +503,38 @@ try{
       assert.match(output[0].image_url!,/^data:image\/png;base64,/)
     }else assert.match(String(output),/未获允许/)
   }
+  for(const allow of [false,true]){
+    const before=store.search.recent().length
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],confirmTools:['web_search']})
+    for(let i=0;i<180&&!control.active()?.pending;i++)await pause(30)
+    const pending=control.active()?.pending
+    assert.equal(pending?.tool,'web_search',store.detail(id).summary.error)
+    assert.equal(store.search.recent().length,before)
+    await page.reload()
+    await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,'done',d.summary.error)
+    assert.ok(!d.requests[0].tools?.visible.includes('web_search'))
+    assert.ok(d.requests[1].tools?.visible.includes('web_search'))
+    const output=d.requests[2].input.find(i=>i.type==='function_call_output'&&i.call_id==='query')!.output
+    assert.equal(store.search.recent().length,before+Number(allow))
+    if(!allow){assert.match(String(output),/未获允许/);continue}
+    const entry=store.search.read(store.search.recent()[0].key)
+    assert.deepEqual(entry.source,{run:id,call:'query',round:2})
+    assert.equal(entry.request?.id,d.requests[1].thread_id)
+    assert.equal(entry.request?.input,'仅这段文字')
+    assert.deepEqual(output,[{type:'input_text',text:'离线搜索正文'}])
+    assert.ok(!JSON.stringify(d.requests[2].input).includes('Rust 文档'))
+  }
+  searchFails=true
+  const failedQuery=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  for(let i=0;i<180&&control.active();i++)await pause(30)
+  const failure=store.detail(failedQuery)
+  assert.equal(failure.summary.status,'done',failure.summary.error)
+  assert.match(String(failure.requests[2].input.find(i=>i.type==='function_call_output'&&i.call_id==='query')!.output),/429/)
+  assert.ok(failure.events[1].some(row=>(row as any).event[0]==='tool_end'&&(row as any).event[3]===false))
+  console.log('搜索按需加载、逐次拒绝与允许、指定文字、结构化来源和正文分离通过。')
   console.log('首轮附图、候选图片、项目看图逐次允许与拒绝、原生图片回执通过。')
   console.log('补丁差异、重载确认、版本冲突、成功回执与 CRLF 保留通过。')
   console.log('项目读写默认加载，刷新后拒绝或批准真实写入，回执顺序通过。')

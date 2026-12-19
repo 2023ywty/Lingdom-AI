@@ -32,6 +32,7 @@
 | `select_context` | 初念 → 构思 · 工具说明 | [构思操作表](../.agents/skills/select-context/SKILL.md)由工具声明和网页共用。可选材料由本次思维提供，见[选取上下文](../engine/选取上下文.md) |
 | `clock_now` | 初念 → 本次工具设置 → 读取服务器时间 | 读取当前服务器的 UTC 时间，网页手动读取不调用模型 |
 | `files` | 初念 → 工作目录 → 查看、搜索与监听 | [定位、枚举、读取、搜索、监听](../engine/files.rs)使用工作目录内的相对路径 |
+| `web_search` | 顶栏 → 搜索，初念 → 本次工具设置 | [独立网络搜索](../engine/web_search.rs)，初念、试跑和自动收信默认按需加载 |
 | `terminal` | 顶栏 → 终端，初念 → 本机终端 | [命令与进程](../engine/terminal.rs)使用当前 Windows 用户权限。默认起始加载，包括自动收信 |
 | `view_image` | 初念 → 工作目录 → 操作文件 → 查看图片 | [图像回执](../engine/view_image.rs)与文件读取共用加载和确认设置 |
 | `apply_patch` | 初念 → 工作目录 → 写入与补丁 | [官方补丁](../engine/patch.rs)处理新增、局部修改、移动与删除。四类共用写入设置 |
@@ -49,6 +50,25 @@
 需要模型在行动中提问时，把「请求输入」设为起始加载或按需加载。提交的文字会进入工具回执和后续模型请求，保留在本机行动记录中。跳过会返回一条错误回执，模型仍可继续。要结束行动请点「停止」。等待与工具确认共用本段的 90 秒时限。刷新后可找回问题，尚未提交的文字不落盘。
 
 接口使用 `"toolAccess":{"request_input":"initial"}`。当 `active.pending.question` 有值时，向同一入口提交 `{"op":"input","id":"当前行动编号","token":"本次输入标识","text":"答复原文"}`，跳过时传 `"text":null`。若同时要求执行前确认，先用 `decide` 允许本次提问，再读取新标识答复。服务会拒绝旧标识、空白答复以及跨行动输入。
+
+### 网络搜索
+
+顶栏「搜索」直接使用当前订阅的搜索服务。输入查询词，可选域名和最近天数。「附带文字」留空时不传对话。网页还可打开链接、查找页内文字、访问页面中的编号链接。选择最近记录可继续使用这次搜索的引用编号。点击「在此页查找」只填入来源，输入查找文字后再点「发起搜索」。点击来源标题会在外部页面打开网址。关闭弹窗会取消本机等待，已提交的请求可能仍有消耗。
+
+模型工具名为 `web_search`。初念、试跑、自动收信默认均按需加载。通过 `select_context` 的 `{"op":"tools","keys":["web_search"]}` 加载，下一次推理才显示搜索参数。初念可改成起始加载或关闭，也可勾选逐次确认。模型使用本轮模型名和 Core 线程编号作为搜索会话标识。工具不会自动提取系统文字、原点、往来或最近对话。模型可主动把文字写入 `context`，搜索词与附带文字都会发至搜索服务。
+
+网页和自动化使用 `POST /api/action`。最小例子为 `{"op":"web_search","args":{"search_query":[{"q":"Rust","domains":["doc.rust-lang.org"]}]}}`。手动默认用 Luna，对同一会话追加操作可传上一条回执的顶层 `session`。模型只填写 `args` 内部参数。「组合指令 · JSON」可直接粘贴 `args` 对象。每项为数组，允许组合。以下字段对应本机官方 `SearchCommands`，可用范围取决于模型与订阅端点。
+
+| 字段 | 单项内容 |
+|---|---|
+| search_query、literature_search_query、image_query | q，可选 recency 天数、domains 域名数组 |
+| open、find、click、screenshot | ref_id。分别可选 lineno、必填 pattern、必填 id、必填 pageno（从 0 起） |
+| weather、time | location，可选 start 和 duration。时间使用 utc_offset |
+| finance、sports | ticker 和 type，可选 market。赛事使用 fn 和 league，可选 team、opponent、date_from、date_to、num_games、locale、tool |
+
+其他可选字段为 `context` 文本、`response_length`（short、medium、long）和 `max_output_tokens`（默认 4000）。在一次工具处理内最多等待 45 秒，另受本段剩余时限影响，不自动重试。仅将搜索正文作为原生输入文本回传模型，错误会明确返回。结构化结果留在本机，可能为空，页面另标注从正文标题提取的链接。图片检索和 PDF 截图沿用搜索服务的返回格式，此入口不自动向模型插入图片。
+
+记录保存在数据目录的 `网络搜索/<搜索编号>.jsonl`。提交标记表示开始调用官方客户端，不能单独证明服务端已接收。工具记录保留行动、轮次、调用编号及实际参数。搜索服务没有提供单次 Token 数或金额，模型用量仍以各轮推理回执为准。
 
 ### 本机终端
 
@@ -227,6 +247,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | HTTP | 作用 | 网页 |
 |---|---|---|
 | GET /health | 服务标识 | 启动检查 |
+| GET /api/search?id=搜索编号 | 单次完整搜索记录。省略 id 返回最近 24 次摘要 | 搜索 → 历史 |
 | GET /api/state | 灵、信封、收信设置、记录摘要、运行状态、试用计时、模型组合与构思说明 | 页面同步 |
 | GET /api/spirit?id=名字 | 灵的原点、意象和本体思维 | 原点 |
 | GET /api/letter?id=信件编号 | 信封与 Markdown 正文 | 信件详情 |
@@ -251,6 +272,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | `retry` | id 中断的试跑编号 | 重试第 N 次推理 | 新行动编号 |
 | `variant` | id 来源试跑编号、system 本次系统文字 | 同线程对照 | 新行动编号 |
 | `files` | directory、args | 操作文件 → 定位、枚举、读取、搜索、监听 | 对应操作结果 |
+| `web_search` | args 搜索指令，可选 model、session | 顶栏 → 搜索 | 搜索编号、请求、返回正文、来源、时间或错误 |
 | `terminal` | args.op 及下文终端参数，启动时可选 directory | 顶栏 → 终端 | 进程列表或进程编号、输出、状态、分页与退出码 |
 | `view_image` | directory、args.path、可选 args.detail | 操作文件 → 查看图片 | 编码后的图像数据、原始与输出尺寸、格式和字节数 |
 | `apply_patch` | directory、args.patch、可选 version | 文件补丁 → 预览差异 → 应用这份补丁 | 差异、版本，落盘后附 applied |

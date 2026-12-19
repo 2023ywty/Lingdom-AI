@@ -82,6 +82,7 @@ export function launch(p:Profile,state:State,draft:Draft){
     ${choice('terminal','命令与交互','initial')}
     ${help('按当前 Windows 用户权限执行，可访问目录外文件、网络和其他终端，独立于文件工具开关。进程跨行动保留，关闭面板不会停止。')}
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
+      choice('web_search','网络搜索','deferred')+help('使用本机订阅。仅附带调用时主动填写的文字。')+
       choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+
       choice('clock_wait','等待','off')+'<div id="manualTimer">'+timerView(state.timer)+'</div>'+

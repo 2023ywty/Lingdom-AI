@@ -37,7 +37,7 @@ pub(crate) const TOOL: Tool = Tool {
                 detail: Some(detail),
             },
         ]);
-        Ok(Effect::Media(result, payload))
+        Ok(Effect::Native(result, payload))
     },
 };
 
