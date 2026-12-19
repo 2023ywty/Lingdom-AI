@@ -32,7 +32,7 @@
 .ov-queue,.ov-rank{max-height:24vh;overflow:auto;scrollbar-width:thin}
 .ov-queue button{grid-template-columns:minmax(0,1fr) auto;font-size:12px}
 .ov-queue span:last-child{color:#efbc7c}
-.ov-live{width:100%;display:flex;align-items:center;gap:7px;text-align:left;color:var(--accent);padding:9px;background:var(--hover)}
+.ov-live{width:100%;overflow-wrap:anywhere;display:flex;align-items:center;gap:7px;text-align:left;color:var(--accent);padding:9px;background:var(--hover)}
 .ov-sum{display:flex;align-items:baseline;gap:8px;margin:8px 0}
 .ov-sum b{color:var(--accent);font-size:22px}
 .ov-rank>*{display:grid;width:100%;text-align:left;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 14px;padding:6px 0;align-items:center;font-size:13px}

@@ -1,4 +1,5 @@
 import type {State} from '../../server/store.ts'
+import {runType,liveLabel} from '../mind'
 import {model,status} from '../records'
 import {btn,esc,n,opt,time} from '../ui'
 import './overview.css'
@@ -6,10 +7,9 @@ import './overview.css'
 type Rows=State['records']
 type Row=Rows[number]
 const when=(r:Row)=>r.started?time(r.started):'—'
-const source=(r:Row)=>r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'启蒙':r.mode==='letter'?'收信':'试跑'
 const engine=(r:Row)=>model(r.model)+' · '+(r.effort||'—')
 const tokens=(r:Row)=>r.total==null?'用量未知':n(r.total)+' Token'
-const title=(r:Row)=>[when(r),r.name,source(r),engine(r),status[r.status],tokens(r)].join('　')
+const title=(r:Row)=>[when(r),r.name,runType(r),engine(r),status[r.status],tokens(r)].join('　')
 const total=(rows:Rows)=>rows.reduce((sum,r)=>sum+(r.total??0),0)
 const unknown=(rows:Rows)=>rows.filter(r=>r.total==null).length
 const amount=(rows:Rows)=>rows.length&&unknown(rows)===rows.length?'—':n(total(rows))
@@ -38,17 +38,15 @@ function activity(rows:Rows){
 function history(rows:Rows){
   const cells=(values:string[])=>values.map(value=>'<span>'+esc(value)+'</span>').join('')
   return `<div class="ov-log"><div>${cells(['开始','灵','行动','模型 · 强度','结果摘要','状态','思考','Token'])}</div>`+
-    rows.map(r=>open(r,cells([when(r),r.name,source(r),engine(r),r.error||r.final?.replaceAll('**','')||'—',
+    rows.map(r=>open(r,cells([when(r),r.name,runType(r),engine(r),r.error||r.final?.replaceAll('**','')||'—',
       r.status==='paused'?'已暂停':status[r.status],n(r.rounds),n(r.total??undefined)]))).join('')+'</div>'
 }
 
-function queue({active,records,unavailable}:State){
+function queue({running,records,unavailable}:State){
   const issues=Object.entries(unavailable??{}).map(([name,error])=>
     '<p class="error">未载入 '+esc(name)+' · '+esc(error)+'。修复后重启服务。</p>').join('')
-  const pending=active?.pending
-  const actions=records.filter(r=>r.id!==active?.id&&(r.unread||r.questions||r.status==='paused'))
-  const live=active?btn('live',active.name+' · '+(pending?.wait?'计时中':pending?.question?'等待答复':
-    pending?'等待确认 · '+pending.tool:active.round?'思考 '+active.round+' 进行中':'正在启动'),'ov-live','pulse'):''
+  const actions=records.filter(r=>r.unread||r.questions||r.status==='paused')
+  const live=running.map(l=>btn('detail',liveLabel(l),'ov-live','pulse',l.id)).join('')
   const rows=actions.map(r=>open(r,`<span>${esc(r.name)} · ${when(r)}</span><span>`+
     [r.questions&&r.questions+' 待答',r.unread&&r.unread+' 未读',r.status==='paused'&&'已暂停'].filter(Boolean).join(' · ')+'</span>')).join('')
   return heading('现场与待处理',btn('inbox','交互','under','chat'))+issues+live+

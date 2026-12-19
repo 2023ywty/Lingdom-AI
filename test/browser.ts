@@ -111,8 +111,10 @@ try{
   await page.route(url+'api/**',async route=>{
     const req=route.request(),u=new URL(req.url())
     try{
+      const id=u.searchParams.get('id')??'',runs=parallel.length?parallel:control.running()
+      const current=u.pathname==='/api/run'?runs.find(l=>l.id===id):runs[0]
       const value=req.method()==='POST'&&u.pathname==='/api/action'?await control.act(req.postDataJSON()):
-        query(store,parallel[0]??control.active(),u.pathname,u.searchParams.get('id')??'',u.searchParams.get('against')??'',parallel.length?parallel:control.running())
+        query(store,current,u.pathname,id,u.searchParams.get('against')??'',runs,u.searchParams.get('path')??'')
       assert.notEqual(value,undefined)
       await route.fulfill({json:{value}})
     }catch(e){await route.fulfill({status:400,json:{error:String(e instanceof Error?e.message:e)}})}
@@ -149,6 +151,11 @@ try{
     await click('heart')
     const heart=page.locator('#heartPanel')
     const use=(key:string)=>heart.locator('[data-heart="'+key+'"]').click()
+    await heart.locator('#heartPath').fill('原点.md')
+    await use('read')
+    await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('#heartPanel textarea')?.value.startsWith('# 原点'))
+    assert.ok(await heart.locator('textarea').evaluate((e:HTMLTextAreaElement)=>e.readOnly))
+    assert.ok(await heart.locator('[data-heart=write]').isDisabled())
     await use('range')
     const body=heart.locator('textarea')
     const rule=JSON.parse(await body.inputValue())
@@ -473,6 +480,36 @@ try{
   await click('detail','#foot')
   await page.locator('.approval').getByText('问题0').waitFor()
   assert.equal(await page.locator('#toolInput').inputValue(),'仅属于问题零')
+  // A pending question on one spirit must not divert a direct link to another.
+  const hero='独立验收'
+  store.create(hero,{domain:'格林童话'})
+  const ref=store.prepare({name:hero,mode:'trial',origin:store.profile(hero).origin,system:'试跑正文',...presets[1]})
+  store.finish(ref,'done')
+  const review=store.wake(hero,'梳理印象',{tick:10,events:[],messages:[]})
+  parallel[1]={...review,round:1,text:'',stopping:false,waitingTick:11}
+  await page.goto(url+'debug?spirit='+encodeURIComponent(hero))
+  await page.locator('#desk .ov').waitFor()
+  assert.equal(await page.locator('#account .name').innerText(),hero)
+  const running=page.locator('.ov-live')
+  assert.equal(await running.count(),2)
+  assert.match(await running.nth(0).innerText(),/甲 · 试跑 · 等待答复/)
+  assert.match(await running.nth(1).innerText(),/独立验收 · 梳理印象 · 等待刻度 11/)
+  await running.nth(1).click()
+  await page.locator('#monitor').getByText(/等待刻度 11/).waitFor()
+  assert.doesNotMatch(await page.locator('#monitor').innerText(),/正在进行第 1 次思考/)
+  assert.equal(await page.locator('#monitor [data-do=pause]').count(),0)
+  await click('launch','#navigation')
+  assert.equal(await page.locator('#preset').inputValue(),'1')
+  assert.equal(await page.locator('#foot [data-do=detail]').getAttribute('data-id'),testId)
+  await page.locator('#mode').selectOption('first')
+  assert.equal(await page.locator('#foot [data-do=run]').innerText(),'开启启蒙')
+  await page.locator('#launchModes button').last().click()
+  assert.equal(await page.locator('#reference select').inputValue(),ref)
+  await page.goto(url)
+  await click('people','#account')
+  await page.locator('#popup [data-id="'+hero+'"]').click()
+  await page.locator('#account').getByText(hero,{exact:true}).waitFor()
+  assert.equal(await page.locator('#sheet [data-do=heart], #sheet [data-do=impressions]').count(),0)
   assert.deepEqual(errors,[])
   console.log('Edge: paired, reload, origin, read-only origin, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();await shutdown?.();rmSync(dir,{recursive:true,force:true})}

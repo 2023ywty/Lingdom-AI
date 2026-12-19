@@ -61,7 +61,7 @@ export function configure(s:State,done:()=>Promise<void>){
     tools.map((name,i)=>'<label>'+['请求输入','通知','计时等待'][i]+'<select name="'+name+'">'+
       opt('deferred','按需加载')+opt('confirm','按需加载 · 每次确认',s.receiveTools[name]==='confirm')+
       opt('off','关闭',s.receiveTools[name]==='off')+'</select></label>').join('')+
-    help('即时提问与逐次确认共用本段 90 秒时限，超时将停止行动。')+
+    help('即时提问与逐次确认的 90 秒时限从当轮模型请求开始计算，超时将停止行动。')+
     help('收信时寄出的新信也会自动唤醒收件灵。关闭网页后，本机服务仍继续处理。'),
     '保存',async data=>{
       await act({op:'receive_model',channels:Object.fromEntries(tools.map(t=>[t,String(data.get(t))])),...s.presets[Number(data.get('preset'))]})

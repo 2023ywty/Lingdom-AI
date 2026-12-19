@@ -12,7 +12,8 @@
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit",
     "test:browser": "node test/browser.ts",
-    "test:mail": "node test/mail-flow.ts"
+    "test:mail": "node test/mail-flow.ts",
+    "test:grimm": "node test/grimm.ts"
   },
   "dependencies": {
     "@xterm/xterm": "6.0.0",

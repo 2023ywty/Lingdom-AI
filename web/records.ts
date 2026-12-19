@@ -14,7 +14,7 @@ import type {Preview} from '../server/patch.ts'
 import {messages,choices} from './interactions'
 import {waitView} from './clock'
 import {icon} from './marks'
-import {model,fold,pre,prose,entries,tool,meta,heart} from './mind'
+import {model,fold,pre,prose,entries,tool,meta,heart,runType} from './mind'
 export {model,fold,pre,prose,showMinds} from './mind'
 
 export const status={running:'运行中',paused:'已暂停 · 待续发',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
@@ -51,7 +51,7 @@ function list(rows:RecordRow[],ordinals:Map<string,number>){
     <span class="grow"><span class="row"><strong>${esc(model(r.model))} · ${esc(r.effort)}</strong>
     <small>${r.started?time(r.started):''}</small></span>
     <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||status[r.status])}</span>
-    <span class="hint">${r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'启蒙':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
+    <span class="hint">${runType(r)} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
 const decisions:Record<string,string>={waiting:'等待确认',allowed:'已允许',denied:'已拒绝',cancelled:'已取消',expired:'确认超时',closed:'进程退出，未执行'}
@@ -166,7 +166,7 @@ function parallel(event:unknown[]){
 }
 function waitLabel(rows:Row[],event:unknown[]){
   const state=String(event[3])
-  const label=({waiting:'开始等待',elapsed:'到时',interrupted:'提前结束',expired:'本段超时'}[state]??decisions[state])
+  const label=({waiting:'开始等待',elapsed:'到时',interrupted:'提前结束',expired:'本轮超时'}[state]??decisions[state])
   const result=rows.find(r=>r.event?.[0]==='tool_end'&&r.event[1]===event[1])?.event[4] as {elapsedMs?:number}|undefined
   const elapsed=state!=='waiting'&&typeof result?.elapsedMs==='number'?'，实际 '+result.elapsedMs+' ms':''
   return ' · '+label+' · 计划 '+event[6]+' ms'+elapsed+' · '+event[1]
@@ -249,7 +249,7 @@ export function report(d:Detail,live:Live|undefined,controls:string){
     ${metrics({'思考':r.rounds+' 次','总 Token':n(r.total??undefined),'回执累计用时':seconds(r.elapsed),'输入':n(inputTokens),'输出':n(sum('output_tokens')),'其中推理':n(sum('reasoning_output_tokens')),'缓存输入':n(cached),'未缓存输入':valid?n(inputTokens-cached):'—','命中占比':cache})}
     <div class="column"><div class="controls">${controls}</div>
     ${d.projectMissing?help('工作目录不可用或已被替换。暂停中的行动可以重新接入后续发。'):''}
-    ${live?.waitingTick?help('等待刻度 '+live.waitingTick+' · 当前未发起新的模型请求'):''}
+    ${live?.waitingTick?help('等待刻度 '+live.waitingTick+' · 当前未发起新的模型请求。等待刻度期间只能停止，不能立即保存暂停点。'):''}
     ${'delivery' in r&&r.delivery?fold('触发刻度 '+r.delivery.tick+' · 合并事件',json(r.delivery)):''}
     ${live?.communicating?help('正在等待 HTTP 响应'):''}
     ${live?.searching?help('正在等待网络搜索回执'):''}
@@ -257,7 +257,7 @@ export function report(d:Detail,live:Live|undefined,controls:string){
     ${live?.pausing?help('已请求本轮后暂停。当前工具仍会执行，若模型直接给出最终回答则结束。'):''}
     ${d.pause&&!d.projectMissing?help((d.pause.reason==='input'?'思考已结束，另有待答问题或待发送输入':d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的脑海已保存，等待续发。'):''}
     ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
-    ${live?.pending?approval(live):live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
+    ${live?.pending?approval(live):live&&!live.waitingTick?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
     ${messages(d,!!d.pause||!!live&&!live.stopping&&!live.closed)}
     ${r.error?`<p class="error">${esc(r.error)}</p>`:''}
     <div id="plot"></div>

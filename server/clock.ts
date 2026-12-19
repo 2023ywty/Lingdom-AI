@@ -13,7 +13,7 @@ export function duration(ms:number){
 export function clockWait(ms:number,expires=Infinity){
   duration(ms)
   const started=Date.now(),due=started+ms
-  if(due>=expires)throw Error('等待时长超出本段剩余时间（'+Math.max(0,expires-started)+' ms），未开始等待')
+  if(due>=expires)throw Error('等待时长超出本轮剩余时间（'+Math.max(0,expires-started)+' ms），未开始等待')
   const timing={ms,started,due},token=randomUUID()
   const start=performance.now()
   const {promise,resolve}=Promise.withResolvers<WaitResult>()

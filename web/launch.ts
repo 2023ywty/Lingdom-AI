@@ -2,7 +2,7 @@ import {icon} from './marks'
 import type {Profile,State,ToolAccess} from '../server/store.ts'
 import {reading} from './reading'
 import {btn,el,esc,help,opt,sep,time} from './ui'
-import {fold,model,pre} from './mind'
+import {fold,model,pre,isLaunch,runType} from './mind'
 import {bindPictures,pictureFields} from './pictures'
 import {timerView} from './clock'
 
@@ -28,10 +28,10 @@ function policies(draft:Draft,mail:boolean,timer:State['timer']){
     ${choice('environment','执行环境','可读取全部环境变量（含密钥）、接入或切换项目，修改后续终端环境。')}
     ${choice('web_search','网络搜索','使用本机订阅。仅附带调用时主动填写的文字。')}
     ${choice('http_request','网络通信','可访问公网、本机及局域网。完整请求与响应含凭据明文保存在本机。')}
-    ${choice('request_input','请求输入','即时答复计入本段 90 秒，异步答复随下次自然请求送入。')}
+    ${choice('request_input','请求输入','即时答复时限从本轮请求开始计 90 秒，异步答复随下次自然请求送入。')}
     ${choice('notify','工作台通知','仅在灵域网页显示，不等待答复。')}
     ${choice('clock_now','服务器时间','读取本机服务器的 UTC 时间。')}
-    ${choice('clock_wait','等待','计入本段时限，可在运行记录中提前结束。')}
+    ${choice('clock_wait','等待','工具时限从本轮请求开始计 90 秒，可在运行记录中提前结束。')}
     ${mail?choice('send_letter','寄信','独立试跑也会真实投递，自动收信将使用订阅。',true):''}
     <div id="filePolicy" class="hint"></div>
     ${choice('files','读取与看图','含目录枚举、搜索、监听和图片读取。读取内容可能发送给模型。',true)}
@@ -42,8 +42,7 @@ function policies(draft:Draft,mail:boolean,timer:State['timer']){
 
 export function launch(p:Profile,state:State,draft:Draft){
   const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='启蒙'&&m.heart)
-  if(!fresh)draft.mode='trial'
-  const modes=fresh?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first','写入本体的启蒙',draft.mode==='first')}</select></label>`:''
+  const modes=fresh||draft.mode==='first'?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first',fresh?'写入本体的启蒙':'本体已有启蒙',draft.mode==='first')}</select></label>`:''
   return `<div class="workbench" id="launch">
     <div class="column">
       <div class="line"><strong>本次系统上下文</strong><div>${btn('systems','共用原文','under','settings')}<button id="resetSystem" class="under">还原</button><button id="clear" class="under">清空</button></div></div>
@@ -75,10 +74,10 @@ function references(a:Draft,state:State,name:string){
   const list=rows.filter(r=>r.mode!=='letter')
   const panel=el('reference'),buttons=el('launchModes').querySelectorAll('button')
   function draw(){
-    const r=list.find(x=>x.id===a.reference)??list[0]
+    const r=list.find(x=>x.id===a.reference)??list.find(isLaunch)??list[0]
     if(!r){panel.innerHTML=help('有启蒙或试跑记录后，可在这里对照原文和输出。');return}
     a.reference=r.id
-    panel.innerHTML='<select aria-label="参照记录">'+list.map(x=>opt(x.id,'#'+(rows.length-rows.indexOf(x))+'　'+time(x.started)+'　'+model(x.model)+' · '+x.effort,x.id===r.id)).join('')+'</select>'+
+    panel.innerHTML='<select aria-label="参照记录">'+list.map(x=>opt(x.id,'#'+(rows.length-rows.indexOf(x))+'　'+runType(x)+'　'+time(x.started)+'　'+model(x.model)+' · '+x.effort,x.id===r.id)).join('')+'</select>'+
       '<div class="line"><span class="hint">'+r.rounds+' 次思考 · '+(r.total?.toLocaleString('zh-CN')??'—')+' Token</span>'+
       btn('detail','打开详情','under','open',r.id)+'</div><h3>当时的系统上下文</h3>'+
       (r.system==null?help('未记录'):pre(r.system||'（空）'))+'<h3>最后输出</h3>'+
@@ -95,7 +94,8 @@ function references(a:Draft,state:State,name:string){
   buttons.forEach((b,i)=>b.onclick=()=>show(!!i))
   show(!!a.showReference)
 }
-export function bindLaunch(a:Draft,state:State,name:string){
+export function bindLaunch(a:Draft,state:State,p:Profile){
+  const name=p.name
   references(a,state,name)
   bindPictures(a)
   const system=el<HTMLTextAreaElement>('system')
@@ -119,7 +119,7 @@ export function bindLaunch(a:Draft,state:State,name:string){
   directory.oninput=()=>{a.directory=directory.value.trim();count()}
   const preset=el<HTMLSelectElement>('preset'),steps=el<HTMLSelectElement>('steps')
   const timeout=el<HTMLInputElement>('timeout')
-  timeout.oninput=()=>{a.timeout=timeout.valueAsNumber}
+  timeout.oninput=()=>{a.timeout=timeout.valueAsNumber;hint()}
   for(const field of fields){
     const name=field.dataset.tool as keyof ToolAccess
     const confirm=el('launch').querySelector<HTMLInputElement>('[data-confirm="'+name+'"]')!
@@ -136,13 +136,26 @@ export function bindLaunch(a:Draft,state:State,name:string){
     }
   }
   const mode=el<HTMLSelectElement>('mode')
+  const button=el('foot').querySelector<HTMLButtonElement>('[data-do=run]')!
+  const used=p.minds.some(m=>m.title==='启蒙'&&m.heart)
   function hint(){
-    el('modeHint').textContent=(a.mode==='trial'?'试跑单独保存。':'写入本体的启蒙。')+'单次推理最多 90 秒，次数用完仍需继续时暂停。'
-    const button=el('foot').querySelector<HTMLButtonElement>('[data-do=run]')
-    if(!button)return
+    const trial=a.mode==='trial'
+    const occupied=state.running.find(l=>trial?l.mode==='trial':l.name===name&&l.mode!=='trial'&&l.thought==='启蒙')
+    const blocked=!trial&&used&&!occupied
+    const modeText=trial?'试跑思维单独保存，工具执行和寄信仍会生效。':blocked?'本体已有启蒙。如需试跑，请主动切换运行方式。':
+      '写入本体的启蒙。'+(p.birth.domain==='格林童话'?'若已开启梳理印象，行动结束后还会自动消耗订阅。':'')
+    el('modeHint').textContent=modeText+'单次推理最多 '+(a.timeout||90)+' 秒，次数用完仍需继续时暂停。'
+    button.disabled=blocked
+    button.dataset.do=occupied?'detail':'run'
+    button.dataset.id=occupied?.id??''
+    if(occupied){
+      el('runSummary').textContent=occupied.name+' · '+runType(occupied)+'运行中'
+      button.innerHTML=icon('pulse',16)+'查看正在运行的思维'
+      return
+    }
     const m=state.presets[a.preset]
     el('runSummary').textContent=model(m.model)+' · '+m.effort+' · '+(a.steps===1?'单步':'最多 '+(a.steps??10)+' 次')
-    button.innerHTML=icon('play',16)+(a.mode==='trial'?'独立试跑':'开启启蒙')
+    button.innerHTML=blocked?'已有启蒙':icon('play',16)+(trial?'独立试跑':'开启启蒙')
   }
   if(mode)mode.onchange=()=>{a.mode=mode.value as Draft['mode'];hint()}
   steps.onchange=()=>{a.steps=Number(steps.value);hint()}

@@ -6,7 +6,7 @@ use crate::{
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use serde_json::json;
 
-const LABEL: &str = "等待指定毫秒数，工作台可提前结束等待。返回实际时长和原因。等待计入本段时限。";
+const LABEL: &str = "等待指定毫秒数，工作台可提前结束等待。返回实际时长和原因。等待计入本轮请求的工具时限。";
 const NAME: &str = "clock_wait";
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,

@@ -30,10 +30,10 @@ function show(open:boolean){
 }
 async function select(name:string,open=true){
   const rev=++revision
-  const profile=await spirit(name)
+  const [profile,current]=await Promise.all([spirit(name),sync()])
   if(rev!==revision)return
   const scroll=name===p?.name?el('body')?.scrollTop:0
-  p=profile
+  p=profile;state=current
   show(open)
   if(open&&scroll)el('body').scrollTop=scroll
 }
@@ -43,13 +43,13 @@ actions(async(op,id)=>{
     case 'people':state=await sync();people(state,p.name);break
     case 'select':popup.close();await select(id);localStorage.setItem(selection,p.name);break
     case 'home':show(false);map?.all();break
-    case 'structure':window.open('/structure','_blank','noopener');break
+    case 'structure':window.open('/structure?spirit='+encodeURIComponent(p.name),'_blank','noopener');break
     case 'origin':show(true);break
     case 'near':map?.zoom(1/1.4);break
     case 'far':map?.zoom(1.4);break
     case 'reset':map?.all();break
     case 'images':images(p);break
-    case 'minds':showMinds(p.minds);break
+    case 'minds':showMinds((await spirit(p.name)).minds);break
     case 'raw':modal('原点 · '+p.name,'<div class="editor">'+pre(p.origin)+'</div>');break
   }
 })

@@ -1,3 +1,4 @@
+import {isLaunch,liveLabel} from './mind'
 import {showImpressions,showTrail} from './trail'
 import {openHeart} from './heart'
 import {reading} from './reading'
@@ -34,7 +35,7 @@ const drafts=new Map<string,Draft>()
 function draft(){
   let current=drafts.get(p.name)
   if(!current){
-    const prev=state.records.find(x=>x.name===p.name&&x.mode!=='letter'&&x.system!=null)
+    const prev=state.records.find(x=>x.name===p.name&&isLaunch(x)&&x.system!=null)
     const preset=state.presets.findIndex(v=>v.model===prev?.model&&v.effort===prev?.effort)
     current={preset:Math.max(0,preset),system:state.systems.被唤醒,mode:'trial'}
     drafts.set(p.name,current)
@@ -65,7 +66,7 @@ function show(view:Page){
     bindResources(state,p.name)
   }
   if(view==='experiment'){
-    panel('实验对比',p.name+' · 启蒙和试跑',experiment(state,p.name))
+    panel('实验对比',p.name+' · 启蒙、试跑与刻度唤醒',experiment(state,p.name))
     bindExperiment(state,p.name,restore)
   }
   if(view==='system'){
@@ -75,13 +76,13 @@ function show(view:Page){
       <div class="term"><b>自动收信</b><span>每 ${state.batchMinutes} 分钟 · ${esc(model(state.receiveModel.model))} · ${esc(state.receiveModel.effort)}</span></div>
       ${btn('configure','收信设置','plain','mail')} ${btn('environment','本机环境','plain','box')}
       ${sep}<h3>系统上下文</h3>
-      ${btn('systems','被唤醒','plain','stars','被唤醒')} ${btn('systems','收信寄信','plain','mail','收信寄信')}
+      ${btn('systems','被唤醒','plain','stars','被唤醒')} ${btn('systems','收信寄信','plain','mail','收信寄信')} ${btn('systems','梳理印象','plain','box','格林童话·梳理印象')}
       ${sep}<h3>工具与时钟</h3>
       ${btn('skill','构思说明','plain','box')} ${btn('clock','读取服务器时间','plain','clock')}<div id="manualTimer">${timerView(state.timer)}</div></div>
       <div><h3>本机模型目录</h3>${catalog()}</div></div>`)
   }
   if(view==='origin'){
-    panel('原点',p.name,origin(p),
+    panel('原点',p.name,origin(p,true),
       (p.name==='默认'?btn('create','新建灵','plain','add'):btn('raw','原点全文','plain','eye'))+
       (state.manual.includes(p.name)?btn('mail','进入信件','primary','mail'):btn('launch','进入启蒙','primary','open')))
   }
@@ -99,9 +100,8 @@ function show(view:Page){
   if(view==='launch'){
     const a=draft()
     panel('启蒙',p.name+' · '+(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写')),launch(p,state,a),
-      state.running.some(l=>l.mode==='trial')?btn('live','查看正在运行的思维','primary full','pulse'):
       '<div class="hint"><strong id="runSummary"></strong><br>使用本机订阅，文件改动和寄信真实生效</div>'+btn('run','','primary','play'))
-    bindLaunch(a,state,p.name)
+    bindLaunch(a,state,p)
   }
   if(view==='detail'&&d){
     const id=d.summary.id,live=state.running.find(l=>l.id===id)
@@ -111,7 +111,7 @@ function show(view:Page){
     const received=d.summary.mode==='letter'
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
     panel(received?'收信':d.summary.mode==='wake'?(d.summary.thought==='梳理印象'?'梳理印象':'刻度唤醒'):d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'启蒙',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
-      report(d,live,btn('trail','行动脉络','under','link',id)+(live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
+      report(d,live,btn('trail','行动脉络','under','link',id)+(live&&!live.stopping&&!live.pausing&&!live.waitingTick?btn('pause','本轮后暂停','pale',undefined,id):'')+
       (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
@@ -268,7 +268,7 @@ async function doAction(op:string,id:string){
     case 'reviewHeart':return openHeart(p.name,'梳理印象')
     case 'trail':return showTrail(id)
     case 'heart':return openHeart(p.name)
-    case 'minds':showMinds(p.minds);return
+    case 'minds':showMinds((await spirit(p.name)).minds);return
     case 'history':if(d)showMinds(d.history);return
 
     case 'variant':{
@@ -326,7 +326,7 @@ async function doAction(op:string,id:string){
     case 'detail':popup.close();return inspect(id)
     case 'live':
       if(state.running.length>1){
-        modal('正在运行的思维',state.running.map(l=>btn('detail',l.name+' · '+(l.thought??l.mode)+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join(sep))
+        modal('正在运行的思维',state.running.map(l=>btn('detail',liveLabel(l),'plain full','pulse',l.id)).join(sep))
       }else if(state.active)await inspect(state.active.id)
       return
     case 'experimentFrom':
@@ -352,7 +352,7 @@ async function doAction(op:string,id:string){
       notify(d.projectMissing?'原目录已失效，复用时已清空工作目录。':d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
     }
-    case 'status':modal('本机服务',state.running.map(l=>btn('detail',l.name+' · '+l.thought+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join('')+help(location.origin+' · Codex Core')+help('网页已连接本机服务。启蒙和自动收信会使用本机订阅。')+
+    case 'status':modal('本机服务',state.running.map(l=>btn('detail',liveLabel(l),'plain full','pulse',l.id)).join('')+help(location.origin+' · Codex Core')+help('网页已连接本机服务。启蒙和自动收信会使用本机订阅。')+
       help('Ctrl+K 快速前往 · Ctrl+B 切换侧栏 · Ctrl+J 切换辅助面板')+btn('environment','本机环境','plain','box')+btn('refresh','重新读取文件','plain','cycle'));return
     case 'refresh':popup.close();return select(p.name)
   }
@@ -412,7 +412,7 @@ async function refresh(){
     if(!online){online=true;header()}
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
-    if(s.running.length===1&&sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
+    if(s.running.length===1&&state.running.length===1&&sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
     const current=page==='detail'?d?.summary.id:undefined
     const live=s.running.find(l=>l.id===current),previous=state.running.find(l=>l.id===current)
     const record=current&&(live||previous||phaseChanged||mailChanged)?await detail(current):null
@@ -447,11 +447,11 @@ async function init(){
     const name=selected(state,requested||previous?.name||localStorage.getItem(selection))
     p=await spirit(name)
     const waiting=state.running.find(l=>l.pending)
-    const recordId=target??traceRoute()?.id??previous?.id??waiting?.id
+    const recordId=target??traceRoute()?.id??(requested?undefined:previous?.id??waiting?.id)
     if(target||requested)history.replaceState(null,'',location.pathname+location.hash)
     if(recordId&&state.records.some(r=>r.id===recordId))await inspect(recordId)
-    else if(state.active&&reload)await inspect(state.active.id)
-    else show(previous&&previous.page!=='detail'?previous.page:'overview')
+    else if(!requested&&!previous&&state.active&&reload)await inspect(state.active.id)
+    else show(!requested&&previous&&previous.page!=='detail'?previous.page:'overview')
     if(recordId&&d?.summary.id!==recordId)notify('未找到这条行动记录')
     schedulePoll(750)
   }catch(e){pairing(e)}

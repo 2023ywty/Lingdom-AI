@@ -55,7 +55,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   type Job={live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}
   const jobs=new Map<string,Job>()
   const running=()=>Array.from(jobs.values(),j=>j.live)
-  const {tick,occupied,gate,cancel,requested}=cadence(store,now,running,start)
+  const {tick,occupied,gate,cancel,requested,branch}=cadence(store,now,running,start)
   let timer:NodeJS.Timeout|undefined,closing=false
   const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
@@ -128,7 +128,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         }else tools.request(raw)
       }
       if(line.startsWith('paused=')){
-        try{pause=JSON.parse(line.slice(7));status='paused'}catch{status='failed';error='无法读取暂停点'}
+        try{
+          const point:Pause=JSON.parse(line.slice(7))
+          branch(live,point.thought)
+          pause=point
+          status='paused'
+        }catch(e){status='failed';error='无法读取暂停点 '+String(e)}
       }
       if(line==='repeated input')status='repeated'
       if(line==='10 calls reached')status='limited'

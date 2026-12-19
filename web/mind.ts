@@ -1,7 +1,17 @@
-import type {Entry,Heart,Profile} from '../server/store.ts'
+import type {Entry,Heart,Profile,Live} from '../server/store.ts'
 import {esc,help,json,modal,sep} from './ui'
 import {picture} from './pictures'
 import {icon} from './marks'
+
+type Action=Pick<Live,'mode'|'thought'>
+export const isLaunch=(r:Action)=>r.mode==='trial'||r.mode==='first'
+export const runType=(r:Action)=>r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'启蒙':r.mode==='letter'?'收信':'试跑'
+export function liveLabel(l:Live){
+  const p=l.pending
+  const phase=l.stopping?'正在停止':l.waitingTick?'等待刻度 '+l.waitingTick:p?.wait?'计时中':p?.question?'等待答复':
+    p?'等待确认 · '+p.tool:l.communicating?'通信中':l.searching?'搜索中':l.watch?'监听中':l.round?'第 '+l.round+' 次思考':'正在启动'
+  return l.name+' · '+runType(l)+' · '+phase
+}
 
 export const model=(name?:string)=>name==='gpt-6-luna'?'GPT-6 Luna':name==='gpt-6.2-sol'?'GPT-6.2 Sol':name||'—'
 export const fold=(title:string,body:string)=>`<details><summary>${esc(title)}</summary>${body}</details>`

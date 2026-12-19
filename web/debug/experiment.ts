@@ -1,4 +1,5 @@
 import type {Detail,HostTool,State,Usage} from '../../server/store.ts'
+import {isLaunch,runType} from '../mind'
 import {detail} from '../client'
 import {model,seconds,status} from '../records'
 import {reading} from '../reading'
@@ -12,17 +13,19 @@ const choices=(state:State,name:string)=>state.records.filter(r=>r.name===name&&
 
 export function compareWithPrevious(state:State,name:string,id:string,reference?:string){
   const rows=choices(state,name)
-  const other=rows.find(r=>r.id===reference&&r.id!==id)??rows[rows.findIndex(r=>r.id===id)+1]??rows.find(r=>r.id!==id)
+  const other=rows.find(r=>r.id===reference&&r.id!==id)??rows.slice(rows.findIndex(r=>r.id===id)+1).find(isLaunch)??rows.find(r=>r.id!==id&&isLaunch(r))??rows.find(r=>r.id!==id)
   if(other)chosen.set(name,[other.id,id])
 }
 export function experiment(state:State,name:string){
   const rows=choices(state,name)
   const all=state.records.filter(r=>r.name===name)
-  if(rows.length<2)return blank('cycle','需要两条启蒙或试跑记录','当前有 '+rows.length+' 条。收信记录不参与对比。',state.manual.includes(name)?'':btn('launch','进入启蒙','plain','stars'))
+  if(rows.length<2)return blank('cycle','需要两条启蒙、试跑或刻度唤醒记录','当前有 '+rows.length+' 条。收信记录不参与对比。',state.manual.includes(name)?'':btn('launch','进入启蒙','plain','stars'))
   const previous=chosen.get(name)
-  const ids=previous?.every(id=>rows.some(r=>r.id===id))?previous:[rows[1].id,rows[0].id]
+  const initial=rows.filter(isLaunch)
+  const defaults=initial.length>=2?initial:rows
+  const ids=previous?.every(id=>rows.some(r=>r.id===id))?previous:[defaults[1].id,defaults[0].id]
   const selects=ids.map((id,i)=>'<label><b>'+titles[i]+'</b><select aria-label="'+titles[i]+'行动">'+rows.map(r=>
-    opt(r.id,'#'+(all.length-all.indexOf(r))+'　'+time(r.started)+'　'+model(r.model)+' · '+(r.effort||'—')+'　'+status[r.status],r.id===id)).join('')+'</select></label>')
+    opt(r.id,'#'+(all.length-all.indexOf(r))+'　'+runType(r)+'　'+time(r.started)+'　'+model(r.model)+' · '+(r.effort||'—')+'　'+status[r.status],r.id===id)).join('')+'</select></label>')
   return '<div id="experiment"><div class="exp-head">'+pair(selects)+'<button type="button" class="under" aria-label="交换两次行动" title="交换两次行动">⇄</button></div>'+
     '<div id="expResult"></div></div>'
 }
@@ -52,7 +55,7 @@ function compareRuns(runs:Detail[],state:State){
   const rows=runs.map(d=>d.summary)
   const links=rows.map(r=>{
     const reuse=r.system!=null&&state.presets.some(m=>m.model===r.model&&m.effort===r.effort)
-    return '<div class="exp-actions"><span>'+esc(status[r.status])+' · '+(r.mode==='trial'?'试跑':r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):'启蒙')+'</span>'+
+    return '<div class="exp-actions"><span>'+esc(status[r.status])+' · '+runType(r)+'</span>'+
       btn('detail','详情','under','open',r.id)+(reuse?btn('reuseRecord','复用设置','under','cycle',r.id,'title="将设置载入启蒙，使用当前原点，不复制附图"'):'')+'</div>'
   })
   const usage=(d:Detail,key:keyof Usage)=>d.summary.total==null||d.receipts.some(r=>r.usage?.[key]==null)?undefined:

@@ -130,7 +130,7 @@ export function header(page:Page,name:string,state:State,online:boolean,d?:Detai
     btn('status','Codex Core','', 'pulse')+'<span>'+esc(name)+'</span>'+
     '<span class="path">'+esc(r?.project?.directory??'')+'</span>'+
     (r?'<span>'+esc(model(r.model))+' · '+esc(r.effort)+'</span><span>'+r.rounds+' 次思考</span><span>'+n(r.total??undefined)+' Token</span>':'')+
-    (live?btn('live',live.name+' · '+text,'','pulse'):'')+btn('panel','面板','','terminal','','title="切换面板 (Ctrl+J)"'))
+    (live?btn('live',state.running.length>1?text:live.name+' · '+text,'','pulse'):'')+btn('panel','面板','','terminal','','title="切换面板 (Ctrl+J)"'))
 }
 
 export function collapseSide(){

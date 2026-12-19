@@ -18,7 +18,7 @@ function setup(t:test.TestContext,worker='setTimeout(()=>{},5000)'){
   const commands:string[][]=[]
   const control=actions(store,dir,(_,args)=>{
     commands.push(args)
-    return spawn(process.execPath,['-e',worker,store.detail(args[1],args[1]).summary.thought],{windowsHide:true,stdio:['pipe','pipe','pipe']})
+    return spawn(process.execPath,['-e',worker,store.detail(args[1],args[1]).summary.thought,String(commands.length)],{windowsHide:true,stdio:['pipe','pipe','pipe']})
   },()=>clock.tick*period+50)
   t.after(async()=>{await control.close();rmSync(dir,{force:true,recursive:true})})
   control.act({op:'create',name,fields:{domain:'格林童话'}})
@@ -341,6 +341,59 @@ test('暂停后续发从已保存的脑海恢复各刻的新事件，并对原�
   await until(()=>!control.active())
   assert.equal(store.detail(id).summary.status,'done')
   assert.deepEqual(store.impressions(name).pending,[{id,tick:11}])
+})
+
+test('分支后连续暂停，续发继承时序，下一刻按顺序接收新提醒和排队输入',async t=>{
+  const child=randomUUID()
+  const {dir,name,store,run,enroll,control,heart,schedule}=setup(t,`
+    const rl=require('node:readline').createInterface({input:process.stdin})
+    const round=Number(process.argv[2]),child='${child}'
+    rl.once('line',line=>{
+      const frame=JSON.parse(line)
+      if(frame.error||frame.tick!==9+round)process.exit(1)
+      const done=()=>{
+        console.log('request='+round)
+        if(round<3)console.log('paused='+JSON.stringify({after:round,thought:child,reason:'budget'}))
+        process.stdout.write('',()=>process.exit(0))
+      }
+      if(round===1)return done()
+      if(!frame.rows.some(r=>r.path==='新事件/'+frame.tick&&JSON.parse(r.text).messages[0].text==='提醒'+round))process.exit(1)
+      rl.once('line',line=>{
+        const batch=JSON.parse(line)
+        if(batch.round!==round||batch.value.map(m=>m.text).join()!=='暂停'+round+',等刻'+round)process.exit(1)
+        done()
+      })
+      console.log('boundary='+JSON.stringify({round,closing:false}))
+    })
+    console.log('heart='+JSON.stringify({thought:round===1?'启蒙':child,round}))
+  `)
+  enroll()
+  const id=control.act({op:'run',mode:'first',name,model:'gpt-6-luna',effort:'low',steps:1,origin:store.profile(name).origin})
+  const folder=join(dir,'行动','启蒙-'+id),branch=join(dir,'灵',name,'思维',child)
+  mkdirSync(branch)
+  writeFileSync(join(branch,'心中.json'),'{"pending":[]}')
+  writeFileSync(join(branch,'脑海.json'),'{"parts":[]}')
+  writeFileSync(join(folder,'请求-01.json'),'{"thought":"启蒙","input":[]}')
+  writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
+  await until(()=>!control.active())
+  assert.equal(store.detail(id).summary.status,'paused')
+  assert.equal(heart(child).enrolled,true)
+  assert.equal(heart(child).last,undefined)
+  for(const round of [2,3]){
+    run({op:'remind',target:child,text:'提醒'+round})
+    control.act({op:'interact',id,entry:{kind:'input',text:'暂停'+round}})
+    control.act({op:'resume',id,after:round-1,steps:1})
+    const tick=9+round
+    await until(()=>control.active()?.waitingTick===tick)
+    control.act({op:'interact',id,entry:{kind:'input',text:'等刻'+round}})
+    schedule(tick)
+    writeFileSync(join(folder,'请求-0'+round+'.json'),JSON.stringify({thought:child,input:[]}))
+    writeFileSync(join(folder,'回执-0'+round+'.json'),'{"items":[]}')
+    await until(()=>!control.active())
+    assert.equal(store.detail(id).summary.status,round===2?'paused':'done')
+    assert.equal(heart(child).last,tick)
+    assert.equal(heart(child).view(tick*period).pending.length,0)
+  }
 })
 
 test('同灵不同思维并行，跨刻推理错过定时任务，后续推理等下一可用刻度',async t=>{

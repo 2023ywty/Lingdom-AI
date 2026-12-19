@@ -70,7 +70,7 @@ function render(){
   toggle.setAttribute('aria-label',toggle.title)
   el('dock-context').textContent=expanded&&active==='terminal'?'全局进程 · PowerShell':
     record?record.summary.name+' · '+time(record.summary.started)+(active==='interaction'?' · 整段行动':' · 思考 '+(index+1)):
-    state.active?state.active.name+' · 运行中':''
+    state.running.length>1?state.running.length+' 段思维运行中':state.active?state.active.name+' · 运行中':''
   const showTerminal=expanded&&active==='terminal'
   el('dock-term').hidden=!showTerminal
   terminal?.enable(showTerminal)

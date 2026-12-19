@@ -201,7 +201,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
   function wake(token:string){
     const p=live.pending
     if(!waiting||!p?.wait||live.stopping||token!==p.token)throw Error('等待标识无效或已经结束')
-    if(Date.now()>=p.expires){expire();throw Error('本段已超时')}
+    if(Date.now()>=p.expires){expire();throw Error('本轮已超时')}
     waiting.wake(token)
   }
   return {request,invoke,input,decide,wake,cancel:()=>finish?.('cancelled'),close:()=>finish?.('closed')}

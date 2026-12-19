@@ -10,7 +10,7 @@ export function create(done:(name:string)=>Promise<void>){
     '<div class="row">'+field('domain','诞生的域')+field('by','唤醒者','羽')+'</div>'+
     area('idea','追加念头','',32000,false,'',3)+area('wish','来自唤醒者的祈愿','',32000,false,'',2)+
     fold('初始关系',area('relations','关系原文','',32000,false,'',2))+
-    help('念头与祈愿分别空一行追加到默认原文后。创建后原点不可编辑。保存后可再开启启蒙，不会自动调用模型。'),'创建',async data=>{
+    help('念头与祈愿分别空一行追加到默认原文后。创建后原点不可编辑。创建不调用模型。格林童话域默认接入梳理印象，启蒙的刻度接入在「心中与刻度」单独设置。'),'创建',async data=>{
       const name=String(data.get('name')).trim()
       const fields=Object.fromEntries(data) as Record<string,string>
       await act({op:'create',name,fields})
@@ -25,7 +25,7 @@ export function images(p:Profile){
     return `<div class="term"><b>${esc(word)}</b><span>${esc(meaning)}</span></div>`
   }).join('')+fold('Markdown 原文',pre(p.images)))
 }
-export function origin(p:Profile){
+export function origin(p:Profile,debug=false){
   const blocks=p.origin.split(/^## (诞生|最初的念头|唤醒祈愿|初始脉络|初始关系)[ \t]*\r?$/gm)
   const headings=blocks.filter((_,i)=>i%2===1)
   const section=(title:string)=>headings.includes(title)?blocks[2*headings.indexOf(title)+2].trim():''
@@ -38,8 +38,8 @@ export function origin(p:Profile){
     ${section('初始关系')?'<h3>初始关系</h3>'+prose(section('初始关系')):''}`}
     ${sep}
     <div class="list">${item('images','box','初始意象','意象与对应含义')}
-    ${p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 格林童话实验')}
-    ${p.birth.domain==='格林童话'?item('impressions','box','梳理印象','格林童话 · 待梳理的行动 · 心中预览 · 自动梳理'):''}
+    ${!debug||p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 格林童话实验')}
+    ${debug&&p.birth.domain==='格林童话'?item('impressions','box','梳理印象','格林童话 · 待梳理的行动 · 心中预览 · 自动梳理'):''}
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看脑海与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }

@@ -192,7 +192,11 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
   }
   return {apply,inspect,view,triggers,frame,needsOrigin,exists:!!raw,enrolled:data.enrolled,blocked:data.blocked,last:data.last,
     block(n:number){data.blocked=n;save()},
-    configure(enrolled?:boolean){data.enrolled=enrolled;save()},
+    configure(enrolled?:boolean,blocked?:number){
+      data.enrolled=enrolled
+      if(blocked!==undefined)data.blocked=Math.max(data.blocked??-1,blocked)
+      save()
+    },
     collect(id:string,ended:number){
       if(title!==reviewer||!data.enrolled||data.completed?.some(a=>a.id===id))return
       ;(data.completed??=[]).push({id,tick:tickAt(ended)+1})

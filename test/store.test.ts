@@ -550,6 +550,53 @@ test('暂停点与脑海、原点、名单和轮次绑定，重复续发不会�
   assert.throws(()=>fresh.resume(id,1,1),/失效/)
 })
 
+test('收信准备异常时不提前消耗信封，修复后才入队一次',t=>{
+  const {store,name,dir}=sample(t)
+  const letter=store.mail.send(name,{to:name,body:'B',summary:'S'},{web:true})
+  const file=join(dir,'灵',name,'思维/启蒙/心中.json'),heart=readFileSync(file)
+  writeFileSync(file,'{')
+  assert.throws(()=>store.receive(letter))
+  assert.deepEqual(store.pending(),[letter])
+  writeFileSync(file,heart)
+  store.receive(letter)
+  assert.equal(store.pending().length,0)
+  assert.throws(()=>store.receive(letter),/已有收信/)
+})
+
+test('保存经历失败不能吞掉梳理交接，错误随行动可见',t=>{
+  const {store,dir,evidence}=sample(t)
+  const name=store.create('另一位',{domain:'格林童话'})
+  const {id}=store.wake(name,'启蒙',{tick:7,events:[],messages:[]})
+  renameSync(join(dir,'灵',name,'经历'),join(dir,'灵',name,'空目录'))
+  writeFileSync(join(dir,'灵',name,'经历'),'x')
+  writeFileSync(join(evidence,'唤醒-'+id,'回执-01.json'),'{"items":[]}')
+  store.finish(id,'done')
+  assert.match(store.detail(id).summary.error!,/保存经历失败/)
+  assert.equal(store.impressions(name).pending[0].id,id)
+})
+
+test('新增灵不改变进行中的名单，损坏记录不会阻塞其他灵',t=>{
+  const {store,evidence,input,dir,name}=sample(t)
+  const id=store.prepare({...input,mode:'first',steps:1})
+  const folder=join(evidence,'启蒙-'+id),file=join(folder,'行动.json')
+  writeFileSync(join(dir,'灵',name,'思维/启蒙/脑海.json'),'{"parts":[]}')
+  const note={tick:7,messages:[],events:[{path:'事项/a.json',text:'a'}]}
+  const req={input:[{content:[{text:'工具'}]},{content:[{text:JSON.stringify(note)}]}],
+    parts:[{key:'tool',source:'tool',count:1},{key:'心中/z99/1/新事件/7',source:'新事件/7',count:1}]}
+  writeFileSync(join(folder,'请求-01.json'),JSON.stringify(req))
+  writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
+  store.finish(id,'paused',undefined,false,{after:1,thought:'启蒙',reason:'budget'})
+  store.create('后来者',{})
+  const broken=readFileSync(file)
+  writeFileSync(file,'{')
+  assert.deepEqual([...store.pausedThoughts()],[name+'/*'])
+  writeFileSync(file,broken)
+  const next=store.resume(id,1,1)
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).people,[name])
+  assert.deepEqual(store.savedDeliveries({...next,round:0,next:2,text:'',stopping:false}),[note])
+  assert.throws(()=>store.resume(id,1,1),/失效/)
+})
+
 test('续发启动期间接收的答复与追加文字在启动失败后仍可按序送达',t=>{
   const {store,evidence,input,name}=sample(t)
   const id=store.prepare(input),folder=join(evidence,'启蒙-'+id)

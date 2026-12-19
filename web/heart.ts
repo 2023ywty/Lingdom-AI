@@ -61,9 +61,10 @@ export async function openHeart(name:string,thought='启蒙'){
   const path=el<HTMLInputElement>('heartPath')
   const files=el<HTMLSelectElement>('heartFiles')
   function access(){
-    body.readOnly=path.value.startsWith('经历/')
+    const origin=path.value==='原点.md'
+    body.readOnly=origin||path.value.startsWith('经历/')
     panel.querySelector<HTMLButtonElement>('[data-heart=write]')!.disabled=body.readOnly
-    el('heartSaved').textContent=body.readOnly?'经历只读，可选入心中':''
+    el('heartSaved').textContent=body.readOnly?(origin?'原点':'经历')+'只读，可选入心中':''
   }
   path.oninput=access
   const title=el<HTMLSelectElement>('heartTitle')
@@ -138,6 +139,6 @@ export async function openHeart(name:string,thought='启蒙'){
     b.disabled=true
     const error=el('heartError')
     error.textContent=''
-    action(b.dataset.heart!).catch(e=>{error.textContent=problem(e);error.scrollIntoView({block:'nearest'})}).finally(()=>b.disabled=false)
+    action(b.dataset.heart!).catch(e=>{error.textContent=problem(e);error.scrollIntoView({block:'nearest'})}).finally(()=>b.disabled=b.dataset.heart==='write'&&body.readOnly)
   }
 }

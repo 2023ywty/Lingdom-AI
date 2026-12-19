@@ -18,6 +18,18 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
     return waiting.delete(id)
   }
   const occupied=(name:string,title:string)=>running().find(l=>l.mode!=='trial'&&l.name===name&&l.thought===title)
+  // Core can pause immediately after creating a branch, before its first request gate.
+  // Carry the parent's tick boundary without counting a request on the new thought.
+  function branch(live:Live,thought:string){
+    const {name}=live
+    if(live.mode==='trial'||live.thought===thought)return
+    if(occupied(name,thought))throw Error('目标思维正在运行')
+    const parent=live.thought?store.space(name,live.thought):undefined
+    if(parent?.enrolled){
+      const child=store.space(name,thought)
+      if(child.enrolled===undefined)child.configure(true,parent.last)
+    }
+  }
   function tick(at:number){
     for(const ready of [...waiting.values()])ready()
     let paused:Set<string>|undefined
@@ -32,7 +44,7 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
         const hit=heart.triggers(at)
         if(!hit)continue
         paused??=store.pausedThoughts()
-        if(paused.has(name+'/'+thought))continue
+        if(paused.has(name+'/'+thought)||paused.has(name+'/*'))continue
         heart.frame(at)
         const action=store.wake(name,thought,hit.delivery)
         try{heart.reserve(hit.delivery.tick,action.id)}
@@ -50,13 +62,7 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
       try{
         const {thought,round}=JSON.parse(line)
         if(round!==(live.round||live.after||0)+1||typeof thought!=='string')throw Error('请求次序不一致')
-        if(live.thought!==thought&&mode!=='trial'){
-          if(occupied(name,thought))throw Error('目标思维正在运行')
-          if(live.thought&&store.space(name,live.thought).enrolled){
-            const branch=store.space(name,thought)
-            if(branch.enrolled===undefined)branch.configure(true)
-          }
-        }
+        branch(live,thought)
         live.thought=thought
         const {heart,spec}=store.scope(live)
         const at=now(),number=tickAt(at)
@@ -88,5 +94,5 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
     }
     return prepareHeart
   }
-  return {occupied,tick,gate,cancel,requested}
+  return {occupied,tick,gate,cancel,requested,branch}
 }

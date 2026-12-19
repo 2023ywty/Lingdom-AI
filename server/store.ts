@@ -83,6 +83,16 @@ function read(path:string){
   return readFileSync(path,'utf8')
 }
 function json<T>(path:string):T {return JSON.parse(read(path))}
+// Parts count model input items, not characters. Use the actual request when
+// a subsequent tool has already replaced the local selection.
+function requestParts(request:Request){
+  let offset=0
+  return request.parts?.map(({count,key,source})=>{
+    const items=request.input.slice(offset,offset+count)
+    offset+=count
+    return {key,source,items}
+  })
+}
 function put(path:string,value:string){
   const tmp=path+'.'+randomUUID()+'.tmp'
   writeFileSync(tmp,value,{flag:'wx'})
@@ -295,28 +305,36 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       label+(label==='信件地址：'?`[${letter.from}的来信](${letter.link})`:letter.summary)):template
     const options=receiveTools(),access=accessFor(letter.to)
     for(const key of channels)if(options[key]==='off')access[key]='off'
+    // Only publish the queue acknowledgement (行动.json) after the receiver is ready.
+    if(existsSync(join(receiptDir(letter.id),'行动.json')))throw Error('这封信已有收信思维')
+    const timed=space(letter.to,'启蒙').enrolled
+    initializeMind(spirit(letter.to),letter.id)
+    if(timed)space(letter.to,letter.id).configure(true)
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline,90,undefined,access,channels.filter(key=>options[key]==='confirm'))
-    if(space(letter.to,'启蒙').enrolled)space(letter.to,id).configure(true)
     return {id,name:letter.to,...model,mode:'letter' as const}
+  }
+  // The roster is part of the model request. New arrivals do not change an existing action.
+  function rosterAvailable(spec:Spec){
+    if(spec.name==='默认')return spec.people.length===0
+    const current=new Set(names())
+    return spec.people.includes(spec.name)&&spec.people.every(name=>current.has(name))
   }
   function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}){
     if(text!==original(name))throw Error('原点与系统封存的原文不符，请等待刻度校正')
     const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
-    if(mode==='letter'){
-      if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
-      initializeMind(spirit(name),id)
-    }
     mkdirSync(dir,{recursive:mode==='letter'})
     if(mode==='trial'){
       initializeMind(dir,'启蒙')
-      applyDefaults(dir,{personal:path=>part(name,path)})
+      const reference=baseline&&json<Request>(join(path(baseline.id),'请求-'+String(baseline.round??1).padStart(2,'0')+'.json'))
+      const self=reference&&requestParts(reference)?.find(p=>p.key.startsWith('心中/a01/')&&p.source==='自我.md')?.items[0]?.content?.[0]?.text
+      applyDefaults(dir,{personal:file=>file==='自我.md'&&self!==undefined?self:part(name,file)})
     }
     writeFileSync(join(dir,'原点.md'),text)
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/启蒙/脑海.json'),baseline.heart)
     const spec:Spec={weave:true,...wake,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
-      retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
+      retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:baseline?json<Spec>(join(path(baseline.id),'行动.json')).people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
   }
@@ -335,6 +353,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     put(join(path(live.id),'停止.json'),JSON.stringify({at:Date.now(),round:live.round,text:live.text}))
   }
   function requestPause(live:Live){
+    if(live.waitingTick)throw Error('正在等待刻度，无法立即暂停。停止会结束本次行动')
     if(live.stopping||live.pausing)throw Error('已有暂停或停止请求')
     put(join(path(live.id),'暂停-'+(live.after??0)+'.json'),JSON.stringify({at:Date.now(),round:live.round}))
     live.pausing=true
@@ -348,7 +367,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const dir=path(id),file=join(dir,'行动.json'),s=json<Spec>(file),p=s.pause
     if(s.status!=='paused'||!p||after!==p.after||!s.seal)throw Error('此暂停点已失效或已经续发')
     if(typeof text!=='string'||!Number.isInteger(steps))throw Error('请提供续发次数和有效文字')
-    if(manual().includes(s.name)||!isDeepStrictEqual(s.people,s.name==='默认'?[]:names())||
+    if(manual().includes(s.name)||!rosterAvailable(s)||
        origin(s.name)!==read(join(dir,'原点.md'))||stamp(id,s,p)!==s.seal)throw Error('暂停现场、原点或名单已变动，未续发')
     const model=modelFor(s)
     if(s.project)verifyProject(s.project)
@@ -377,13 +396,22 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       try{seal=stamp(id,spec,pause!)}
       catch{status='failed';error='暂停现场不完整，未开放续发'}
     }
-    put(file,JSON.stringify({...spec,status,ended,error,forced,pause:seal?pause:undefined,seal}))
+    const result={...spec,status,ended,error,forced,pause:seal?pause:undefined,seal}
+    put(file,JSON.stringify(result))
     if(status==='paused'||spec.mode==='trial')return
-    saveExperience(spirit(spec.name),id,path(id))
-    if(spec.thought===reviewer)return
-    const target=join(spirits,spec.name,'思维',reviewer,'心中.json')
-    if(existsSync(target)&&!manual().includes(spec.name)&&birth(origin(spec.name)).domain==='格林童话'&&files(path(id)).some(f=>/^回执-\d+\.json$/.test(f)))
-      space(spec.name,reviewer).collect(id,ended)
+    // Both consumers use the completed record. Failure of one must not suppress the other.
+    function deliver(label:string,task:()=>void){
+      try{task()}catch(e){
+        result.error=[result.error,label+'失败 '+String(e)].filter(Boolean).join('\n')
+      }
+    }
+    deliver('保存经历',()=>saveExperience(spirit(spec.name),id,path(id)))
+    if(spec.thought!==reviewer)deliver('交接梳理印象',()=>{
+      const target=join(spirits,spec.name,'思维',reviewer,'心中.json')
+      if(existsSync(target)&&!manual().includes(spec.name)&&birth(original(spec.name)).domain==='格林童话'&&files(path(id)).some(f=>/^回执-\d+\.json$/.test(f)))
+        space(spec.name,reviewer).collect(id,ended)
+    })
+    if(result.error!==error)put(file,JSON.stringify(result))
   }
   function rows(folder:string,round:number){
     return lines(join(folder,'事件-'+String(round).padStart(2,'0')+'.jsonl'))
@@ -485,7 +513,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     const compatible=includeEvents&&!!spec&&mode==='trial'&&text!==null&&system!=null
       &&(name==='默认'||names().includes(name))&&text===origin(name)
-      &&isDeepStrictEqual(spec.people,name==='默认'?[]:names())
+      &&rosterAvailable(spec)
     const images=includeEvents&&list.includes('图像.json')?json<Attachment[]>(join(dir,'图像.json')):[]
     const opening=['tool','心中/a00/0/原点.md','心中/a01/1/自我.md',...images.flatMap((x,i)=>x.send?['图像/'+(i+1)]:[])]
     let openingAvailable=spec?.environment?.opening?true:!projectMissing
@@ -531,7 +559,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)
     const thread=measurements[0]?.thread
-    if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
+    if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点未变且原名单仍可用的完整独立试跑')
     const {model,effort,name,timeout}=r
     const spec=json<Spec>(join(path(id),'行动.json'))
     const opening=spec.environment?.opening??spec
@@ -701,8 +729,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function savedDeliveries(live:Live){
     const base=live.mode==='trial'?path(live.id):spirit(live.name)
-    const saved=json<Heart>(join(base,'思维',live.thought!,'脑海.json'))
-    return saved.parts.flatMap(part=>{
+    const request=live.after&&json<Request>(join(path(live.id),'请求-'+String(live.after).padStart(2,'0')+'.json'))
+    const parts=(request&&requestParts(request))||json<Heart>(join(base,'思维',live.thought!,'脑海.json')).parts
+    return parts.flatMap(part=>{
       if(!part.key.startsWith('心中/')||!/^新事件\/\d+$/.test(part.source))return []
       const value:Delivery=JSON.parse(part.items[0]?.content?.[0]?.text??'')
       if(part.source!=='新事件/'+value.tick||!Array.isArray(value.events)||!Array.isArray(value.messages))
@@ -721,8 +750,21 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     for(const folder of folders(evidence)){
       const file=join(evidence,folder,'行动.json')
       if(!existsSync(file))continue
-      const s=json<Spec>(file)
-      if(s.mode!=='trial'&&s.status==='paused'&&s.pause)paused.add(s.name+'/'+s.pause.thought)
+      try{
+        const s=json<Spec>(file)
+        if(s.mode!=='trial'&&s.status==='paused')paused.add(s.name+'/'+(s.pause?.thought??'*'))
+      }catch(error){
+        // A damaged record cannot invalidate every other spirit's clock. Protect
+        // its owner unless an independent, completed experience already exists.
+        const dir=join(evidence,folder)
+        if(!existsSync(join(dir,'思维'))){
+          try{
+            const owner=birth(read(join(dir,'原点.md'))).name
+            if(validName(owner)&&!existsSync(join(spirits,owner,'经历',folder.slice(3),'行动.json')))paused.add(owner+'/*')
+          }catch{/* No identifiable thought; its record remains visible as damaged. */}
+        }
+        console.error('无法判定暂停状态',folder,error)
+      }
     }
     return paused
   }

@@ -99,7 +99,7 @@ export async function files(p:Project,a:FileArgs,signal:AbortSignal,expires=Infi
       if(typeof query!=='string'||!query)throw Error('请提供搜索文字')
       return {path,...await search(p,path.replaceAll('\\','/'),query,offset,signal)}
     case 'watch':
-      if(!Number.isSafeInteger(ms)||ms<1||ms>90000||Date.now()+ms>=expires)throw Error('监听时长须在 1 到 90000 毫秒内且不超过本段剩余时间')
+      if(!Number.isSafeInteger(ms)||ms<1||ms>90000||Date.now()+ms>=expires)throw Error('监听时长须在 1 到 90000 毫秒内且不超过本轮剩余时间')
       const result=await watchOnce(file,ms,signal)
       resume(p,signal)
       return {path,...result}
