@@ -1,15 +1,17 @@
 import {task,type Handler} from './task.ts'
 import {randomUUID} from 'node:crypto'
-import type {Live,Store} from './store.ts'
+import {clockWait,duration} from './clock.ts'
+import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
 export function execution(store:Store,live:Live,clock:()=>string,
   send:(name:string,args:Letter,source:Source)=>Envelope,reply:(ack:unknown)=>void,stop:()=>void){
   let finish:((state:Decision)=>void)|undefined
+  let waiting:ReturnType<typeof clockWait>|undefined
   let submit:((text:string|null)=>void)|undefined
   function request(line:string){
     let r:Request
@@ -20,7 +22,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
   }
   // Programmatic callers use the same declaration, actor and per-call checks as worker RPC.
   function invoke(r:Request,receive:(ack:unknown)=>void){
-    if(typeof r?.call!=='string'||!r.call.trim()||!['clock_now','send_letter','request_input'].includes(r.tool))
+    if(typeof r?.call!=='string'||!r.call.trim()||!hostTools.includes(r.tool))
       return receive({error:'无效的工具请求'})
     const {call,tool,args}=structuredClone(r)
     const answer=(result:unknown)=>receive({call,tool,result})
@@ -38,7 +40,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
         settled=true
         clearTimeout(timer)
         delete live.pending
-        finish=submit=undefined
+        finish=submit=waiting=undefined
       }
       finish=state=>{
         const p=live.pending
@@ -61,6 +63,19 @@ export function execution(store:Store,live:Live,clock:()=>string,
     }
     function execute(expires:number){
       if(tool==='clock_now')return answer({utc:clock()})
+      if(tool==='clock_wait')return runTask(async({signal})=>{
+        const timer=clockWait(args.ms,expires)
+        waiting=timer
+        signal.addEventListener('abort',timer.cancel,{once:true})
+        const p={call,tool,args,token:timer.token,expires,wait:timer.timing}
+        try{
+          store.toolEvent(live,p,'waiting')
+          live.pending=p
+          const result=await timer.done
+          if(!signal.aborted)store.toolEvent(live,p,result.reason)
+          return result
+        }finally{timer.cancel()}
+      },expires)
       if(tool==='request_input')return runTask(async({ask})=>({text:await ask(args.question)}),expires)
       const letter=send(live.name,args,{run:live.id,call})
       answer({sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due})
@@ -71,6 +86,10 @@ export function execution(store:Store,live:Live,clock:()=>string,
         (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
         (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
       const {confirm,expires}=check()
+      if(tool==='clock_wait'){
+        if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
+        duration(args.ms)
+      }
       if(!confirm)return execute(expires)
       const pending={tool,call,args,token:randomUUID(),expires}
       store.toolEvent(live,pending,'waiting')
@@ -105,10 +124,16 @@ export function execution(store:Store,live:Live,clock:()=>string,
   }
   function input(token:string,text:string|null){
     const p=live.pending
-    if(!submit||!p||live.stopping||token!==p.token)throw Error('输入请求无效或已经处理')
+    if(!submit||!p?.question||live.stopping||token!==p.token)throw Error('输入请求无效或已经处理')
     if(Date.now()>=p.expires){expire();throw Error('答复已超时')}
     if(text!==null&&(typeof text!=='string'||!text.trim()))throw Error('请填写答复或跳过')
     submit(text)
   }
-  return {request,invoke,input,decide,cancel:()=>finish?.('cancelled'),close:()=>finish?.('closed')}
+  function wake(token:string){
+    const p=live.pending
+    if(!waiting||!p?.wait||live.stopping||token!==p.token)throw Error('等待标识无效或已经结束')
+    if(Date.now()>=p.expires){expire();throw Error('本段已超时')}
+    waiting.wake(token)
+  }
+  return {request,invoke,input,decide,wake,cancel:()=>finish?.('cancelled'),close:()=>finish?.('closed')}
 }

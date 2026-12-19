@@ -28,7 +28,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -225,8 +225,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -381,6 +381,38 @@ try{
     assert.equal(sent().length,mode==='post'?1:0)
   }
   console.log('单步投递、刷新后网页追加输入、分支续发、交互中暂停均沿用原线程，投递仅一次。')
+  for(const end of ['elapsed','interrupted','cancelled']){
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      toolAccess:{clock_wait:'initial'}})
+    if(end!=='elapsed'){
+      for(let i=0;i<150&&!control.active()?.pending;i++)await pause(30)
+      const p=control.active()?.pending
+      assert.ok(p?.wait)
+      assert.throws(()=>control.act({op:'input',id,token:p.token,text:'x'}))
+      assert.throws(()=>control.act({op:'decide',id,token:p.token,allow:true}))
+      assert.throws(()=>control.act({op:'wake',id:'workbench',token:p.token}))
+      assert.throws(()=>control.act({op:'wake',id,token:p.token+'x'}))
+      if(end==='interrupted'){
+        await page.reload()
+        await page.locator('[data-do=wake]').click()
+      }else control.act({op:'stop',id})
+    }
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,end==='cancelled'?'stopped':'done',JSON.stringify(d.summary))
+    const log=d.events[0].map(e=>(e as {event:unknown[]}).event)
+    assert.deepEqual(log.filter(e=>e[0]==='wait').map(e=>e[3]),['waiting',end])
+    if(end==='cancelled')assert.equal(d.requests.length,1)
+    else{
+      const item=d.requests[1].input.at(-1)!
+      assert.equal(item.call_id,'timer')
+      const result=JSON.parse(item.output!)
+      assert.deepEqual(log.find(e=>e[0]==='tool_end')?.[4],result)
+      assert.equal(result.reason,end)
+      assert.equal(result.elapsedMs>=result.ms,end==='elapsed')
+    }
+  }
+  console.log('等待到时、重载后提前结束、完整回执续发及停止不续发通过。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{

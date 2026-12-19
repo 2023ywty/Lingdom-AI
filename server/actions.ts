@@ -17,6 +17,8 @@ export type Command=
   | {op:'input',id:string,token:string,text:string|null}
   | {op:'decide',id:string,token:string,allow:boolean}
   | {op:'clock_now'}
+  | {op:'clock_wait',ms:number}
+  | {op:'wake',id:string,token:string}
   | {op:'retry',id:string}
   | {op:'variant',id:string,system:string}
   | ({op:'send_letter',name:string}&Letter)
@@ -120,6 +122,12 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(input.op==='retry')return start(store.retry(input.id))
         return start({...input,after:0,id:store.prepare({...input,system:input.system??store.systemFor('被唤醒')})})
       case 'clock_now':return clock()
+      case 'clock_wait':return store.timer.start(input.ms)
+      case 'wake':
+        if(input.id==='workbench')return store.timer.wake(input.token)
+        if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
+        job.tools.wake(input.token)
+        return input.id
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
       case 'input':
@@ -143,6 +151,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   }
   return {act,schedule,active:()=>job?.live,async close(){
     closing=true
+    store.timer.close()
     clearTimeout(timer)
     job?.stop()
     await job?.done

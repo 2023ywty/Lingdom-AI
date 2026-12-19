@@ -39,6 +39,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     letter::TOOL,
     clock::TOOL,
     crate::input::TOOL,
+    crate::wait::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {

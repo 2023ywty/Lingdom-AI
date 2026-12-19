@@ -2,6 +2,7 @@ import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../serve
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
 import {groupMaterials} from '../server/materials.ts'
 import {comparison,describeMaterials,equality as change} from './compare'
+import {waitView} from './clock'
 import {icon} from './marks'
 
 export const status={running:'运行中',paused:'已暂停 · 待续发',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
@@ -62,6 +63,9 @@ type Row={at:number,ms?:number,event:unknown[]}
 const decisions:Record<string,string>={waiting:'等待确认',allowed:'已允许',denied:'已拒绝',cancelled:'已取消',expired:'确认超时',closed:'进程退出，未执行'}
 function approval(live:Live){
   const p=live.pending!
+  if(p.wait)return '<div class="approval"><strong>计时中 · '+esc(live.name)+'</strong>'+
+    meta('第 '+live.round+' 次思考 · '+p.call)+waitView(p.wait,p.token)+
+    help('提前结束只唤回本次等待。后续推理仍可能使用订阅。')+'</div>'
   if(p.question)return '<div class="approval"><strong>等待答复 · '+esc(live.name)+'</strong>'+
     meta('第 '+live.round+' 次思考 · '+p.call)+prose(p.question)+
     '<textarea id="toolInput" rows="3" aria-label="答复" placeholder="输入答复"></textarea>'+
@@ -148,11 +152,18 @@ function parallel(event:unknown[]){
   const overlap=Math.max(0,Math.min(a[2][1],b[2][1])-Math.max(a[2][0],b[2][0]))
   return meta(label(a))+meta(label(b))+meta('执行区间重叠 '+overlap+' μs，含等待时间')
 }
+function waitLabel(rows:Row[],event:unknown[]){
+  const state=String(event[3])
+  const label=({waiting:'开始等待',elapsed:'到时',interrupted:'提前结束',expired:'本段超时'}[state]??decisions[state])
+  const result=rows.find(r=>r.event?.[0]==='tool_end'&&r.event[1]===event[1])?.event[4] as {elapsedMs?:number}|undefined
+  const elapsed=state!=='waiting'&&typeof result?.elapsedMs==='number'?'，实际 '+result.elapsedMs+' ms':''
+  return ' · '+label+' · 计划 '+event[6]+' ms'+elapsed+' · '+event[1]
+}
 function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
-  const labels:Record<string,string>={paused:'保存心思并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const labels:Record<string,string>={wait:'计时',paused:'保存心思并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
   const seen=new Set<string>()
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
@@ -160,7 +171,8 @@ function timeline(events:unknown[]=[],req?:Request){
     const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
       key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
     if(!label)return []
-    const tool=key==='input'?' · '+({waiting:'等待答复',answered:'已答复',skipped:'已跳过',expired:'答复超时'}[String(event[3])]??decisions[String(event[3])])+' · '+event[1]:
+    const tool=key==='wait'?waitLabel(rows,event):
+      key==='input'?' · '+({waiting:'等待答复',answered:'已答复',skipped:'已跳过',expired:'答复超时'}[String(event[3])]??decisions[String(event[3])])+' · '+event[1]:
       key==='approval'?' · '+decisions[String(event[3])]+' · '+event[2]+' · '+event[1]:
       key==='tool_step'||key==='tool_step_end'?' · '+event[1]+' · 第 '+(Number(event[3])+1)+' 项'+(event[4]===false?' · 失败':''):
       key==='tool_rejected'?' · '+event[3]+' · '+event[1]+' · '+event[2]:
@@ -171,7 +183,7 @@ function timeline(events:unknown[]=[],req?:Request){
     const detail=key==='parallel_reads'?parallel(event):key==='wire'?alignment(event,req)+fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
     // Preserve both raw timestamps. The worker and server can disagree by a millisecond.
     let order=stamp
-    if(key==='approval'||key==='input'){
+    if(key==='approval'||key==='input'||key==='wait'){
       const timeOf=(type:string)=>rows.find(r=>r.event?.[0]===type&&r.event[1]===event[1])?.at
       order=Math.max(timeOf('tool_begin')??0,Math.min(stamp,timeOf('tool_end')??Infinity))
     }

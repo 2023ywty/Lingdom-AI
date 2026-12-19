@@ -1,3 +1,4 @@
+import {workbenchClock,type Timing} from './clock.ts'
 import {publishDirectory} from './publish.ts'
 import {budget,checkpoint,type Pause,type Segment} from './segments.ts'
 import {appendFileSync,existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
@@ -28,17 +29,18 @@ export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export type ToolAccess=Record<'clock_now'|'send_letter'|'request_input',ToolMode>
+export const hostTools=['clock_now','send_letter','request_input','clock_wait'] as const
+export type ToolAccess=Record<typeof hostTools[number],ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={}):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
-    !['clock_now','send_letter','request_input'].includes(k)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
+    !hostTools.includes(k as HostTool)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
   if(name==='默认'&&input.send_letter&&input.send_letter!=='off')throw Error('默认模板不能寄信')
-  return {request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  return {clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
-export type Approval={question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
+export type Approval={wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
 function confirmations(names:HostTool[]=[]){
-  if(!Array.isArray(names)||names.some(name=>!['clock_now','send_letter','request_input'].includes(name)))throw Error('无效的确认设置')
+  if(!Array.isArray(names)||names.some(name=>!hostTools.includes(name)))throw Error('无效的确认设置')
   return [...new Set(names)]
 }
 export type Run = Model & {steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
@@ -93,6 +95,7 @@ export function storage(root:string,assets:string){
   }
   const origin=(name:string)=>read(join(spirit(name),'原点.md'))
   const mail=letters(root,names)
+  const timer=workbenchClock()
   const contexts=join(root,'系统上下文')
   function systemFor(scene:Scene){
     if(scene!=='被唤醒'&&scene!=='收信寄信')throw Error('未知系统上下文')
@@ -200,8 +203,9 @@ export function storage(root:string,assets:string){
     return id
   }
   function toolEvent(live:Live,request:Approval,state:string){
-    const input=request.question!=null
-    const event=[input?'input':'approval',request.call,request.tool,state,request.token,request.expires]
+    const input=request.question!=null||!!request.wait
+    const event=[request.wait?'wait':input?'input':'approval',request.call,request.tool,state,request.token,request.expires]
+    if(request.wait)event.push(request.wait.ms,request.wait.due)
     appendFileSync(join(path(live.id),input?'交互.jsonl':'授权.jsonl'),JSON.stringify({round:live.round,at:Date.now(),event})+'\n')
   }
   function requestStop(live:Live){
@@ -372,7 +376,7 @@ export function storage(root:string,assets:string){
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {timer:timer.snapshot(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,origin,measurements,canVary}=detail(id)
@@ -394,13 +398,13 @@ export function storage(root:string,assets:string){
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
-       (tool==='request_input'&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
+       ((tool==='request_input'||tool==='clock_wait')&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
     return {confirm:!!spec.confirmTools?.includes(tool),expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {resume,requestPause,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {timer,resume,requestPause,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

@@ -1,4 +1,5 @@
 import './style.css'
+import {timerView} from './clock'
 import {pin,showComparison} from './compare'
 import {icon,type Icon} from './marks'
 import {area,blank,btn,el,esc,help,item,modal,n,notify,problem,round,sep} from './ui'
@@ -29,7 +30,7 @@ function header(){
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
   el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))
   const live=state.active
-  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
+  el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
     <span class="name">${esc(p.name)}</span>${icon('down',14)}</button>`
 }
@@ -143,6 +144,7 @@ async function inspect(id:string){
   if(rev!==revision)return
   state=s;p=profile;d=record
   show('detail')
+  if(state.active)schedulePoll()
 }
 function people(){
   modal('选择灵','<div class="list">'+state.people.map(x=>
@@ -168,6 +170,23 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'timer':
+      modal('试用计时',help('仅在本机计时，不启动模型。工作台共用一个试用计时器。')+
+        '<label>等待时长（毫秒）<input type="number" min="1" max="2147483647" name="ms" value="5000" required></label>',
+        '开始计时',async data=>{
+          await act({op:'clock_wait',ms:Number(data.get('ms'))})
+          await poll()
+        })
+      return
+    case 'endTimer':
+      await act({op:'wake',id:'workbench',token:id})
+      return poll()
+    case 'wake':{
+      const live=state.active
+      if(!live?.pending?.wait||live.pending.token!==id)throw Error('这次等待已结束')
+      await act({op:'wake',id:live.id,token:id})
+      return inspect(live.id)
+    }
     case 'clock':notify('服务器 UTC · '+await act({op:'clock_now'}));return
     case 'compose':compose(state,p.name,()=>select(p.name,'mail'));return
     case 'systems':{
@@ -269,6 +288,17 @@ document.addEventListener('click',e=>{
   button.disabled=true
   doAction(button.dataset.do!,button.dataset.id??'').catch(e=>notify(problem(e))).finally(()=>{button.disabled=false})
 })
+let pollTimer:number|undefined
+function schedulePoll(delay?:number){
+  clearTimeout(pollTimer)
+  const due=state.timer&&!state.timer.result?state.timer.timing.due:undefined
+  const interval=due?Math.min(650,Math.max(50,due-Date.now()+20)):state.active?650:4000
+  pollTimer=window.setTimeout(poll,delay??interval)
+}
+async function poll(){
+  await refresh()
+  schedulePoll()
+}
 async function refresh(){
   if(!p||refreshing||busy)return
   refreshing=true
@@ -276,6 +306,11 @@ async function refresh(){
   try{
     const s=await sync()
     if(rev!==revision)return
+    if(s.timer?.token!==state.timer?.token||s.timer?.result?.reason!==state.timer?.result?.reason){
+      state.timer=s.timer
+      const slot=el('manualTimer')
+      if(slot)slot.innerHTML=timerView(s.timer)
+    }
     const mailChanged=s.letters[0]?.id!==state.letters[0]?.id||s.receiveModel.model!==state.receiveModel.model||s.receiveModel.effort!==state.receiveModel.effort
     const systemChanged=s.systems.被唤醒!==state.systems.被唤醒
     const phaseChanged=s.records.some((r,i)=>r.status!==state.records[i]?.status||r.rounds!==state.records[i]?.rounds)
@@ -314,8 +349,7 @@ async function init(){
     p=await spirit(name)
     if(state.active)await inspect(state.active.id)
     else show(state.manual.includes(name)?'mail':'origin')
-    async function poll(){await refresh();setTimeout(poll,state.active?650:4000)}
-    setTimeout(poll,750)
+    schedulePoll(750)
   }catch(e){
     el('welcome').innerHTML='<h1>灵域</h1>'
     modal('连接本机灵域',help(problem(e))+'<label>本机配对码<input name="key" autocomplete="off" required></label>','连接',async data=>{

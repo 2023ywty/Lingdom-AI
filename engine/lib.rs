@@ -7,5 +7,6 @@ pub mod mind;
 pub mod letter;
 pub mod tools;
 mod clock;
+mod wait;
 mod input;
 mod dispatch;
