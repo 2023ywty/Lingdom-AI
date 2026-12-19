@@ -748,3 +748,23 @@ test('行动过期后不再投递或写入，先停止再返回唯一的失败�
     assert.deepEqual(readdirSync(tmp.path),[])
   }
 })
+
+test('工作台计入在途搜索，关闭等取消回执落盘，退出期间不再接受新写入',async()=>{
+  using dir=mkdtempDisposableSync(join(tmpdir(),'ly-shutdown-'))
+  const store=storage(dir.path,root,async(_,signal)=>{
+    await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))
+    await pause(30)
+    return {output:'迟到的回执'}
+  })
+  const control=actions(store,dir.path)
+  const work=control.act({op:'web_search',args:{search_query:[{q:'test'}]}})
+  assert.equal(store.state().searchCount,1)
+  assert.equal(store.state().httpCount,0)
+  const closed=control.close()
+  assert.throws(()=>control.act({op:'create',name:'停机中',fields:{wish:'测试'}}),/退出/)
+  await closed
+  assert.equal(store.state().searchCount,0)
+  const row=store.search.recent()[0]
+  assert.equal(row.error,'搜索已取消')
+  assert.equal(row.key,(await work).key)
+})

@@ -38,7 +38,7 @@ function open(folder:string,directory:string,command:string,tty:boolean,source?:
   let first=0,end=0,logged=0,seq=0,ready=false,closed=false,stopping=false
   let code:number|null=null,error='',ended:number|undefined,drained=false,forced=false
   const status=()=>({...meta,ready,ended,code,closed,stopping,forced,drained,error,first,end,running:!ended})
-  const notify=new Set<()=>void>()
+  const notify=new Set<(exited:boolean)=>void>()
   const ack=new Map<number,(ok:boolean)=>void>()
   const send=(msg:unknown)=>child.stdin.write(JSON.stringify(msg)+'\n')
   const done=Promise.withResolvers<void>()
@@ -57,6 +57,7 @@ function open(folder:string,directory:string,command:string,tty:boolean,source?:
       if(logged>=4*1024*1024)save(['log_limit',end+text.length])
     }
     end+=text.length
+    for(const wake of notify)wake(false)
     const last=chunks.at(-1)
     if(last?.stream===stream&&last.text.length<8192)last.text+=text
     else chunks.push({stream,text})
@@ -83,7 +84,7 @@ function open(folder:string,directory:string,command:string,tty:boolean,source?:
     save(['exit',status()])
     done.resolve()
     for(const finish of ack.values())finish(false)
-    for(const wake of notify)wake()
+    for(const wake of notify)wake(true)
   })
   send({directory,command,tty})
   function stop(){
@@ -123,10 +124,11 @@ function open(folder:string,directory:string,command:string,tty:boolean,source?:
     signal.throwIfAborted()
     if(ms&&!ended&&!((a.op==='read')&&offset<end))await new Promise<void>(resolve=>{
       const timer=setTimeout(wake,ms)
+      function onOutput(exited:boolean){if(exited||a.op==='read')wake()}
       function wake(){
-        clearTimeout(timer);notify.delete(wake);signal.removeEventListener('abort',wake);resolve()
+        clearTimeout(timer);notify.delete(onOutput);signal.removeEventListener('abort',wake);resolve()
       }
-      notify.add(wake)
+      notify.add(onOutput)
       signal.addEventListener('abort',wake,{once:true})
     })
     signal.throwIfAborted()

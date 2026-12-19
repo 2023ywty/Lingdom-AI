@@ -34,7 +34,9 @@ export function openTerminal(directory=''){
   popup.addEventListener('close',()=>{controller.abort();clearTimeout(timer);term.dispose()},{once:true})
   const showError=(e:unknown)=>{if(screen.isConnected)notify(problem(e))}
   function select(id:string){
+    typing=false;term.options.disableStdin=true
     selected=id;offset=lost=0;term.reset();input.value=''
+    for(const name of ['terminate','sendLine','sendRaw','stdin','eof'])el<HTMLButtonElement>(name).disabled=true
     void refresh()
   }
   async function refresh(){
@@ -53,7 +55,7 @@ export function openTerminal(directory=''){
       typing=!!current?.running&&current.tty&&!current.stopping
       term.options.disableStdin=!typing
       if(!current){el('process').textContent='还没有进程';return}
-      if(current.id!==selected){selected=current.id;offset=lost=0;term.reset()}
+      if(current.id!==selected){selected=current.id;offset=lost=0;term.reset();input.value=''}
       sessions.value=selected
       sessions.title=current.command
       el('process').textContent=[time(current.started),current.directory,current.id].join(' · ')

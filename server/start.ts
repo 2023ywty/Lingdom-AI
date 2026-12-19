@@ -1,4 +1,4 @@
-import {existsSync,watchFile,unwatchFile,writeFileSync,unlinkSync} from 'node:fs'
+import {existsSync,readFileSync,truncateSync,watchFile,unwatchFile,writeFileSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -45,12 +45,17 @@ async function start(){
       return console.log('已核对网页、Core 身份与运行记录',url)
     }
     if(info.value.active)throw Error('有思维运行中，请在网页停止或等它结束')
+    if(info.value.httpCount||info.value.searchCount)throw Error('还有网络通信或搜索正在运行，请先等待或取消')
     if(mode==='--restart'&&info.value.terminalCount)throw Error('仍有终端在运行，请先在网页停止后再重启')
-    unlinkSync(access)
+    // New hosts keep the marker until all work and log writes have settled.
+    const marker=readFileSync(access,'utf8')
+    if(!marker)throw Error('服务正在关闭')
+    if(JSON.parse(marker).drain)truncateSync(access)
+    else unlinkSync(access)
     let stopped=false
     for(let i=0;i<50;i++){
       await wait(120)
-      if(!await existing(true)){stopped=true;break}
+      if(!existsSync(access)&&!await existing(true)){stopped=true;break}
     }
     if(!stopped)throw Error('仍在关闭，请稍后再试')
   }else if(mode==='--check')throw Error('灵域未启动')
@@ -60,16 +65,16 @@ async function start(){
   build()
   const {serve}=await import('./host.ts')
   const close=await serve(key)
-  writeFileSync(access,JSON.stringify({url,service:'lingyu-core',pid:process.pid}))
+  writeFileSync(access,JSON.stringify({url,service:'lingyu-core',pid:process.pid,drain:true}))
   let stopping=false
   async function stop(){
     if(stopping)return
     stopping=true
     unwatchFile(access)
-    if(existsSync(access))unlinkSync(access)
     await close()
+    if(existsSync(access))unlinkSync(access)
   }
-  watchFile(access,{interval:250},()=>{if(!existsSync(access))void stop()})
+  watchFile(access,{interval:250},stat=>{if(stat.size===0)void stop()})
   process.once('SIGINT',stop);process.once('SIGTERM',stop)
   show(key)
 }

@@ -33,7 +33,13 @@ function draft(){
 function header(){
   const nav=(op:Page|'terminal'|'web_search'|'http_request',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
-  el('navigation').innerHTML=nav('origin','原点','lotus')+(state.manual.includes(p.name)?'':nav('launch','初念','stars'))+nav('mail','信件','mail')+(state.manual.includes(p.name)?'':nav('records','记录','clock'))+nav('web_search','搜索','search')+nav('http_request','通信','network')+nav('terminal',state.terminalCount?'终端 '+state.terminalCount:'终端','terminal')
+  const manual=state.manual.includes(p.name)
+  const count=(title:string,n:number)=>n?title+' '+n:title
+  el('navigation').innerHTML=nav('origin','原点','lotus')+(manual?'':nav('launch','初念','stars'))+
+    nav('mail','信件','mail')+(manual?'':nav('records','记录','clock'))+
+    nav('web_search',count('搜索',state.searchCount),'search')+
+    nav('http_request',count('通信',state.httpCount),'network')+
+    nav('terminal',count('终端',state.terminalCount),'terminal')
   const live=state.active
   el('account').innerHTML=`<button class="status" data-do="${live?'live':'status'}"><i class="dot ${!online?'alert':live?'busy':'live'}"></i>${!online?'重连中':live?.communicating?'通信中':live?.searching?'搜索中':live?.watch?'监听中':live?.pending?.wait?'计时中':live?.pending?.question?'等待答复':live?.pending?'等待确认':live?(live.mode==='letter'?'收信运行中':'初念运行中'):'本机在线'}</button>
     <button class="profile" data-do="people" title="切换灵"><span class="avatar yu">${esc(p.name.slice(0,1))}</span>
@@ -338,11 +344,12 @@ async function refresh(){
     const mailChanged=s.letters[0]?.id!==state.letters[0]?.id||s.receiveModel.model!==state.receiveModel.model||s.receiveModel.effort!==state.receiveModel.effort
     const systemChanged=s.systems.被唤醒!==state.systems.被唤醒
     const phaseChanged=s.records.some((r,i)=>r.status!==state.records[i]?.status||r.rounds!==state.records[i]?.rounds)
-    const changed=s.terminalCount!==state.terminalCount||phaseChanged||systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
+    const countsChanged=s.terminalCount!==state.terminalCount||s.searchCount!==state.searchCount||s.httpCount!==state.httpCount
+    const changed=countsChanged||phaseChanged||systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
     if(!online){online=true;header()}
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
-    if(sameWait&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
+    if(sameWait&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
     const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p

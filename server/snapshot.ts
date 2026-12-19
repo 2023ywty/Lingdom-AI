@@ -1,7 +1,7 @@
 import {publishDirectory} from './publish.ts'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
+import {closeSync,cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readdirSync,readSync,writeFileSync} from 'node:fs'
 import {basename,join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {access,binary,core,data,root} from './entry.ts'
@@ -9,7 +9,15 @@ import {access,binary,core,data,root} from './entry.ts'
 const home=join(root,'../灵域·AI-备份')
 const repos=[root,core]
 const git=(cwd:string,...args:string[])=>execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8'}).trim()
-const hash=(file:string)=>createHash('sha256').update(readFileSync(file)).digest('hex')
+// Snapshots include arbitrary binary responses and terminal workspace files.
+const buffer=Buffer.allocUnsafe(1024*1024)
+function hash(file:string){
+  const h=createHash('sha256'),fd=openSync(file,'r')
+  try{
+    for(let n;(n=readSync(fd,buffer))>0;)h.update(buffer.subarray(0,n))
+    return h.digest('hex')
+  }finally{closeSync(fd)}
+}
 const ensure=(ok:boolean,reason:string)=>{if(!ok)throw Error(reason)}
 function inventory(dir:string){
   const entries:Record<string,string>={}

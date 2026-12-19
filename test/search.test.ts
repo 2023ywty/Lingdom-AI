@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempDisposableSync} from 'node:fs'
+import {writeFileSync,mkdtempDisposableSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {searches} from '../server/search.ts'
@@ -24,6 +24,10 @@ test('搜索只收到选定参数，手动历史能按原会话接续，空的�
   assert.equal(search.recent().length,2)
   assert.deepEqual(search.recent().map(row=>row.label).sort(),['Rust','x'])
   assert.throws(()=>search.read('../记录'))
+  const file=join(dir.path,'网络搜索',first.key+'.jsonl')
+  writeFileSync(file,JSON.stringify({key:follow.key,started:1})+'\n')
+  assert.throws(()=>search.read(first.key),/编号不符/)
+  assert.equal(search.recent().length,1)
 })
 test('搜索错误、取消与校验失败分开记录，不自动重发',async()=>{
   using dir=mkdtempDisposableSync(join(tmpdir(),'ly-search-'))
@@ -43,7 +47,11 @@ test('搜索错误、取消与校验失败分开记录，不自动重发',async(
   assert.equal(error.output,undefined)
   const controller=new AbortController()
   const work=search.execute(query,'model',controller.signal)
+  assert.equal(search.running(),1)
+  const drained=search.drain()
   controller.abort()
+  await drained
+  assert.equal(search.running(),0)
   const cancelled=await work
   assert.match(search.read(cancelled.key).error!,/取消/)
   assert.equal(calls,2)

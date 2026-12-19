@@ -99,7 +99,7 @@
 |---|---|---|
 | start | command，可选 tty 布尔值 | 默认管道。返回 id。waitMs 设为 0 可立即返回并在后台运行 |
 | list | 无 | sessions，含在运行的进程、最近结束的进程、来源、起点和命令 |
-| read | id | 从 offset 读输出，默认从 0 开始 |
+| read | id | 从 offset 读输出，默认从 0 开始。有新输出就返回，进程仍可继续运行 |
 | write | id、text | 原样送入标准输入，不补换行。传 `"\n"` 可换行 |
 | close | id | 关闭管道输入，保留输出 |
 | stop | id | 终止进程树，等待退出 |
@@ -178,7 +178,7 @@
 
 依赖本机 Node.js 26、npm 和同级 [codex-core](../../codex-core/README.md) 的开发环境。首次启动安装锁定的网页依赖，缺少构建结果或源文件更新后重新构建。配对和浏览记录不调用模型。初念、试跑与自动收信使用本机 Codex 登录和订阅额度。启动时会接着处理已到期、尚未开启收信思维的信件。
 
-从新版根目录运行 `node server/start.ts --check` 检查服务身份、运行记录接口、网页入口和 Vite 清单列出的资源。检查只报告问题。若资源缺失或为空，双击启动器会重建网页。服务运行时也能单独修复网页，停止和重启不依赖网页完整。`--open` 打开浏览器并配对。`--stop` 正常关闭，`--restart` 重启。关闭网页不影响本机服务和待处理信件。可通过「记录」回到进行中的思维并停止。已经发出的推理可能仍有消耗。
+从新版根目录运行 `node server/start.ts --check` 检查服务身份、运行记录接口、网页入口和 Vite 清单列出的资源。检查只报告问题。若资源缺失或为空，双击启动器会重建网页。服务运行时也能单独修复网页，停止和重启不依赖网页完整。`--open` 打开浏览器并配对。`--stop` 正常关闭，`--restart` 重启。思维、搜索或 HTTP 请求仍在运行时，两者都会提示等待。终端仍在运行时，重启会被拒绝，明确停机会结束进程树。关闭网页不影响本机服务和待处理信件。可通过「记录」回到进行中的思维并停止。已经发出的推理可能仍有消耗。
 
 ## 数据与界面
 
@@ -266,7 +266,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | GET /health | 服务标识 | 启动检查 |
 | GET /api/http?id=通信编号 | 请求、来源、时间与响应头。省略 id 返回最近 24 次摘要。正文用 `http_request` 按编号读 | 通信 → 历史 |
 | GET /api/search?id=搜索编号 | 单次完整搜索记录。省略 id 返回最近 24 次摘要 | 搜索 → 历史 |
-| GET /api/state | 灵、信封、收信设置、记录摘要、运行状态、试用计时、模型组合与构思说明 | 页面同步 |
+| GET /api/state | 灵、信封、收信设置、记录摘要、运行状态、试用计时、模型组合与构思说明。`searchCount`、`httpCount`、`terminalCount` 分别是正在执行的搜索、HTTP 请求和终端数 | 页面同步与顶栏 |
 | GET /api/spirit?id=名字 | 灵的原点、意象和本体思维 | 原点 |
 | GET /api/letter?id=信件编号 | 信封与 Markdown 正文 | 信件详情 |
 | GET /api/run?id=行动编号 | 请求、回执、事件、思维和测量值 | 记录详情 |
@@ -308,7 +308,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 
 ## 复查
 
-补丁测试依赖已构建的 Core。首次使用可由启动器编译，或在同级 `codex-core` 运行 `./build-subscription.ps1 -ContextSkill`。在新版目录运行 `npm run check`、`npm test`、`npm run build`。本机服务启动后，`npm run test:browser` 使用 Edge 检查固定端口的 PC 页面和不同桌面窗口尺寸。正式页面完成配对与重载后，历史、信件和编辑检查使用临时样本，默认不推理。显式使用 `node test/browser.ts --live` 会在默认模板增加一次 Luna low 订阅试跑。
+补丁、图像和终端测试依赖已构建的 Core。首次使用可由启动器编译，或在同级 `codex-core` 运行 `./build-subscription.ps1 -ContextSkill`。在新版目录运行 `npm run check`、`npm test`、`npm run build`。本机服务启动后，`npm run test:browser` 使用 Edge 检查固定端口的 PC 页面和不同桌面窗口尺寸。正式页面完成配对与重载后，历史、信件和编辑检查使用临时样本，默认不推理。显式使用 `node test/browser.ts --live` 会在默认模板增加一次 Luna low 订阅试跑。
 
 `npm run test:mail` 在同一固定端口加载网页，把该测试浏览器的接口请求交给临时数据目录中的同一组读写函数。先在同级 `codex-core` 运行 `pwsh -NoProfile -File ./研究/0.177.1/probe.ps1 -Name single_step -DirectLoopback` 构建测试进程。[往返实验](../test/mail-flow.ts)使用真实 Core 客户端、[本机模拟响应](../../codex-core/研究/0.177.1/mail_worker.rs)和可推进的批次时钟，覆盖网页寄信、收信时选文、调用工具回信和下一批收信。没有动用订阅，也没有测试真实模型自行决定读信或回信的倾向。
 
@@ -322,6 +322,7 @@ GET /api/run 的 requests 每轮用 parts 依次记录 key、source、count。�
 | 读接口、写操作及参数 | [路由](host.ts)与[统一操作](actions.ts)。[说明检查](../test/guide.test.ts)随 npm test 核对接口、操作名和本页链接 |
 | 模型实际读取的构思说明 | [技能原文](../.agents/skills/select-context/SKILL.md)。修改会改变模型看到的工具声明 |
 | 底层拼装与选取 | [引擎入口](../engine/README.md)、[上下文拼装](../engine/拼装.md)、[构思](../engine/选取上下文.md) |
-| 实验条件、数字和原始证据 | [Core 实验目录](../设计记录/Core/README.md)。读数仅代表所列实验 |
+| 网络记录与停机 | [搜索和 HTTP 共用的记录读写](network-log.ts) · [服务退出](start.ts) · [快照与恢复](../维护.md) |
+| 实验条件、数字和原始证据 | [运行时实测](../engine/工具执行与交互.md) · [Core 实验目录](../设计记录/Core/README.md)。读数仅代表所列实验 |
 
 自动检查覆盖名称与入口。按钮实际行为、字段语义和用量仍以运行记录和联调结果为准。

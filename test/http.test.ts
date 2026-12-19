@@ -80,7 +80,10 @@ test('参数校验不发请求，超时和停止各自结束，不重试',async 
   assert.equal(peer.calls(),0)
   const controller=new AbortController()
   const pending=svc.execute({url},controller.signal)
+  assert.equal(svc.running(),1)
   controller.abort()
+  await svc.drain()
+  assert.equal(svc.running(),0)
   assert.equal((await pending).error,'通信已取消')
   const timer=setTimeout(()=>{},1500)
   try{assert.equal((await svc.execute({url,timeoutMs:15},signal)).error,'通信超时')}

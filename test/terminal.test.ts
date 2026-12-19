@@ -35,6 +35,16 @@ for(const tty of [false,true])test('真实输入与中文、退出码 · '+(tty?
   if(!tty)assert.ok(r.output.some(x=>x.stream==='stderr'&&x.text.includes('E')))
   assert.match(readFileSync(join(t.path,'终端',start.id+'.jsonl'),'utf8'),/本机交互/)
 })
+test('等待中的 read 遇到新输出立即返回，进程仍可继续输入',async()=>{
+  await using t=fixture()
+  const {id}=await t.call({op:'start',command:'[Console]::WriteLine("READY"); [Console]::ReadLine()',waitMs:0})
+  const page=await t.api.execute({op:'read',id,waitMs:30000},AbortSignal.timeout(6000))
+  assert.ok('output' in page&&page.running)
+  assert.match(page.output.map(c=>c.text).join(''),/READY/)
+  const done=await t.call({op:'write',id,text:'OK\n',offset:page.next,waitMs:5000})
+  assert.match(done.text,/OK/)
+  assert.equal(done.code,0)
+})
 test('管道 EOF、分页、输出溢出以及无效控制',async()=>{
   await using t=fixture()
   await assert.rejects(t.call({op:'start',command:'Get-Location',offset:2}),/起始位置/)

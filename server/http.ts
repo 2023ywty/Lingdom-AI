@@ -1,8 +1,8 @@
 import http,{validateHeaderName,validateHeaderValue,type IncomingMessage} from 'node:http'
 import https from 'node:https'
 import {pipeline} from 'node:stream/promises'
-import {randomUUIDv7} from 'node:crypto'
-import {appendFileSync,closeSync,createWriteStream,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,statSync} from 'node:fs'
+import {networkLog,type Origin} from './network-log.ts'
+import {closeSync,createWriteStream,existsSync,openSync,readSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {isUtf8} from 'node:buffer'
 
@@ -10,11 +10,9 @@ type Header={name:string,value:string}
 type Page={limit?:number,offset?:number,encoding?:'auto'|'utf8'|'base64'}
 type Send={url:string,method?:string,headers?:Header[],body?:string,bodyEncoding?:'utf8'|'base64',timeoutMs?:number}
 export type HttpArgs=Page&(Send|{key:string})
-type Source={run:string,round:number,call:string}
-type Meta={key:string,started:number,source?:Source,request:Send,sent?:number,received?:number,ended?:number,
+type Meta={key:string,started:number,source?:Origin,request:Send,sent?:number,received?:number,ended?:number,
   status?:number,statusText?:string,version?:string,peer?:string,headers?:Header[],trailers?:Header[],error?:string}
 export type Receipt=Omit<Meta,'request'|'source'>&{bytes:number,offset:number,next?:number,body:string,encoding:'utf8'|'base64'}
-const valid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const pairs=(raw:string[]):Header[]=>Array.from({length:raw.length/2},(_,i)=>({name:raw[i*2],value:raw[i*2+1]}))
 function checkPage({offset=0,limit=16384,encoding='auto'}:Page){
   if(!Number.isSafeInteger(offset)||offset<0||!Number.isInteger(limit)||limit<4||limit>262144||
@@ -53,24 +51,9 @@ function prepare(input:Send){
 }
 
 export function communications(root:string){
-  const folder=join(root,'网络通信')
-  function path(key:string,ext='.jsonl'){
-    if(typeof key!=='string'||!valid.test(key))throw Error('通信编号无效')
-    return join(folder,key+ext)
-  }
-  function read(key:string):Meta{
-    const rows=readFileSync(path(key),'utf8').split('\n').slice(0,-1)
-    return Object.assign({},...rows.map(row=>JSON.parse(row)))
-  }
+  const {read,path,begin,latest,running,drain}=networkLog<Meta>(join(root,'网络通信'))
   function recent(){
-    if(!existsSync(folder))return []
-    return readdirSync(folder).filter(f=>f.endsWith('.jsonl')&&valid.test(f.slice(0,-6))).sort().reverse().slice(0,24)
-      .flatMap(f=>{
-        try{
-          const {key,started,source,request,status,error}=read(f.slice(0,-6))
-          return [{key,started,source,status,error,method:request.method,url:request.url}]
-        }catch{return []}
-      })
+    return latest(({key,started,source,request,status,error})=>({key,started,source,status,error,method:request.method,url:request.url}))
   }
   function page(meta:Meta,{offset=0,limit=16384,encoding='auto'}:Page):Receipt{
     const {request,source,...info}=meta
@@ -94,7 +77,7 @@ export function communications(root:string){
     const end=offset+data.length
     return {...info,bytes,offset,next:end<bytes?end:undefined,encoding:codec,body:data.toString(codec)}
   }
-  async function execute(args:HttpArgs,signal:AbortSignal,source?:Source){
+  async function execute(args:HttpArgs,signal:AbortSignal,source?:Origin){
     signal.throwIfAborted()
     if(!args||typeof args!=='object'||Array.isArray(args))throw Error('需要通信参数')
     const allowed='key' in args?['key','offset']:['url','method','headers','body','bodyEncoding','timeoutMs']
@@ -102,13 +85,8 @@ export function communications(root:string){
     checkPage(args)
     if('key' in args)return page(read(args.key),args)
     const {url,fields,payload,request}=prepare(args)
-    mkdirSync(folder,{recursive:true})
-    const key=randomUUIDv7(),meta:Meta={key,started:Date.now(),source,request}
-    function save(part:Partial<Meta>){
-      appendFileSync(path(key),JSON.stringify(part)+'\n')
-      Object.assign(meta,part)
-    }
-    save(meta)
+    using entry=begin({source,request})
+    const {record:meta,save}=entry
     const abort=AbortSignal.any([signal,AbortSignal.timeout(request.timeoutMs)])
     let req:http.ClientRequest|undefined
     try{
@@ -122,7 +100,7 @@ export function communications(root:string){
       })
       save({received:Date.now(),peer:res.socket.remoteAddress,status:res.statusCode,statusText:res.statusMessage,
         version:res.httpVersion,headers:pairs(res.rawHeaders)})
-      await pipeline(res,createWriteStream(path(key,'.bin'),{flags:'wx'}),{signal:abort})
+      await pipeline(res,createWriteStream(path(meta.key,'.bin'),{flags:'wx'}),{signal:abort})
       save({ended:Date.now(),trailers:pairs(res.rawTrailers)})
     }catch(e){
       req?.destroy()
@@ -130,5 +108,5 @@ export function communications(root:string){
     }
     return page(meta,args)
   }
-  return {execute,read,recent}
+  return {execute,read,recent,running,drain}
 }

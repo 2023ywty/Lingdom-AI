@@ -405,7 +405,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {timer:timer.snapshot(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)

@@ -143,21 +143,21 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   function act(input:NormalCommand):string
   function act(input:FileCommand,signal?:AbortSignal):ReturnType<typeof files>|ReturnType<typeof writeText>
   function act(input:Command,signal?:AbortSignal){
-    // Direct workbench calls use the same project and file handlers as Core.
+    if(closing)throw Error('服务正在退出')
+    const abort=signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal
+    abort.throwIfAborted()
     switch(input.op){
-      case 'http_request':return store.http.execute(input.args,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
+      case 'http_request':return store.http.execute(input.args,abort)
       case 'web_search':{
         const model=input.model??presets[0].model
         if(!presets.some(p=>p.model===model))throw Error('请检查搜索使用的模型')
-        return store.search.execute(input.args,model,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal,input.session)
+        return store.search.execute(input.args,model,abort,input.session)
       }
-      case 'terminal':return store.terminal.execute(input.args,signal??lifetime.signal,
+      case 'terminal':return store.terminal.execute(input.args,abort,
         input.directory&&input.args?.op==='start'?project(input.directory):undefined)
-      case 'view_image':return viewImage(project(input.directory),input.args,
-        signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
-      case 'apply_patch':return patch(input,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
-      case 'files':return files(project(input.directory),input.args,
-        signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
+      case 'view_image':return viewImage(project(input.directory),input.args,abort)
+      case 'apply_patch':return patch(input,abort)
+      case 'files':return files(project(input.directory),input.args,abort)
       case 'write_file':return writeText(project(input.directory),input.args)
       case 'create':return store.create(input.name,input.fields)
       case 'edit':
@@ -176,7 +176,6 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(input.op==='retry')return start(store.retry(input.id))
         const run={...input,system:input.system??store.systemFor('被唤醒')}
         if(input.images!==undefined){
-          const abort=signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal
           return attachments(input.images,abort).then(images=>{
             abort.throwIfAborted()
             if(job)throw Error('已有思维在运行')
@@ -218,6 +217,6 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     store.timer.close()
     clearTimeout(timer)
     job?.stop()
-    await Promise.all([job?.done,store.terminal.close()])
+    await Promise.all([job?.done,store.terminal.close(),store.search.drain(),store.http.drain()])
   }}
 }

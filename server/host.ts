@@ -66,5 +66,5 @@ export async function serve(key:string){
   })
   await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok)})
   control.schedule()
-  return async()=>{server.close();await control.close()}
+  return async()=>{await control.close();server.close()}
 }
