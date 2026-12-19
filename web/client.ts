@@ -8,7 +8,7 @@ const ticket=new URLSearchParams(location.hash.slice(1)).get('token')
 if(ticket)history.replaceState(null,'',location.pathname+location.search)
 let access=localStorage.getItem(storageKey)??''
 
-async function request<T>(path:string,input?:unknown,key=access,signal?:AbortSignal):Promise<T>{
+export async function request<T>(path:string,input?:unknown,key=access,signal?:AbortSignal):Promise<T>{
   const headers:Record<string,string>={authorization:'Bearer '+key}
   if(input)headers['content-type']='application/json'
   const response=await fetch('/api/'+path,{method:input?'POST':'GET',headers,body:input?JSON.stringify(input):undefined,redirect:'error',cache:'no-store',signal})

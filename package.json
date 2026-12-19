@@ -13,6 +13,7 @@
     "check": "tsc --noEmit",
     "test:browser": "node test/browser.ts",
     "test:mail": "node test/mail-flow.ts",
+    "test:theater": "node test/theater.ts",
     "test:grimm": "node test/grimm.ts"
   },
   "dependencies": {

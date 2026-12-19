@@ -69,7 +69,7 @@ const anchors:Record<string,[string,string,number]>={
   能力:['engine/initial.rs','let result = mind.dispatch(',4],
   往来:['server/letters.ts',"writeFileSync(join(stage,'正文.md')",7],
   经历:['server/trail.ts','export function saveExperience',6],
-  交接:['server/store.ts',"if(spec.thought!==reviewer)deliver",4],
+  交接:['server/store.ts',"deliver('交接梳理印象'",4],
   印象:['server/heart.ts','if(opening&&title===reviewer',7],
   文档:['server/heart.ts','const file=resolve(base,path,true)',4],
 }

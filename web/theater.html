@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#08151e">
+<link rel="icon" type="image/svg+xml" href="./sigil.svg">
+<title>小剧场 · 灵域</title>
+</head>
+<body>
+<main id="theater">
+  <header id="top">
+    <a class="brand" href="/"><img src="./sigil.svg" alt="">灵域</a>
+    <i></i><h1>小剧场</h1>
+    <span id="sync" role="status"></span>
+    <button type="button" data-do="refresh">刷新</button>
+    <a href="/debug" target="_blank" rel="noopener">调试终端 ↗</a>
+  </header>
+  <div id="workspace">
+    <aside id="library" aria-label="剧场与场次"></aside>
+    <section id="desk" aria-label="小剧场工作区"></section>
+  </div>
+</main>
+<dialog id="popup" aria-labelledby="popup-title"></dialog>
+<div id="notice" role="status" aria-live="polite"></div>
+<script type="module" src="./theater/index.ts"></script>
+</body>
+</html>

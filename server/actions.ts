@@ -1,5 +1,5 @@
 import {cadence} from './cadence.ts'
-import type {HeartInput} from './heart.ts'
+import {period,type HeartInput} from './heart.ts'
 import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
 import {presets} from './store.ts'
@@ -48,10 +48,18 @@ type NormalCommand=
   | {op:'system',scene:Scene,previous:string,text:string}
   | (RunCommand&{images?:never})
 
-function launch(core:string,args:string[]){
-  return spawn(join(core,binary),args,{cwd:core,windowsHide:true,stdio:['pipe','pipe','pipe']})
+export type StageHooks={
+  shared?:boolean
+  send:(name:string,args:Letter,source:Source)=>import('./letters.ts').Envelope
+  tool:(live:Live,args:unknown)=>unknown
+  tick:()=>number
+  finished:(id:string)=>void
 }
-export function actions(store:Store,core:string,workerFactory=launch,now=Date.now){
+export type WorkerFactory=typeof launch
+function launch(core:string,args:string[],stageRoot?:string){
+  return spawn(join(core,binary),args,{cwd:core,env:{...process.env,LINGYU_STAGE_ROOT:stageRoot},windowsHide:true,stdio:['pipe','pipe','pipe']})
+}
+export function actions(store:Store,core:string,workerFactory=launch,now=Date.now,stage?:StageHooks){
   type Job={live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}
   const jobs=new Map<string,Job>()
   const running=()=>Array.from(jobs.values(),j=>j.live)
@@ -59,11 +67,11 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   let timer:NodeJS.Timeout|undefined,closing=false
   const clock=()=>new Date(now()).toISOString()
   function send(name:string,args:Letter,source:Source){
-    return store.mail.send(name,args,source,now())
+    return stage?stage.send(name,args,source):store.mail.send(name,args,source,now())
   }
   // The envelope is also the durable queue entry. A started action is never billed a second time.
   function drain(){
-    if(closing)return
+    if(closing||stage)return
     try{
       for(const letter of store.pending()){
         if(letter.due>now())continue
@@ -87,7 +95,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     let pause:Pause|undefined
     const live:Live={id,name,mode,thought:input.thought??(mode==='letter'?id:'启蒙'),next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
     let worker:ReturnType<typeof launch>
-    try{worker=workerFactory(core,['--workbench',id,input.model,input.effort])}
+    try{worker=workerFactory(core,['--workbench',id,input.model,input.effort],stage?store.root:undefined)}
     catch(e){
       store.finish(id,'failed',e instanceof Error?e.message:String(e))
       throw e
@@ -96,7 +104,16 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     let error='',status:Status='done'
     const answer=(ack:unknown)=>worker.stdin.write(JSON.stringify(ack)+'\n')
     const tools=execution(store,live,clock,send,answer,()=>jobs.get(id)?.stop())
-    const prepareHeart=gate(live,answer)
+    const prepareHeart=stage?(line:string)=>{
+      try{
+        const {thought,round}=JSON.parse(line)
+        if(round!==(live.round||live.after||0)+1)throw Error('剧场请求次序不一致')
+        branch(live,thought)
+        live.thought=thought
+        const {heart}=store.scope(live),tick=stage.tick()
+        answer({...heart.frame(tick*period,undefined,undefined,round===1,round===1&&heart.needsOrigin()),tick})
+      }catch(e){answer({error:String(e)})}
+    }:gate(live,answer)
     const lines=createInterface({input:worker.stdout})
     lines.on('line',line=>{
       if(line.startsWith('request=')){
@@ -121,9 +138,13 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         const raw=line.slice(5)
         let req
         try{req=JSON.parse(raw)}catch{ /* execution reports malformed input */ }
-        if(req?.tool==='select_context'){
+        if(stage&&req?.tool==='stage_action'){
           const {tool,call,args}=req
-          try{answer({tool,call,result:store.compose(live,args,now())})}
+          try{answer({tool,call,result:stage.tool(live,args)})}
+          catch(e){answer({tool,call,result:{error:String(e)}})}
+        }else if(req?.tool==='select_context'){
+          const {tool,call,args}=req
+          try{answer({tool,call,result:store.compose(live,args,stage?stage.tick()*period:now())})}
           catch(e){answer({tool,call,result:{error:String(e)}})}
         }else tools.request(raw)
       }
@@ -152,6 +173,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       cancel(id)
       jobs.delete(id)
       resolve()
+      if(stage)stage.finished(id)
       drain()
     }))
     jobs.set(id,{live,done,tools,stop(){
@@ -267,12 +289,13 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       default:throw Error('未知操作')
     }
   }
-  return {act,schedule,running,active:(id?:string)=>id?jobs.get(id)?.live:running()[0],async close(){
+  return {act,start,schedule,running,active:(id?:string)=>id?jobs.get(id)?.live:running()[0],async close(){
     closing=true
     lifetime.abort()
     store.timer.close()
     clearTimeout(timer)
     for(const job of jobs.values())job.stop()
-    await Promise.all([...Array.from(jobs.values(),j=>j.done),store.terminal.close(),store.search.drain(),store.http.drain()])
+    const resources=stage?.shared?[]:[store.terminal.close(),store.search.drain(),store.http.drain()]
+    await Promise.all([...Array.from(jobs.values(),j=>j.done),...resources])
   }}
 }

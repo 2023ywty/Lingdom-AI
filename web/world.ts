@@ -44,6 +44,7 @@ actions(async(op,id)=>{
     case 'select':popup.close();await select(id);localStorage.setItem(selection,p.name);break
     case 'home':show(false);map?.all();break
     case 'structure':window.open('/structure?spirit='+encodeURIComponent(p.name),'_blank','noopener');break
+    case 'theater':window.open('/theater','_blank','noopener');break
     case 'origin':show(true);break
     case 'near':map?.zoom(1/1.4);break
     case 'far':map?.zoom(1.4);break

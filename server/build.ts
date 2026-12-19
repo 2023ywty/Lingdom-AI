@@ -8,7 +8,7 @@ type Chunk={file:string,css?:string[],assets?:string[]}
 export function webReady(dir=join(root,'dist')){
   try{
     const manifest:Record<string,Chunk>=JSON.parse(readFileSync(join(dir,'.vite/manifest.json'),'utf8'))
-    const pages=['index.html','debug.html','structure.html']
+    const pages=['index.html','debug.html','structure.html','theater.html']
     if(pages.some(page=>!manifest[page]?.file))return false
     const paths=Object.values(manifest).flatMap(c=>[c.file,...c.css??[],...c.assets??[]])
     return [...pages,...paths].every(p=>{
@@ -29,7 +29,7 @@ export function buildWeb(){
 }
 
 export function build(){
-  if(!webReady()||stale(join(root,'dist/index.html'),[...sources('web'),...sources('web/debug'),...sources('web/structure'),join(root,'server/materials.ts'),join(root,'package-lock.json'),join(root,'package.json')]))buildWeb()
+  if(!webReady()||stale(join(root,'dist/index.html'),[...sources('web'),...sources('web/debug'),...sources('web/structure'),...sources('web/theater'),join(root,'server/materials.ts'),join(root,'package-lock.json'),join(root,'package.json')]))buildWeb()
   if(stale(join(core,binary),[...sources('engine').filter(s=>s.endsWith('.rs')||s.endsWith('.json')),join(core,'subscription.rs'),join(core,'build-subscription.ps1'),join(root,'.agents/skills/select-context/SKILL.md')]))
   {
     const bundled=join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')

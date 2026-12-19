@@ -2,6 +2,8 @@
 use super::*;
 #[path = "wire.rs"]
 pub(crate) mod wire;
+#[path = "stage.rs"]
+mod stage;
 use std::io::Write;
 fn event(e: &ResponseEvent) -> Value {
     match e {
@@ -41,6 +43,8 @@ const ROOT: &str = "../灵域·AI-数据";
 
 pub struct Initial {
     pub thread: ThreadId,
+    pub ancestry: Option<(ThreadId, ThreadId)>,
+    stage: Option<stage::Stage>,
     baseline: Option<Value>,
     variant: bool,
     timeout_secs: u64,
@@ -56,7 +60,7 @@ pub struct Initial {
     weave: bool,
 }
 
-fn spirit(name: &str) -> Result<PathBuf> {
+fn spirit(root: &Path, name: &str) -> Result<PathBuf> {
     if name.is_empty()
         || name == "默认"
         || !name
@@ -65,7 +69,7 @@ fn spirit(name: &str) -> Result<PathBuf> {
     {
         return Err("invalid spirit");
     }
-    Ok(Path::new(ROOT).join("灵").join(name).join("思维/启蒙"))
+    Ok(root.join("灵").join(name).join("思维/启蒙"))
 }
 
 fn save(path: &Path, value: &Value) -> Result<()> {
@@ -81,7 +85,13 @@ use segment::Segment;
 
 impl Initial {
     pub fn open(args: &[String], id: ThreadId) -> Result<Self> {
-        let base = Path::new(ROOT).join("行动");
+        let stage_root = std::env::var_os("LINGYU_STAGE_ROOT").map(PathBuf::from);
+        if let Some(root) = &stage_root && (!root.is_absolute() || args[0] != "--workbench") {
+            return Err("invalid scene root");
+        }
+        let root = stage_root.as_deref().unwrap_or(Path::new(ROOT));
+        let base = root.join("行动");
+        let mut stage = None;
         let mut thread = id;
         let mut baseline = None;
         let mut variant = false;
@@ -111,6 +121,15 @@ impl Initial {
             .map_err(|_| "invalid action")?;
             weave = spec["weave"] == true;
             access = spec["toolAccess"].clone();
+            if stage_root.is_some() || spec.get("stage").is_some() {
+                if stage_root.is_none() || spec["mode"] != "wake" || !spec["stage"].is_object() || !access.is_object() {
+                    return Err("wrong scene scope");
+                }
+                stage = Some(stage::Stage::open(&base, key, &spec)?);
+                access["stage_action"] = json!("initial");
+            } else if let Some(modes) = access.as_object_mut() {
+                modes.remove("stage_action");
+            }
             if spec["pause"]["after"].is_number()
                 && spec["environment"]["attachedAfter"] == spec["pause"]["after"] {
                 attached = Some(access.clone());
@@ -125,7 +144,7 @@ impl Initial {
             let mut dir = match spec["mode"].as_str() {
                 Some("letter") => {
                     let name = spec["name"].as_str().ok_or("missing spirit")?;
-                    let initial = spirit(name)?;
+                    let initial = spirit(root,name)?;
                     letter = Some(read_letter(key, name, spec["letterInSystem"] == true)?);
                     initial.with_file_name(key)
                 }
@@ -136,9 +155,9 @@ impl Initial {
                     if !matches!(title, "启蒙" | "梳理印象") && ThreadId::from_string(title).is_err() {
                         return Err("invalid wake target");
                     }
-                    spirit(spec["name"].as_str().ok_or("missing spirit")?)?.with_file_name(title)
+                    spirit(root,spec["name"].as_str().ok_or("missing spirit")?)?.with_file_name(title)
                 }
-                Some("first") => spirit(spec["name"].as_str().ok_or("missing spirit")?)?,
+                Some("first") => spirit(root,spec["name"].as_str().ok_or("missing spirit")?)?,
                 _ => return Err("invalid action mode"),
             };
             let prompt = fs::read_to_string(path.join("系统提示词.txt"))
@@ -179,7 +198,7 @@ impl Initial {
         } else {
             let path = base.join(format!("启蒙-{id}"));
             let real = if args.len() > 1 {
-                spirit(&args[1])?
+                spirit(root,&args[1])?
             } else {
                 Path::new("../灵域·AI/灵/默认/思维/启蒙").to_path_buf()
             };
@@ -204,6 +223,8 @@ impl Initial {
         }
         Ok(Self {
             thread,
+            ancestry: stage.as_ref().map(stage::Stage::ancestry).transpose()?.flatten(),
+            stage,
             baseline,
             variant,
             timeout_secs,
@@ -253,6 +274,9 @@ impl Initial {
         let start = Instant::now();
         let stop = self.path.join("停止.json");
         let segment = &self.segment;
+        let mut stage = self.stage;
+        if let Some(scene) = &mut stage { scene.resume(&self.path, segment.after)?; }
+        let schema = stage.as_ref().and_then(|s| s.schema.clone());
         for n in segment.after + 1..=segment.after + segment.steps {
             if stop.exists() { return Err("stopped before request"); }
             let mut tick = None;
@@ -289,7 +313,8 @@ impl Initial {
             if n == segment.after + 1 && !segment.text.is_empty() {
                 mind.append_input(n, &segment.text);
             }
-            let action = Action::new(&mind, &self.prompt);
+            if n == 1 && let Some(scene) = &mut stage { scene.prepare(&mut mind)?; }
+            let action = Action::new(&mind, &self.prompt).output_schema(schema.as_ref());
             if !action.input().context().parts.iter().any(|(k,p)| k.starts_with("心中/a01/") && p.source == "自我.md") {
                 return Err("missing required self");
             }
@@ -311,6 +336,14 @@ impl Initial {
                     json!({"key":key,"source":p.source,"count":p.items.len()})).collect::<Vec<_>>(),
                 "base":input["base"],"input":input["input"]});
             if let Some(tick) = tick { request["tick"] = json!(tick); }
+            if let Some((session,parent)) = self.ancestry {
+                request["session_id"] = json!(session);
+                request["parent_thread_id"] = json!(parent);
+            }
+            if let Some(schema) = &schema {
+                request["output_schema"] = schema.clone();
+                request["corrections_left"] = json!(stage.as_ref().unwrap().remaining());
+            }
             if n == 1 && let Some(previous) = &self.baseline {
                 for key in ["model","effort","summary","service_tier","lite","base","keys","input"] {
                     if self.variant && key == "base" { continue; }
@@ -429,6 +462,16 @@ impl Initial {
                 "compose failed"
             })? {
                 Some(next) => (next, segment.pause(&self.path, n)),
+                None if schema.is_some() => {
+                    let Some(reason) = stage.as_mut().unwrap().verdict(&self.path, &reply.items)? else {
+                        record(json!(["judgment_saved"]));
+                        return Ok(());
+                    };
+                    record(json!(["judgment_correction",reason]));
+                    mind.retain_answer(n, &reply);
+                    mind.stage_context(&format!("补正/{n}"), &reason);
+                    (mind, segment.pause(&self.path, n))
+                }
                 None if segment.interactive && boundary(n, true)? == true => {
                     mind.retain_answer(n, &reply);
                     (mind, Some("input"))
@@ -440,7 +483,7 @@ impl Initial {
             }
             if let Some(reason) = pause {
                 let thought = next.path().file_name().unwrap().to_string_lossy();
-                Action::new(&next, &self.prompt).persist(info, &effort)
+                Action::new(&next, &self.prompt).output_schema(schema.as_ref()).persist(info, &effort)
                     .map_err(|_| "cannot save next input")?;
                 record(json!(["paused", reason, thought]));
                 if failed.get() { return Err("incomplete pause log"); }

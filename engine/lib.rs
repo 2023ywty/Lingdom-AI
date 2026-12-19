@@ -19,4 +19,5 @@ mod http_request;
 mod environment;
 mod input;
 mod notify;
+mod stage_action;
 mod dispatch;

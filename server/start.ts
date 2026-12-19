@@ -45,9 +45,12 @@ async function start(){
       if(!debug.ok||!(await debug.text()).includes('id="desk"'))throw Error('调试终端不可用，请重启灵域服务')
       const structure=await fetch(url+'structure',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!structure.ok||!(await structure.text()).includes('id="atlas"'))throw Error('结构页不可用，请重启灵域服务')
+      const theater=await fetch(url+'theater',{redirect:'error',signal:AbortSignal.timeout(2500)})
+      if(!theater.ok||!(await theater.text()).includes('id="theater"'))throw Error('小剧场入口不可用，请重启灵域服务')
       if(!mode)return show(key)
       return console.log('已核对网页、Core 身份与运行记录',url)
     }
+    if(info.value.theaterBusy)throw Error('请先暂停小剧场，并等场内行动结束')
     if(info.value.active)throw Error('有思维运行中，请在网页停止或等它结束')
     if(info.value.httpCount||info.value.searchCount)throw Error('还有网络通信或搜索正在运行，请先等待或取消')
     if(mode==='--restart'&&info.value.terminalCount)throw Error('仍有终端在运行，请先在网页停止后再重启')

@@ -49,6 +49,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     crate::http_request::TOOL,
     crate::environment::TOOL,
     crate::notify::TOOL,
+    crate::stage_action::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {
@@ -87,11 +88,14 @@ impl Tool {
 }
 
 pub fn inventory(menu: &Selector, input: &Snapshot) -> Value {
-    let modes: serde_json::Map<String, Value> = TOOLS
+    let tools = TOOLS
         .iter()
+        .filter(|t| t.name != crate::stage_action::NAME || (t.enabled)(menu));
+    let registered: Vec<_> = tools.clone().map(|t| t.name).collect();
+    let modes: serde_json::Map<String, Value> = tools
         .map(|t| (t.name.into(), json!(t.mode(menu))))
         .collect();
-    json!({"registered":registered(),"visible":visible(input.context()),"access":modes})
+    json!({"registered":registered,"visible":visible(input.context()),"access":modes})
 }
 
 pub(crate) fn discover(

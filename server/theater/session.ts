@@ -1,0 +1,364 @@
+import {randomUUIDv7 as uuid} from 'node:crypto'
+import {existsSync,readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {actions,type WorkerFactory} from '../actions.ts'
+import {storage,presets,type Store,type Model} from '../store.ts'
+import {period} from '../heart.ts'
+import {allowed,integer,select,settings} from './config.ts'
+import {actor,address,branchRoot,minds,nextHeart,post,read,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
+import {advance,define,guide,nextWake} from './props.ts'
+import type {Cast,Performance,TheaterCommand} from './contract.ts'
+
+const running=(s:State)=>s.phase==='opening'||s.phase==='running'
+export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'>){
+  const stores=new Map<string,Store>(),controls=new Map<string,ReturnType<typeof actions>>()
+  const tasks=new Map(Object.entries(s.jobs))
+  let timer:NodeJS.Timeout|undefined,closing=false
+  const event=(kind:string,text:string,visible=false,actor?:string,run?:string)=>
+    s.events.push({kind,text,public:visible,at:now(),tick:s.tick,actor,run})
+  const changes=()=>s.events.slice(s.cursor).filter(e=>e.public).map(e=>e.text)
+  function flush(){
+    s.jobs=Object.fromEntries(tasks)
+    s.queued=s.phase==='ended'?0:s.notices.length+s.letters.filter(l=>l.due>s.tick).length+s.blocked.length
+    save(dir,s)
+  }
+  function suspend(reason:string){
+    clearTimeout(timer)
+    delete s.next
+    s.phase='paused'
+    s.reason=reason
+    event('pause',reason)
+    flush()
+  }
+  function guard(run:()=>void){
+    try{run()}catch(e){if(s.phase!=='ended')suspend(String(e));else console.error(e)}
+  }
+  const active=()=>s.runs.filter(r=>r.status==='running')
+  const targets=(c:Cast)=>minds(stores.get(c.id)!,c,s)
+  function team(c:Cast){
+    const store=storage(branchRoot(dir,c.id),assets,undefined,true)
+    // Terminal processes and network logs stay visible to the same workbench.
+    if(services)Object.assign(store,{http:services.http,terminal:services.terminal,search:services.search})
+    stores.set(c.id,store)
+    const control=actions(store,core,worker,now,{
+      shared:!!services,
+      tick:()=>s.tick,
+      send(_,letter,source){
+        if(s.phase==='ended'||closing)throw Error('本场已结束')
+        const item=post(dir,s,c,letter,source,now(),stores)
+        event('sent',c.address+' → '+letter.to+' · '+letter.summary,false,c.id,'run' in source?source.run:undefined)
+        flush()
+        return item
+      },
+      tool(live,input){
+        if(live.stopping)throw Error('行动已停止')
+        const {title,spec}=store.scope(live)
+        if(!spec.stage||!live.round)throw Error('没有场内请求')
+        return tool(c,title,spec,live.id,input)
+      },
+      finished(id){guard(()=>finished(id))}
+    })
+    controls.set(c.id,control)
+  }
+  function tool(c:Cast,title:string,spec:Model,run:string|undefined,raw:unknown){
+    if(closing||s.phase==='ended')throw Error('行动已结束')
+    const a=raw as Record<string,any>,p=s.prefs[c.id]
+    switch(a?.op){
+      case 'observe':return {tick:s.tick,scene:s.script.scene,address:c.address,
+        events:s.events.filter(e=>e.public),props:s.props.map(p=>p.owner===c.address?p:{name:p.name,owner:p.owner,state:p.state}),format:guide,models:presets,settings:p}
+      case 'settings':
+        settings(p,title,a,spec)
+        event('settings',JSON.stringify(p),false,c.id,run)
+        flush()
+        return p
+      case 'plan':
+        if(!integer(a.at,s.tick+1)||typeof a.text!=='string'||!a.text.trim())throw Error('请指定未来时点与内容')
+        s.notices.push({actor:c.id,thought:'启蒙',due:a.at,text:a.text,delivery:'wait'})
+        event('plan',c.address+' · 第 '+a.at+' 时点 · '+a.text,false,c.id,run)
+        flush()
+        return {at:a.at}
+      case 'prop':{
+        const result=define(s.props,c.address,a.text,s.cast.map(x=>x.address),s.tick)
+        event('prop',result,true,c.id,run)
+        flush()
+        return {result}
+      }
+      default:throw Error('无效的场景操作')
+    }
+  }
+  function dispatch(job:Job){
+    const c=actor(s,job.actor),store=stores.get(c.id)!,p=s.prefs[c.id]
+    const temporary=job.kind==='mail'
+    const mother=job.thought,thought=temporary?uuid():mother
+    const parent=s.runs.findLast(r=>r.actor===c.id&&r.status==='done'&&r.thought===mother&&r.round)??s.prior[c.id+'/'+mother]
+    if(temporary&&!parent){
+      s.notices.push({actor:c.id,thought:'启蒙',text:JSON.stringify({错误:'目标缺少已完成的母行动',思维:mother,原事件:job.text}),due:s.tick+1,delivery:'wait'})
+      event('failure','目标缺少已完成的母行动，交给持续性思维',false,c.id)
+      return
+    }
+    let choice:Model
+    try{choice=job.choice??select(p,thought,s.script.model,temporary?parent:undefined)}
+    catch(e){
+      if(!temporary)throw e
+      s.notices.push({actor:c.id,thought:'启蒙',text:JSON.stringify({错误:String(e),思维:mother,原事件:job.text}),due:s.tick+1,delivery:'wait'})
+      event('failure','无法使用指定模型，交给持续性思维',false,c.id)
+      return
+    }
+    job.choice=choice
+    const people=['公开',...s.cast.flatMap(a=>targets(a).map(t=>address(a,t)))]
+    const context=JSON.stringify({场景:s.script.scene,时点:s.tick,本灵:c.address,思维:thought,
+      入场:job.kind==='opening'?c.entry:undefined,事项:job.text,收件地址:people,
+      公开变化:s.events.filter(e=>e.public&&e.kind==='prop'&&(!parent||e.tick>=parent.tick)).map(e=>[e.tick,e.text])})
+    const input=store.stageRun(c.name,thought,choice,s.script.system,people,{
+      context,parent:parent?{id:parent.id,round:parent.round!,mode:'mode' in parent?parent.mode:undefined}:undefined,
+      judge:temporary?{targets:targets(c),retries:p.retries??s.script.retries}:undefined})
+    const run:Run={actor:c.id,thought,id:input.id,kind:job.kind,tick:s.tick,status:'running',attempt:job.attempt,model:choice.model,effort:choice.effort}
+    s.runs.push(run)
+    tasks.set(run.id,job)
+    event('start',c.address+' · '+({opening:'入场唤醒',mail:'临时判断',wake:'唤醒'})[job.kind],false,c.id,run.id)
+    flush()
+    try{controls.get(c.id)!.start(input)}catch{finished(run.id)}
+  }
+  function finished(id:string){
+    const run=s.runs.find(r=>r.id===id)!,job=tasks.get(id)!
+    const c=actor(s,run.actor),store=stores.get(c.id)!
+    const d=store.detail(id),{summary:m}=d
+    Object.assign(run,{total:m.total??undefined,final:m.final,error:m.error,status:m.status,round:m.rounds})
+    if(s.phase==='ended'||closing){
+      if(closing&&s.phase!=='ended'){run.status='interrupted';s.blocked.push(job)}
+      tasks.delete(id);flush();return
+    }
+    if(d.pause){
+      const question=d.inbox.find(x=>x.kind==='question'&&!x.answer)
+      if(question?.kind==='question')run.pending={token:question.id,question:question.text}
+      // The same action is resumed explicitly after exhausting its segment.
+      if(d.pause.reason==='input'&&!question&&running(s)){resumeRun(run);return}
+      suspend(c.address+' · '+(question?'等待答复':'行动暂停，继续后续发原行动'))
+      return
+    }
+    tasks.delete(id)
+    const judgment=join(store.root,'行动','唤醒-'+id,'判断.json')
+    const result=existsSync(judgment)?read<any>(judgment):undefined
+    if(job.kind==='mail'&&m.status==='done'){
+      if(!targets(c).includes(result?.target)||typeof result?.judgment!=='string'||!result.judgment.trim()||!['wait','append','interrupt'].includes(result?.delivery)){
+        run.status='failed';run.error='判断缺失或无效'
+      }else{
+        s.notices.push({actor:c.id,thought:result.target,text:result.judgment,due:s.tick+1,delivery:result.delivery})
+        event('judgment',c.address+' → '+result.target+' · '+result.judgment,false,c.id,id)
+      }
+    }
+    event('result',c.address+' · '+run.status+(run.error?' · '+run.error:''),false,c.id,id)
+    if(run.status!=='done'&&(run.status!=='stopped'||job.kind==='opening')){
+      const retries=s.prefs[c.id].retries??s.script.retries
+      // Never replay completed tools or spend a fresh retry budget on a rejected judgment.
+      if(!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
+        dispatch({...job,attempt:job.attempt+1})
+        return
+      }
+      if(job.kind==='mail'||job.thought!=='启蒙'){
+        s.notices.push({actor:c.id,thought:'启蒙',due:s.tick+1,delivery:'wait',
+          text:JSON.stringify({失败行动:id,原因:run.error??run.status,原事件:job.text})})
+      }else{
+        s.blocked.push(job)
+        suspend(c.address+' · '+(run.error??run.status))
+        return
+      }
+    }
+    flush()
+    if(running(s))settle()
+  }
+  function resumeRun(r:Run){
+    const store=stores.get(r.actor)!,pause=store.detail(r.id).pause
+    if(!pause||r.pending)throw Error('请先处理待答复的问题')
+    const job=store.resume(r.id,pause.after,10)
+    r.status='running'
+    flush()
+    controls.get(r.actor)!.start(job)
+  }
+  function mail(){
+    const groups=new Map<string,Job>()
+    for(const l of s.letters.filter(x=>x.due===s.tick)){
+      const publicLetter=l.to==='公开'
+      const text=publicLetter?readFileSync(l.link,'utf8'):l.summary
+      event('letter',text,publicLetter,s.cast.find(c=>c.address===l.from)?.id)
+      for(const {actor,thought} of l.recipients){
+        const key=actor+'/'+thought
+        const group=groups.get(key)??{actor,thought,attempt:0,kind:'mail' as const,text:''}
+        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:l.link})+'\n'
+        groups.set(key,group)
+      }
+    }
+    return groups
+  }
+  function deliver(c:Cast,thought:string,list:Notice[]){
+    const store=stores.get(c.id)!,control=controls.get(c.id)!
+    const live=control.running().find(l=>l.thought===thought)
+    const accepted=list.map(n=>allowed(n.delivery,s.prefs[c.id].disturb[thought]))
+    if(live){
+      if(accepted.includes('interrupt')&&!live.pending&&!live.stopping){
+        control.act({op:'stop',id:live.id})
+        event('interrupt',c.address+' · 中止当前请求，判断保留到下一可用时点',false,c.id,live.id)
+      }else if(!live.closed&&!live.stopping&&live.round){
+        const append=list.filter((_,i)=>accepted[i]==='append')
+        if(append.length){
+          store.interact(live.id,{kind:'input',text:append.map(n=>n.text).join('\n')},live)
+          event('append',c.address+' · 已排入下一请求',false,c.id,live.id)
+          return append
+        }
+      }
+      return []
+    }
+    const hit=store.space(c.name,thought).triggers(s.tick*period)
+    if(list.length||hit){
+      const text=JSON.stringify({消息:list.map(n=>n.text),事项:hit?.delivery})
+      dispatch({actor:c.id,thought,attempt:0,text,kind:'wake'})
+      if(hit)store.space(c.name,thought).delivered(hit)
+    }
+    return list
+  }
+  function step(){
+    if(!s.opened)throw Error('开幕尚未完成')
+    const next=nextTick()
+    s.tick=s.skipIdle&&active().length===0&&Number.isFinite(next)?next:s.tick+1
+    event('tick','第 '+s.tick+' 时点')
+    const events=changes()
+    s.cursor=s.events.length
+    const groups=mail()
+    for(const change of advance(s.props,s.tick,events)){
+      event('prop',change.text,true)
+      if(change.wake){
+        const c=s.cast.find(a=>a.address===change.wake)!
+        const key=c.id+'/启蒙'
+        const group=groups.get(key)??{actor:c.id,thought:'启蒙',attempt:0,kind:'mail' as const,text:''}
+        group.text+=JSON.stringify({观察:change.text})+'\n'
+        groups.set(key,group)
+      }
+    }
+    if(s.script.endTick&&s.tick>=s.script.endTick){end('到达指定落幕时点');return}
+    for(const c of s.cast){
+      const store=stores.get(c.id)!
+      store.enforce()
+      for(const thought of targets(c)){
+        const due=s.notices.filter(n=>n.actor===c.id&&n.thought===thought&&n.due<=s.tick)
+        const sent=deliver(c,thought,due)
+        s.notices=s.notices.filter(n=>!sent.includes(n))
+      }
+    }
+    for(const job of groups.values())dispatch(job)
+    flush()
+    if(running(s))settle()
+  }
+  function nextTick(){
+    let next=nextWake(s.props,s.tick,changes())??Infinity
+    for(const l of s.letters)if(l.due>s.tick)next=Math.min(next,l.due)
+    for(const n of s.notices)next=Math.min(next,Math.max(s.tick+1,n.due))
+    for(const c of s.cast)next=Math.min(next,nextHeart(stores.get(c.id)!,c,s))
+    return Number.isFinite(next)?Math.min(next,s.script.endTick??Infinity):Infinity
+  }
+  const openedAll=()=>s.cast.every(c=>s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&r.status==='done'))
+  function settle(){
+    if(!running(s))return
+    if(!s.opened){
+      if(active().length||s.blocked.length)return
+      if(!openedAll())return suspend('开幕仍有未完成的分支，请核对行动记录')
+      s.opened=true;s.phase='running'
+      event('ready','全部入场行动已结束')
+    }
+    if(!active().length&&!Number.isFinite(nextTick())){end('集体沉默，无后续唤醒');return}
+    if(s.next!==undefined){flush();return}
+    const seconds=s.script.phases?.findLast(p=>p.from<=s.tick)?.seconds??s.script.seconds
+    s.next=now()+seconds*1000
+    timer=setTimeout(()=>guard(()=>{delete s.next;step()}),seconds*1000)
+    timer.unref()
+    flush()
+  }
+  function end(reason:string){
+    clearTimeout(timer)
+    delete s.next
+    s.phase='ended';s.reason=reason
+    event('finish',reason,true)
+    flush()
+    for(const control of controls.values())for(const l of control.running())if(!l.stopping)control.act({op:'stop',id:l.id})
+  }
+  function initialize(){for(const c of s.cast)if(!controls.has(c.id))team(c)}
+  function command(input:TheaterCommand){
+    if(s.phase==='ended')throw Error('本场已落幕')
+    initialize()
+    switch(input.do){
+      case 'tool':{
+        if(active().length||!(s.phase==='ready'||s.phase==='paused'))throw Error('仅在准备中或暂停且行动已结束时可操作')
+        const c=actor(s,input.actor)
+        return JSON.stringify(tool(c,'启蒙',s.prefs[c.id].base??s.script.model,undefined,input.args))
+      }
+      case 'open':
+        if(s.phase!=='ready')throw Error('不能重复开幕')
+        s.phase='opening'
+        event('open',s.script.scene||s.title,true)
+        guard(()=>{
+          for(const c of s.cast)dispatch({actor:c.id,thought:'启蒙',kind:'opening',text:'',attempt:0})
+          settle()
+        })
+        break
+      case 'answer':{
+        const run=s.runs.find(r=>r.id===input.run)
+        if(!run)throw Error('没有此行动')
+        const control=controls.get(run.actor)!
+        if(control.active(run.id)?.pending?.token===input.token)control.act({op:'input',id:run.id,token:input.token,text:input.text})
+        else if(run.pending&&run.pending.token===input.token){
+          control.act({op:'interact',id:run.id,entry:{kind:'input',token:input.token,text:input.text}})
+          const other=stores.get(run.actor)!.detail(run.id).inbox.find(x=>x.kind==='question'&&!x.answer)
+          if(other?.kind==='question')run.pending={question:other.text,token:other.id}
+          else delete run.pending
+        }else throw Error('答复已失效')
+        break
+      }
+      case 'end':end('羽主动结束');break
+      case 'pause':
+        if(!running(s))throw Error('当前未运行')
+        suspend('手动暂停推进')
+        break
+      case 'idle':
+        if(typeof input.skip!=='boolean')throw Error('无效的空闲设置')
+        s.skipIdle=input.skip
+        break
+      case 'step':
+        if(s.phase!=='paused'||active().length||s.blocked.length||s.runs.some(r=>r.status==='paused'))throw Error('仅在暂停且行动已结算时可单步推进')
+        if(!s.opened&&!openedAll())throw Error('首次行动尚未全部完成')
+        s.opened=true
+        guard(step)
+        break
+      case 'resume':
+        if(s.phase!=='paused'||s.runs.some(r=>r.pending))throw Error('请先处理待答复的问题或核对场次状态')
+        if(s.blocked.length&&input.retryInterrupted!==true)throw Error('请核对已发生的操作，再明确重试未完成行动')
+        delete s.reason
+        s.phase=s.opened?'running':'opening'
+        guard(()=>{
+          for(const run of s.runs)if(run.status==='paused')resumeRun(run)
+          for(const job of s.blocked.splice(0))dispatch({...job,attempt:0})
+          settle()
+        })
+        break
+      default:throw Error('未知场次操作')
+    }
+    flush()
+    return s.id
+  }
+  function inspect():Performance{
+    const {prefs,letters,notices,props,cursor,blocked,opened,jobs,prior,...view}=s
+    return {...view,retryRequired:blocked.length>0,runs:view.runs.map(run=>{
+      const pending=controls.get(run.actor)?.active(run.id)?.pending
+      return pending?.question?{...run,pending:{token:pending.token,question:pending.question}}:run
+    })}
+  }
+  function detail(id:string){
+    const r=s.runs.find(r=>r.id===id)
+    if(!r)throw Error('行动不属于该场次')
+    initialize()
+    return stores.get(r.actor)!.detail(id,controls.get(r.actor)!.active(id)?.id)
+  }
+  return {command,inspect,detail,busy:()=>active().length>0||running(s),async close(){
+    closing=true;clearTimeout(timer)
+    if(running(s))suspend('服务关闭，等待手动继续')
+    await Promise.all([...controls.values()].map(control=>control.close()))
+  }}
+}

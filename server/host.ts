@@ -1,6 +1,7 @@
 import {createServer} from 'node:http'
 import {readFileSync,existsSync} from 'node:fs'
 import {join,extname} from 'node:path'
+import {theater} from './theater/index.ts'
 import {actions} from './actions.ts'
 import {storage,type Store,type Live} from './store.ts'
 import {core,data,root,host,port,url,sign,valid} from './entry.ts'
@@ -21,7 +22,7 @@ export function query(store:Store,live:Live|undefined,path:string,id:string,agai
   }
 }
 export async function serve(key:string){
-  const store=storage(data,root),control=actions(store,core)
+  const store=storage(data,root),control=actions(store,core),stage=theater(store,core)
   const bearer='Bearer '+sign(key,'core-access')
   const server=createServer(async(req,res)=>{
     const reply=(status:number,data:unknown)=>{
@@ -36,7 +37,7 @@ export async function serve(key:string){
       const {pathname,searchParams}=new URL(req.url!,url)
       const get=req.method==='GET'
       if(get&&pathname==='/health')return reply(200,{service:'lingyu-core'})
-      const page=pathname.match(/^\/(debug|structure)\/?$/)?.[1]
+      const page=pathname.match(/^\/(debug|structure|theater)\/?$/)?.[1]
       if(get&&(page||/^\/(?:sigil\.svg|assets\/[\w.-]+\.(?:js|css|svg))?$/.test(pathname))){
         const file=join(root,'dist',page?page+'.html':pathname==='/'?'index.html':pathname.slice(1))
         if(!existsSync(file))return reply(404,{error:'文件不存在'})
@@ -48,8 +49,12 @@ export async function serve(key:string){
       if(!get&&pathname==='/api/pair'&&valid(key,req.headers.authorization?.slice(7)??''))return reply(200,{value:bearer.slice(7)})
       if(req.headers.authorization!==bearer)return reply(401,{error:'请双击新版灵域.cmd，在本机配对'})
       if(get){
+        if(pathname==='/api/theater'){
+          const id=searchParams.get('id')??'',run=searchParams.get('run')
+          return reply(200,{value:run?stage.detail(id,run):stage.view(id)})
+        }
         const value=query(store,control.active(pathname==='/api/run'?searchParams.get('id')??'':undefined),pathname,searchParams.get('id')??'',searchParams.get('against')??'',control.running(),searchParams.get('path')??'')
-        if(value!==undefined)return reply(200,{value})
+        if(value!==undefined)return reply(200,{value:pathname==='/api/state'?{...value as object,theaterBusy:stage.busy()}:value})
       }else if(pathname==='/api/action'){
         let size=0
         const parts:Buffer[]=[]
@@ -63,12 +68,12 @@ export async function serve(key:string){
           Buffer.byteLength(JSON.stringify({...action,images:undefined}))>1024*1024))return reply(413,{error:'请求超过 1 MB'})
         const abort=new AbortController()
         res.once('close',()=>abort.abort())
-        return reply(200,{value:await control.act(action,abort.signal)})
+        return reply(200,{value:action?.op==='theater'?stage.act(action):await control.act(action,abort.signal)})
       }
       reply(404,{error:'没有这个入口'})
     }catch(e:any){reply(400,{error:e.code?'本地文件读写失败（'+e.code+'）':e.message})}
   })
   await new Promise<void>((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok)})
   control.schedule()
-  return async()=>{await control.close();server.close()}
+  return async()=>{await Promise.all([stage.close(),control.close()]);server.close()}
 }

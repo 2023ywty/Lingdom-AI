@@ -1,3 +1,4 @@
+import {versions} from './theater/versions.ts'
 import {defaults as spiritDefaults,initializeMind,restoreOrigin} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
 import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
@@ -66,7 +67,8 @@ function confirmations(names:HostTool[]=[]){
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type Spec = Model & Scope & {weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+type SceneInput={context:string,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
+type Spec = Model & Scope & {stage?:SceneInput,weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {thought?:string,waitingTick?:number,next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
@@ -93,7 +95,7 @@ function requestParts(request:Request){
     return {key,source,items}
   })
 }
-function put(path:string,value:string){
+export function put(path:string,value:string){
   const tmp=path+'.'+randomUUID()+'.tmp'
   writeFileSync(tmp,value,{flag:'wx'})
   try {renameSync(tmp,path)} finally {rmSync(tmp,{force:true})}
@@ -121,7 +123,8 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
   return text
 }
 
-export function storage(root:string,assets:string,searchTransport?:SearchTransport){
+export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false){
+  const history=versions(root)
   const spirits=join(root,'灵'), evidence=join(root,'行动')
   const source=join(assets,'灵/默认')
   for(const dir of [spirits,evidence])mkdirSync(dir,{recursive:true})
@@ -212,7 +215,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const receiptDir=(id:string)=>join(evidence,'收信-'+id)
   const pending=()=>{
     const personal=manual()
-    return mail.list(id=>!existsSync(join(receiptDir(id),'行动.json'))).filter(e=>!personal.includes(e.to)).reverse()
+    return mail.list(id=>!existsSync(join(root,'往来','信件',id,'历史'))&&!existsSync(join(receiptDir(id),'行动.json'))).filter(e=>!personal.includes(e.to)).reverse()
   }
   const path=(id:string)=>{
     if(typeof id!=='string'||!uuid.test(id))throw Error('记录编号无效')
@@ -315,11 +318,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   // The roster is part of the model request. New arrivals do not change an existing action.
   function rosterAvailable(spec:Spec){
+    if(branch&&spec.stage)return names().includes(spec.name)
     if(spec.name==='默认')return spec.people.length===0
     const current=new Set(names())
     return spec.people.includes(spec.name)&&spec.people.every(name=>current.has(name))
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}){
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}|{thought:string,stage:SceneInput,people:string[]}){
     if(text!==original(name))throw Error('原点与系统封存的原文不符，请等待刻度校正')
     const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
     mkdirSync(dir,{recursive:mode==='letter'})
@@ -333,8 +337,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/启蒙/脑海.json'),baseline.heart)
-    const spec:Spec={weave:true,...wake,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
-      retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:baseline?json<Spec>(join(path(baseline.id),'行动.json')).people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
+    const spec:Spec={weave:true,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+      retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:baseline?json<Spec>(join(path(baseline.id),'行动.json')).people:name==='默认'?[]:names(),started:Date.now(),status:'running',...wake}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
   }
@@ -406,11 +410,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       }
     }
     deliver('保存经历',()=>saveExperience(spirit(spec.name),id,path(id)))
-    if(spec.thought!==reviewer)deliver('交接梳理印象',()=>{
+    if(!branch&&spec.thought!==reviewer)deliver('交接梳理印象',()=>{
       const target=join(spirits,spec.name,'思维',reviewer,'心中.json')
       if(existsSync(target)&&!manual().includes(spec.name)&&birth(original(spec.name)).domain==='格林童话'&&files(path(id)).some(f=>/^回执-\d+\.json$/.test(f)))
         space(spec.name,reviewer).collect(id,ended)
     })
+    if(!branch&&status==='done')deliver('保存分支起点',()=>history.capture(spec.name,id))
     if(result.error!==error)put(file,JSON.stringify(result))
   }
   function rows(folder:string,round:number){
@@ -684,6 +689,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   // Enrol once, never scan historical actions or override an explicit opt-out.
   function enrollReview(name:string,text:string){
+    if(branch)return
     if(birth(text).domain!=='格林童话'||manual().includes(name))return
     if(!existsSync(join(spirits,name,'思维',reviewer,'心中.json'))||space(name,reviewer).enrolled===undefined)configureHeart(name,reviewer,true)
   }
@@ -717,6 +723,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const model=presets[0]
     const system=thought===reviewer?systemFor('格林童话·梳理印象'):''
     const id=record(randomUUIDv7(),name,'wake',model,origin(name),system,undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,delivery})
+    return {id,name,thought,...model,mode:'wake' as const}
+  }
+  function stageRun(name:string,thought:string,model:Model,system:string,people:string[],stage:SceneInput){
+    if(!branch)throw Error('仅允许在场次内启动')
+    initializeMind(spirit(name),thought)
+    const id=record(randomUUIDv7(),name,'wake',modelFor(model),origin(name),system,undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,stage,people})
     return {id,name,thought,...model,mode:'wake' as const}
   }
   function scope(live:Live){
@@ -768,7 +780,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {root,assets,names,stageRun,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

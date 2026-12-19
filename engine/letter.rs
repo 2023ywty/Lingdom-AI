@@ -15,7 +15,7 @@ pub(crate) const TOOL: Tool = Tool {
     initial: true,
     batch: false,
     enabled: |menu| !menu.people.is_empty(),
-    declare: |menu| spec(&menu.people),
+    declare: |menu| spec(&menu.people, menu.access[crate::stage_action::NAME] == "initial"),
     run: |menu, call| {
         let args = call.args;
         if !args["to"]
@@ -42,10 +42,14 @@ pub(crate) const TOOL: Tool = Tool {
     },
 };
 
-fn spec(people: &[String]) -> DynamicToolFunctionSpec {
+fn spec(people: &[String], stage: bool) -> DynamicToolFunctionSpec {
     DynamicToolFunctionSpec{
         name:NAME.into(),
-        description:"寄信。to 为收件灵的名字，summary 为一行短讯，body 为 Markdown 正文。正文单独保存，收件灵收到链接和短讯，在下一批自动开启收信思维。".into(),
+        description:if stage {
+            "场内寄信。to 选公开或名单中的收件地址，summary 为一行短讯，body 为 Markdown 正文。公开信送达全场（含自己）。".into()
+        } else {
+            "寄信。to 为收件灵的名字，summary 为一行短讯，body 为 Markdown 正文。正文单独保存，收件灵收到链接和短讯，在下一批自动开启收信思维。".into()
+        },
         input_schema:json!({"type":"object","properties":{
             "to":{"type":"string","enum":people},
             "summary":{"type":"string"},

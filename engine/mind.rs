@@ -27,6 +27,21 @@ pub fn initialized(dir: &Path) -> io::Result<bool> {
     }
 }
 
+fn restore_items(raw: &[Value]) -> Result<Vec<ResponseItem>, String> {
+    let mut items: Vec<ResponseItem> = raw.iter()
+        .map(|item| serde_json::from_value(item.clone()))
+        .collect::<Result<_,_>>().map_err(|e| e.to_string())?;
+    // Core emits content:null for None and omits an empty vector.
+    for (raw, item) in raw.iter().zip(&mut items) {
+        if let ResponseItem::Reasoning { content, .. } = item
+            && raw.get("content").is_none()
+        {
+            *content = Some(Vec::new());
+        }
+    }
+    Ok(items)
+}
+
 pub fn initialize(dir: &Path) -> io::Result<()> {
     let entries: std::collections::BTreeMap<String,String> =
         serde_json::from_str(include_str!("thought.json"))?;
@@ -69,17 +84,7 @@ impl Archive {
         for part in v["parts"].as_array().ok_or("missing parts")? {
             let key = part["key"].as_str().ok_or("missing key")?;
             let source = part["source"].as_str().ok_or("missing source")?;
-            let mut items: Vec<ResponseItem> =
-                serde_json::from_value(part["items"].clone()).map_err(|e| e.to_string())?;
-            // Core emits content:null for None and omits an empty vector.
-            // Restore the original wire shape without inventing reasoning text.
-            for (raw, item) in part["items"].as_array().unwrap().iter().zip(&mut items) {
-                if let ResponseItem::Reasoning { content, .. } = item
-                    && raw.get("content").is_none()
-                {
-                    *content = Some(Vec::new());
-                }
-            }
+            let items = restore_items(part["items"].as_array().ok_or("missing items")?)?;
             if ctx
                 .parts
                 .insert(key.into(), Part::new(source, items))
@@ -150,6 +155,58 @@ impl Thinking {
     pub fn reopen(&mut self) -> Result<(), String> {
         self.current = self.menu.opening()?;
         Ok(())
+    }
+
+    /// Restore the completed request, not the parent's possibly newer live brain.
+    /// Keep its native order and tool declarations, then append the response.
+    pub fn inherit(&mut self, id: &str, request: &Value, reply: &Value) -> Result<(), String> {
+        let mut prior = Context::default();
+        let mut items = request["input"].as_array().ok_or("missing input")?.as_slice();
+        let mut fresh = self.current.context().clone();
+        for part in request["parts"].as_array().ok_or("missing parts")? {
+            let key = part["key"].as_str().ok_or("missing key")?;
+            let source = part["source"].as_str().ok_or("missing source")?;
+            let count = part["count"].as_u64().ok_or("missing count")? as usize;
+            let (slice, tail) = items.split_at_checked(count).ok_or("missing parent items")?;
+            items = tail;
+            let mut material = Part::new(source, restore_items(slice)?);
+            // Freshly selected parts shared by both thoughts need only one copy.
+            // A different current self follows the historical self at the tail.
+            let key = if key == "tool" {
+                // A newly created thought can change the address enum. The new
+                // declaration takes precedence over cache affinity in that case.
+                material = fresh.parts.shift_remove(key).ok_or("missing current tools")?;
+                key.to_string()
+            } else if fresh.parts.get(key).is_some_and(|p| p.items == material.items) {
+                fresh.parts.shift_remove(key);
+                key.to_string()
+            } else if key.starts_with("心中/a01/") && source == "自我.md" && let Some(i) = fresh.parts.iter()
+                .position(|(k,p)| k.starts_with("心中/a01/") && p.source == source && p.items == material.items)
+            {
+                fresh.parts.shift_remove_index(i).unwrap().0
+            } else if key.starts_with("心中/") || key == "原点.md" || key.starts_with("../../") {
+                format!("history/{id}/{key}")
+            } else {
+                key.to_string()
+            };
+            if prior.parts.insert(key, material).is_some() {
+                return Err("duplicate parent part".into());
+            }
+        }
+        if !items.is_empty() || !prior.parts.contains_key("tool") {
+            return Err("invalid parent input".into());
+        }
+        let output = restore_items(reply["items"].as_array().ok_or("missing reply")?)?;
+        prior.parts.insert(format!("parent/{id}"), Part::new("母思维输出", output));
+        prior.parts.extend(fresh.parts);
+        self.current = prior.snapshot();
+        Ok(())
+    }
+
+    pub fn stage_context(&mut self, id: &str, text: &str) {
+        let mut ctx = self.current.context().clone();
+        ctx.parts.insert(format!("stage/{id}"), Part::text("小剧场", "developer", text));
+        self.current = ctx.snapshot();
     }
 
     pub fn refresh_files(&mut self) -> Result<(), String> {
@@ -304,6 +361,7 @@ impl Thinking {
 pub struct Action<'a> {
     mind: &'a Thinking,
     input: Snapshot,
+    schema: Option<&'a Value>,
 }
 
 impl<'a> Action<'a> {
@@ -313,7 +371,13 @@ impl<'a> Action<'a> {
         Self {
             mind,
             input: context.snapshot(),
+            schema: None,
         }
+    }
+
+    pub fn output_schema(mut self, schema: Option<&'a Value>) -> Self {
+        self.schema = schema;
+        self
     }
 
     pub fn input(&self) -> &Snapshot {
@@ -327,11 +391,10 @@ impl<'a> Action<'a> {
             .iter()
             .map(|(key, part)| json!({"key":key,"source":part.source,"items":part.items.as_ref()}))
             .collect::<Vec<_>>();
+        let mut saved = json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts});
+        if let Some(schema) = self.schema { saved["output_schema"] = schema.clone(); }
         self.mind.archive
-            .save(
-                &self.mind.path().join("脑海.json"),
-                &json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts}),
-            )
+            .save(&self.mind.path().join("脑海.json"), &saved)
             .map_err(|e| format!("脑海保存失败：{e}"))
     }
 
@@ -347,7 +410,8 @@ impl<'a> Action<'a> {
     ) -> Result<Reply, String> {
         let outputs = self.mind.path().join("思考");
         fs::create_dir_all(&outputs).map_err(|e| e.to_string())?;
-        let step = self.input.step(model, effort);
+        let mut step = self.input.step(model, effort);
+        step.prompt.output_schema = self.schema.cloned();
         self.persist(model, &step.effort)?;
         let reply = step
             .run(session, telemetry, metadata, trace, observe)
