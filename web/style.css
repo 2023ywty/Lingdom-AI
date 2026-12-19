@@ -190,3 +190,9 @@ svg{flex-shrink:0;vertical-align:middle}
 #sheet label.confirm-tool input{appearance:auto;width:15px;height:15px;margin:0;padding:0;accent-color:#85e5da}
 #sheet .approval{border:1px solid #79d0c966;background:#153b4166;border-radius:12px;padding:14px;margin:12px 0}
 #sheet .approval pre{max-height:32vh;overflow:auto}
+
+.patch{margin:12px 0;overflow-wrap:anywhere}
+.patch pre{max-height:36vh;overflow:auto}
+.patch .plus{color:#96e9bd}
+.patch .minus{color:#ffacaa}
+.patch .range{color:#98caff}

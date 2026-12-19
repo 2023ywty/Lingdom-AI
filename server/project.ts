@@ -25,7 +25,7 @@ export function verifyProject(p:Project){
 }
 
 // Resolve every component before use. Do not follow junctions, links or alternate streams.
-export function locate(p:Project,path:string,create=false){
+export function locate(p:Project,path:string,create:boolean|'parents'=false){
   if(typeof path!=='string'||!path||isAbsolute(path))throw Error('请使用项目相对路径')
   const parts=path.split(/[\\/]/).filter(x=>x!=='.'&&x!=='')
   let file=p.directory
@@ -34,6 +34,7 @@ export function locate(p:Project,path:string,create=false){
       throw Error('无效的路径分量')
     file=join(file,name)
     const stat=lstatSync(file,{throwIfNoEntry:false})
+    if(!stat&&create==='parents')continue
     if(!stat&&create&&i===parts.length-1)break
     if(!stat)throw Error('文件或父目录不存在')
     if(stat.isSymbolicLink()||!(stat.isDirectory()||stat.isFile())||stat.isFile()&&stat.nlink!==1||
@@ -42,7 +43,7 @@ export function locate(p:Project,path:string,create=false){
   return file
 }
 export const maxBytes=4*1024*1024
-const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex')
+export const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex')
 export function loadText(file:string){
   const stat=lstatSync(file)
   if(!stat.isFile()||stat.nlink!==1||stat.size>maxBytes)throw Error('只支持 4 MiB 以内的普通文本文件')

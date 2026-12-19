@@ -29,7 +29,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -226,8 +226,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -436,6 +436,33 @@ try{
       assert.ok(JSON.parse(replies[1].output!).created)
     }else assert.match(replies[1].output!,/未获允许/)
   }
+  for(const stale of [true,false]){
+    using sample=mkdtempDisposableSync(join(tmpdir(),'ly-approve-patch-'))
+    const directory=sample.path,target=join(directory,'样本.md')
+    writeFileSync(target,'旧行\r\n')
+    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      directory,confirmTools:['write_file']})
+    for(let i=0;i<180&&!control.active()?.pending;i++)await pause(30)
+    const pending=control.active()?.pending
+    assert.equal(pending?.tool,'apply_patch')
+    assert.match(pending!.preview!.changes[0].diff,/\+新行/)
+    await page.reload()
+    await page.locator('#monitor .approval .minus').waitFor()
+    assert.equal(await page.locator('#monitor .approval .minus').textContent(),'-旧行')
+    assert.equal(await page.locator('#monitor .approval .plus').textContent(),'+新行')
+    assert.equal(readFileSync(target,'utf8'),'旧行\r\n')
+    if(stale)writeFileSync(target,'外部修改')
+    await page.locator('#monitor [data-do=allow]').click()
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,'done',d.summary.error)
+    const result=JSON.parse(d.requests[1].input.find(r=>r.call_id==='edit'&&r.type==='function_call_output')!.output!)
+    if(stale)assert.match(result.error,/变化/)
+    else assert.equal(result.applied,true)
+    assert.equal(readFileSync(target,'utf8'),stale?'外部修改':'新行\r\n')
+    assert.ok(d.events[0].some(r=>(r as {event:unknown[]}).event[0]==='patch'))
+  }
+  console.log('补丁差异、重载确认、版本冲突、成功回执与 CRLF 保留通过。')
   console.log('项目读写默认加载，刷新后拒绝或批准真实写入，回执顺序通过。')
   console.log('等待到时、重载后提前结束、完整回执续发及停止不续发通过。')
   assert.deepEqual(errors,[])

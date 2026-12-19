@@ -1,3 +1,4 @@
+import type {Preview} from './patch.ts'
 import {project,verifyProject,type Project} from './project.ts'
 import {workbenchClock,type Timing} from './clock.ts'
 import {publishDirectory} from './publish.ts'
@@ -30,7 +31,7 @@ export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file'] as const
+export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
@@ -39,13 +40,14 @@ function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):
   const mode=workspace?'initial':'off'
   const files=input.files??mode,write_file=input.write_file??mode
   if(!workspace&&(files!=='off'||write_file!=='off'))throw Error('请先填写工作目录')
-  return {files,write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  if(input.apply_patch!==undefined&&input.apply_patch!==write_file)throw Error('补丁与写入共用加载设置')
+  return {files,write_file,apply_patch:write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
-export type Approval={wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
+export type Approval={preview?:Preview,wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
 function confirmations(names:HostTool[]=[]){
   if(!Array.isArray(names)||names.some(name=>!hostTools.includes(name)))throw Error('无效的确认设置')
-  return [...new Set(names)]
+  return [...new Set(names.map(name=>name==='apply_patch'?'write_file' as const:name))]
 }
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
@@ -207,6 +209,11 @@ export function storage(root:string,assets:string){
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
   }
+  function patchEvent(directory:string,state:string,preview:Preview,live?:Live,call?:string){
+    const file=live?join(path(live.id),'补丁.jsonl'):join(root,'工作台补丁.jsonl')
+    const event=['patch',call??preview.version,directory,state,preview]
+    appendFileSync(file,JSON.stringify({round:live?.round,at:Date.now(),event})+'\n')
+  }
   function toolEvent(live:Live,request:Approval,state:string){
     const input=request.question!=null||!!request.wait
     const event=[request.wait?'wait':input?'input':'approval',request.call,request.tool,state,request.token,request.expires]
@@ -311,7 +318,7 @@ export function storage(root:string,assets:string){
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
     const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
-    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl']){
+    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl','补丁.jsonl']){
       if(!list.includes(file))continue
       for(const row of lines(join(dir,file)) as {round:number,event:unknown[]}[]){
         const group=events[row.round-1]
@@ -409,13 +416,14 @@ export function storage(root:string,assets:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
        ((tool==='request_input'||tool==='clock_wait')&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
-       ((tool==='files'||tool==='write_file')&&(!spec.project||spec.mode==='letter'||!spec.toolAccess?.[tool]))||
+       ((tool==='files'||tool==='write_file'||tool==='apply_patch')&&(!spec.project||spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
-    return {workspace:spec.project,confirm:!!spec.confirmTools?.includes(tool),expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
+    const confirm=spec.confirmTools?.includes(tool==='apply_patch'?'write_file':tool)
+    return {workspace:spec.project,confirm:!!confirm,expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {timer,resume,requestPause,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

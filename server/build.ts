@@ -3,7 +3,7 @@ import {execFileSync,execSync} from 'node:child_process'
 import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {core,root} from './entry.ts'
-import {binary} from './actions.ts'
+import {binary} from './entry.ts'
 
 type Chunk={file:string,css?:string[],assets?:string[]}
 export function webReady(dir=join(root,'dist')){

@@ -72,9 +72,9 @@ export function launch(p:Profile,state:State,draft:Draft){
     ${modes}<div class="hint" id="modeHint"></div>
     <label>工作目录（可选）<input id="directory" autocomplete="off" placeholder="本机项目的绝对路径" value="${esc(draft.directory)}"></label>
     <div id="projectControls" ${draft.directory?'':'hidden'}>
-      <div class="line"><strong>项目文件</strong>${btn('project','操作文件','under','open')}</div>
-      ${help('填入目录即允许本次行动读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。')}
-      ${choice('files','查看、搜索与监听','initial')+choice('write_file','写入文件','initial')}
+      <div class="line"><strong>项目文件</strong>${btn('patch','文件补丁','under')}${btn('project','操作文件','under','open')}</div>
+      ${help('填入目录即允许本次行动读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。补丁可新增、修改、移动或删除文件，共用下方写入设置。')}
+      ${choice('files','查看、搜索与监听','initial')+choice('write_file','写入与补丁','initial')}
     </div>
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
       choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+

@@ -1,3 +1,4 @@
+import {planPatch,commitPatch,type PatchArgs,type Preview} from './patch.ts'
 import {files,type FileArgs} from './files.ts'
 import {project,writeText,type WriteArgs} from './project.ts'
 import type {Pause} from './segments.ts'
@@ -9,9 +10,10 @@ import {join} from 'node:path'
 import type {Live, Mode, Model, Run, Scene, Status, Store} from './store.ts'
 import {nextBatch,type Letter,type Source} from './letters.ts'
 
-export const binary='target/dev-small/context-skill.exe'
+import {binary} from './entry.ts'
 export type FileCommand={directory:string}&({op:'files',args:FileArgs}|{op:'write_file',args:WriteArgs})
-export type Command=FileCommand|NormalCommand
+export type PatchCommand={op:'apply_patch',directory:string,args:PatchArgs,version?:string}
+export type Command=FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
@@ -108,11 +110,26 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     return id
   }
   const lifetime=new AbortController()
+  async function patch(input:PatchCommand,signal:AbortSignal){
+    const plan=await planPatch(project(input.directory),input.args,signal)
+    const {preview}=plan
+    signal.throwIfAborted()
+    if(input.version===undefined)return preview
+    if(input.version!==preview.version)throw Error('补丁或文件已变化，请重新预览')
+    const log=(state:string)=>store.patchEvent(plan.project.directory,state,preview)
+    log('prepared')
+    try{commitPatch(plan,input.version)}
+    catch(e){log('failed');throw e}
+    try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
+    return {...preview,applied:true}
+  }
+  function act(input:PatchCommand,signal?:AbortSignal):Promise<Preview & {applied?:boolean}>
   function act(input:NormalCommand):string
   function act(input:FileCommand,signal?:AbortSignal):ReturnType<typeof files>|ReturnType<typeof writeText>
   function act(input:Command,signal?:AbortSignal){
     // Direct workbench calls use the same project and file handlers as Core.
     switch(input.op){
+      case 'apply_patch':return patch(input,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
       case 'files':return files(project(input.directory),input.args,
         signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
       case 'write_file':return writeText(project(input.directory),input.args)

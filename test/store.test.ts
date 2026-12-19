@@ -613,3 +613,45 @@ test('项目跟随行动授权，关掉写入或替换目录都不能落盘',t=>
     assert.equal(live.pending,undefined)
   }
 })
+
+test('四类补丁统一服从写入开关，一次批准整份补丁，拒绝不落盘',async t=>{
+  const {store,input,evidence,name}=sample(t)
+  const patch=['*** Begin Patch','*** Update File: a','@@','-a','+A','*** Add File: added','+new',
+    '*** Update File: b','*** Move to: moved','@@','-b','+B','*** Delete File: c','*** End Patch'].join('\n')
+  for(const mode of ['off','allow','deny','direct','expired']){
+    using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-grant-patch-'))
+    const directory=tmp.path,confirm=mode==='allow'||mode==='deny'
+    for(const key of ['a','b','c'])writeFileSync(join(directory,key),key+'\n')
+    const id=store.prepare({...input,directory,toolAccess:{write_file:mode==='off'?'off':'initial'},confirmTools:confirm?['write_file']:[]})
+    const folder=join(evidence,'初念-'+id)
+    writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['apply_patch']},input:[],keys:[]}))
+    const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
+    if(mode==='expired'){
+      const file=join(folder,'行动.json')
+      writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,'utf8')),started:Date.now()-91000}))
+    }
+    const replies:unknown[]=[]
+    const env=execution(store,live,()=>'',()=>{throw Error()},r=>replies.push(r),()=>{replies.push('stop')})
+    t.after(()=>env.close())
+    env.request(JSON.stringify({tool:'apply_patch',call:'patch',args:{patch}}))
+    for(let i=0;i<150&&!live.pending&&!replies.length;i++)await pause(20)
+    assert.equal(!!live.pending,confirm)
+    if(confirm){
+      assert.equal(live.pending!.preview!.changes.length,4)
+      assert.deepEqual(readdirSync(directory),['a','b','c'])
+      const token=live.pending!.token
+      env.decide(token,mode==='allow')
+      assert.throws(()=>env.decide(token,true))
+    }
+    if(mode==='expired')assert.equal(replies.shift(),'stop')
+    assert.equal(replies.length,1)
+    if(mode==='direct'||mode==='allow'){
+      assert.match(JSON.stringify(replies),/"applied":true/)
+      assert.deepEqual(readdirSync(directory),['a','added','moved'])
+      assert.equal(readFileSync(join(directory,'a'),'utf8'),'A\n')
+    }else{
+      assert.match(JSON.stringify(replies),/无权|未获允许|超时/)
+      assert.deepEqual(readdirSync(directory),['a','b','c'])
+    }
+  }
+})

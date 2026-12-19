@@ -1,3 +1,4 @@
+import {planPatch,commitPatch,type PatchArgs,type Plan} from './patch.ts'
 import {files,type FileArgs} from './files.ts'
 import {writeText,type Project,type WriteArgs} from './project.ts'
 import {task,type Handler} from './task.ts'
@@ -6,7 +7,7 @@ import {clockWait,duration} from './clock.ts'
 import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
@@ -30,7 +31,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
     const answer=(result:unknown)=>receive({call,tool,result})
     const fail=(e:unknown)=>answer({...(tool==='send_letter'?{sent:false}:{}),error:e instanceof Error?e.message:String(e)})
     const check=()=>store.authorize(live,tool,tool==='send_letter'?args.to:undefined)
-    function runTask(handler:Handler<unknown>,expires:number){
+    function runTask<T>(handler:Handler<T>,expires:number,done:(value:T)=>void=answer){
       let settled=false
       const job=task(handler,question=>{
         const p={call,tool,args,token:randomUUID(),expires,question}
@@ -59,11 +60,21 @@ export function execution(store:Store,live:Live,clock:()=>string,
         if(text===null){clear();job.cancel(Error('已跳过'));fail('已跳过本次问题')}
         else job.input(text)
       }
-      job.done.then(result=>{if(!settled){clear();answer(result)}},e=>{
+      job.done.then(result=>{
+        if(settled)return
+        clear()
+        try{done(result)}catch(e){fail(e)}
+      },e=>{
         if(!settled){clear();fail(e)}
       })
     }
-    function execute({expires,workspace}:{expires:number,workspace?:Project}){
+    function execute({expires,workspace}:{expires:number,workspace?:Project},plan?:Plan){
+      if(tool==='apply_patch'){
+        if(Date.now()>=expires){stop();return fail('补丁执行已超时')}
+        if(!plan||!workspace||workspace.identity!==plan.project.identity||workspace.directory!==plan.project.directory)
+          throw Error('补丁工作目录或授权已失效')
+        return answer(commitPatch(plan,plan.preview.version))
+      }
       if(tool==='files'||tool==='write_file'){
         if(!workspace||Date.now()>=expires)throw Error('工作目录授权已失效')
         if(tool==='write_file')return answer(writeText(workspace,args))
@@ -91,18 +102,11 @@ export function execution(store:Store,live:Live,clock:()=>string,
       const letter=send(live.name,args,{run:live.id,call})
       answer({sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due})
     }
-    try{
-      if(finish)throw Error('上一条工具请求仍在等待处理')
-      if(!args||typeof args!=='object'||Array.isArray(args)||
-        (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
-        (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
-      const grant=check(),{confirm,expires}=grant
-      if(tool==='clock_wait'){
-        if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
-        duration(args.ms)
-      }
-      if(!confirm)return execute(grant)
-      const pending={tool,call,args,token:randomUUID(),expires}
+    function offer(grant:ReturnType<typeof check>,plan?:Plan){
+      const {confirm,expires}=grant
+      if(plan)store.patchEvent(plan.project.directory,'preview',plan.preview,live,call)
+      if(!confirm)return execute(grant,plan)
+      const pending={tool,call,args,preview:plan?.preview,token:randomUUID(),expires}
       store.toolEvent(live,pending,'waiting')
       live.pending=pending
       const timer=setTimeout(expire,Math.max(0,expires-Date.now()))
@@ -114,9 +118,27 @@ export function execution(store:Store,live:Live,clock:()=>string,
           store.toolEvent(live,pending,state)
           if(state==='closed')return
           if(state!=='allowed')return fail(state==='denied'?'本次调用未获允许':'本次调用已取消')
-          execute(check())
+          execute(check(),plan)
         }catch(e){if(state!=='closed')fail(e)}
       }
+    }
+    try{
+      if(finish)throw Error('上一条工具请求仍在等待处理')
+      if(!args||typeof args!=='object'||Array.isArray(args)||
+        (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
+        (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
+      const grant=check(),{expires}=grant
+      if(tool==='clock_wait'){
+        if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
+        duration(args.ms)
+      }
+      if(tool==='apply_patch'){
+        if(Date.now()>=expires){stop();return fail('补丁执行已超时')}
+        const p=grant.workspace
+        if(!p)throw Error('没有可用的工作目录')
+        return runTask(({signal})=>planPatch(p,args,signal),expires,plan=>offer(check(),plan))
+      }
+      offer(grant)
     }catch(e){fail(e)}
   }
   function expire(){

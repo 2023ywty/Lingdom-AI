@@ -10,5 +10,6 @@ mod clock;
 mod wait;
 mod files;
 mod write_file;
+mod patch;
 mod input;
 mod dispatch;

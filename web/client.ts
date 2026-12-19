@@ -1,5 +1,6 @@
 import type {Envelope} from '../server/letters.ts'
-import type {Command,FileCommand} from '../server/actions.ts'
+import type {Preview} from '../server/patch.ts'
+import type {Command,FileCommand,PatchCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
 
 const storageKey='lingyu.core.access'
@@ -27,7 +28,8 @@ export const sync=()=>request<State>('state')
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,FileCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,FileCommand|PatchCommand>)=>request<string>('action',action)
+export const patchAction=(action:PatchCommand,signal:AbortSignal)=>request<Preview & {applied?:boolean}>('action',action,access,signal)
 export const fileAction=(action:FileCommand,signal:AbortSignal)=>request<Awaited<ReturnType<typeof import('../server/files.ts').files>>|ReturnType<typeof import('../server/project.ts').writeText>>('action',action,access,signal)
 
 export const letter=(id:string)=>request<Envelope & {body:string}>('letter?id='+encodeURIComponent(id))

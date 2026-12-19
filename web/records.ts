@@ -2,6 +2,8 @@ import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../serve
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
 import {groupMaterials} from '../server/materials.ts'
 import {comparison,describeMaterials,equality as change} from './compare'
+import {differences} from './patch'
+import type {Preview} from '../server/patch.ts'
 import {waitView} from './clock'
 import {icon} from './marks'
 
@@ -72,7 +74,7 @@ function approval(live:Live){
     help('答复将保存并交给模型。跳过后模型可继续思考。'+new Date(p.expires).toLocaleTimeString('zh-CN',{hour12:false})+' 前未处理将停止行动。')+
     '<div class="row">'+btn('answer','提交答复','primary',undefined,p.token)+btn('skip','跳过','plain',undefined,p.token)+'</div></div>'
   return '<div class="approval"><strong>等待确认 · '+esc(live.name)+' · '+esc(p.tool)+'</strong>'+
-    meta('第 '+live.round+' 次思考 · '+p.call)+json(p.args)+
+    meta('第 '+live.round+' 次思考 · '+p.call)+(p.preview?differences(p.preview)+fold('补丁参数',json(p.args)):json(p.args))+
     help('仅决定本次调用。拒绝后模型会收到结果并继续思考。'+new Date(p.expires).toLocaleTimeString('zh-CN',{hour12:false})+' 前未处理将停止行动。')+
     '<div class="row">'+btn('allow','允许这一次','primary',undefined,p.token)+btn('deny','拒绝这一次','plain',undefined,p.token)+'</div></div>'
 }
@@ -93,6 +95,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
       const matches=events.filter(e=>e[1]===id)
       const reject=matches.find(e=>e[0]==='tool_rejected'),end=matches.find(e=>e[0]==='tool_end')
       const result=end?.[4] as {results?:{ok:boolean}[]}|undefined
+      const preview=matches.find(e=>e[0]==='patch')?.[4] as Preview|undefined
       const partial=Array.isArray(result?.results)&&result.results.some(s=>s.ok)
       const decision=matches.filter(e=>e[0]==='approval').at(-1)?.[3]
       const state=decision&&decision!=='allowed'?decisions[String(decision)]:reject?'未执行':end?end[3]?'成功':partial?'部分成功':'失败':matches.some(e=>e[0]==='tool_begin')?'未见结束记录':'未见执行记录'
@@ -105,6 +108,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
       const delivery=encoded?'下一次编码请求含回执':next?.input.some(paired)?'已加入下一次心思，未在编码请求中确认':
         next?'下一次输入无独立回执':'尚无下一次请求'
       return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+meta('模型已请求 · '+(end?'已记录处理结果 · ':'')+delivery)+
+        (preview?fold(end?.[3]?'已应用的差异':'预览差异 · 未确认应用',differences(preview)):'')+
         (reject?meta(String(reject[2])):end?.[4]!=null?json(end[4]):'')
     }).join(''):meta(calls?'模型没有请求工具':'尚无完整模型回执')))
 }
@@ -163,7 +167,7 @@ function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
-  const labels:Record<string,string>={wait:'计时',paused:'保存心思并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const labels:Record<string,string>={patch:'补丁预览',wait:'计时',paused:'保存心思并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
   const seen=new Set<string>()
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
@@ -171,7 +175,7 @@ function timeline(events:unknown[]=[],req?:Request){
     const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
       key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
     if(!label)return []
-    const tool=key==='wait'?waitLabel(rows,event):
+    const tool=key==='patch'?' · '+event[1]:key==='wait'?waitLabel(rows,event):
       key==='input'?' · '+({waiting:'等待答复',answered:'已答复',skipped:'已跳过',expired:'答复超时'}[String(event[3])]??decisions[String(event[3])])+' · '+event[1]:
       key==='approval'?' · '+decisions[String(event[3])]+' · '+event[2]+' · '+event[1]:
       key==='tool_step'||key==='tool_step_end'?' · '+event[1]+' · 第 '+(Number(event[3])+1)+' 项'+(event[4]===false?' · 失败':''):
@@ -183,7 +187,7 @@ function timeline(events:unknown[]=[],req?:Request){
     const detail=key==='parallel_reads'?parallel(event):key==='wire'?alignment(event,req)+fold('编码后的请求 JSON',json(event[3])):key==='branch'?meta(String(event[1])+' → '+String(event[2])):''
     // Preserve both raw timestamps. The worker and server can disagree by a millisecond.
     let order=stamp
-    if(key==='approval'||key==='input'||key==='wait'){
+    if(key==='approval'||key==='input'||key==='wait'||key==='patch'){
       const timeOf=(type:string)=>rows.find(r=>r.event?.[0]===type&&r.event[1]===event[1])?.at
       order=Math.max(timeOf('tool_begin')??0,Math.min(stamp,timeOf('tool_end')??Infinity))
     }

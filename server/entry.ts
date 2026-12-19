@@ -2,6 +2,7 @@ import {mkdirSync,readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {createHmac,randomBytes} from 'node:crypto'
 
+export const binary='target/dev-small/context-skill.exe'
 export const port=18768
 export const host='127.0.0.1:'+port
 export const url='http://'+host+'/'

@@ -1,4 +1,5 @@
 import './style.css'
+import {openPatch} from './patch'
 import {openFiles} from './files'
 import {timerView} from './clock'
 import {pin,showComparison} from './compare'
@@ -164,6 +165,7 @@ async function run(){
   busy=true
   try{
     const toolAccess={...a.toolAccess}
+    delete toolAccess.apply_patch
     if(!a.directory){delete toolAccess.files;delete toolAccess.write_file}
     const id=await act({op:'run',directory:a.directory,name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
     await inspect(id)
@@ -178,6 +180,7 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'patch':return openPatch(draft().directory!)
     case 'project':return openFiles(draft().directory!)
     case 'timer':
       modal('试用计时',help('仅在本机计时，不启动模型。工作台共用一个试用计时器。')+
@@ -282,6 +285,7 @@ async function doAction(op:string,id:string){
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
       const toolAccess={...r.toolAccess}
+      delete toolAccess.apply_patch
       if(!r.project){delete toolAccess.files;delete toolAccess.write_file}
       drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
