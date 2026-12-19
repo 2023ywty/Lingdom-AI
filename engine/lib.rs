@@ -1,5 +1,6 @@
 //! Independent Core primitives. No application state or automatic generation.
 pub mod context;
+pub mod fork;
 pub mod select_context;
 mod step;
 pub use step::{Reply, Step};

@@ -1,7 +1,7 @@
 //! Initial and incoming-letter thoughts share the same Core request loop.
 use super::*;
 #[path = "wire.rs"]
-mod wire;
+pub(crate) mod wire;
 use std::io::Write;
 fn event(e: &ResponseEvent) -> Value {
     match e {

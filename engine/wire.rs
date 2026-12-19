@@ -6,7 +6,7 @@ use codex_rollout_trace::{
 use std::sync::Arc;
 
 // Local alignment, outside the captured body. Only compare full HTTP input arrays.
-pub(super) fn annotate(row: &mut Value, snapshot: &lingyu_step::context::Snapshot) {
+pub(crate) fn annotate(row: &mut Value, snapshot: &lingyu_step::context::Snapshot) {
     if row[0] != "wire" { return; }
     let Some(items) = row[3]["input"].as_array() else { return };
     let Ok(changes) = snapshot.compare_input(items) else { return };
@@ -19,14 +19,14 @@ pub(super) fn annotate(row: &mut Value, snapshot: &lingyu_step::context::Snapsho
     }
 }
 
-pub(super) struct Capture {
+pub(crate) struct Capture {
     writer: Arc<TraceWriter>,
     dir: tempfile::TempDir,
     id: String,
     model: String,
 }
 impl Capture {
-    pub(super) fn new(path: &Path, n: i32, model: &str) -> Result<Self> {
+    pub(crate) fn new(path: &Path, n: i32, model: &str) -> Result<Self> {
         let id = format!("{}-{n:02}", path.file_name().unwrap().to_string_lossy());
         let dir = tempfile::Builder::new()
             .prefix(".trace-")
@@ -41,7 +41,7 @@ impl Capture {
             model: model.into(),
         })
     }
-    pub(super) fn context(&self) -> InferenceTraceContext {
+    pub(crate) fn context(&self) -> InferenceTraceContext {
         InferenceTraceContext::enabled(
             self.writer.clone(),
             self.id.clone(),
@@ -52,7 +52,7 @@ impl Capture {
     }
     // Core records stream disposal on a separate task. Bound the wait even
     // when the HTTP handshake never produced a response stream.
-    pub(super) async fn read(&self, interrupted: bool) -> Result<Vec<Value>> {
+    pub(crate) async fn read(&self, interrupted: bool) -> Result<Vec<Value>> {
         for _ in 0..if interrupted { 6 } else { 0 } {
             let rows = self.snapshot()?;
             if rows.iter().any(|row| matches!(row[0].as_str(),
