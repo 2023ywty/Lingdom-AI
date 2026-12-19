@@ -119,9 +119,29 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   mkdirSync(originals,{recursive:true})
   const master=(name:string)=>join(originals,name+'.md')
   const template=read(join(source,'原点.md'))
-  const original=(name:string)=>name==='默认'?template:read(master(name))
-  const names=()=>folders(spirits).filter(name=>validName(name)&&existsSync(master(name)))
+  // Keep one trusted in-memory copy for the lifetime of this service.
+  const sealed=new Map([['默认',template]])
+  const original=(name:string)=>{
+    const text=sealed.get(name)
+    if(text===undefined)throw Error('未找到封存的原点 '+name)
+    return text
+  }
+  const unavailable=new Map<string,string>()
+  const names=()=>folders(spirits).filter(name=>validName(name)&&sealed.has(name))
+  for(const name of folders(spirits).filter(validName)){
+    try{
+      const path=master(name)
+      if(!existsSync(path))throw Error('原点封存缺失，请从备份恢复 '+path)
+      const text=read(path)
+      if(birth(text).name!==name)throw Error('封存原点与灵名不符 '+path)
+      sealed.set(name,text)
+    }catch(e){
+      unavailable.set(name,String(e))
+      console.error('未载入灵',name,e)
+    }
+  }
   const spirit=(name:string)=>{
+    if(unavailable.has(name))throw Error(unavailable.get(name))
     if(name!=='默认'&&!names().includes(name))throw Error('找不到这个灵')
     return name==='默认'?source:join(spirits,name)
   }
@@ -131,7 +151,15 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function enforce(){
     for(const name of ['默认',...names()]){
       const base=name==='默认'?source:join(spirits,name)
-      try{restoreOrigin(base,original(name),put)}
+      try{
+        const text=original(name)
+        restoreOrigin(base,text,put)
+        if(name!=='默认'){
+          const file=master(name)
+          if(!existsSync(file))writeFileSync(file,text,{flag:'wx',mode:0o444})
+          else if(read(file)!==text)put(file,text)
+        }
+      }
       catch(e){console.error('原点校正失败',name,e)}
       try{applyDefaults(base,{tick:true})}catch(e){console.error('初始文件校正失败',base,e)}
     }
@@ -221,6 +249,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function create(name:string,fields:Record<string,string>){
     if(!validName(name))throw Error('名字可用文字、数字、空格、·、_、-，最长 64 字，不能用保留名')
+    if(unavailable.has(name))throw Error(unavailable.get(name))
     if(existsSync(join(spirits,name)))throw Error('已有同名的灵')
     if(Object.values(fields).some(v=>typeof v!=='string'))throw Error('原点字段必须是文本')
     const text=createOrigin(template,name,fields)
@@ -231,7 +260,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       initializeMind(stage,'启蒙')
       writeFileSync(join(stage,'原点.md'),text)
       writeFileSync(master(name),text,{flag:'wx',mode:0o444})
-      try{publishDirectory(stage,join(spirits,name))}
+      try{publishDirectory(stage,join(spirits,name));sealed.set(name,text)}
       catch(e){rmSync(master(name),{force:true});throw e}
     }finally{rmSync(stage,{recursive:true,force:true})}
     enrollReview(name,text)
@@ -497,7 +526,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {running,timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信'),'格林童话·梳理印象':systemFor('格林童话·梳理印象')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {running,unavailable:Object.fromEntries(unavailable),timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信'),'格林童话·梳理印象':systemFor('格林童话·梳理印象')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)

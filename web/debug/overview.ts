@@ -42,14 +42,16 @@ function history(rows:Rows){
       r.status==='paused'?'已暂停':status[r.status],n(r.rounds),n(r.total??undefined)]))).join('')+'</div>'
 }
 
-function queue({active,records}:State){
+function queue({active,records,unavailable}:State){
+  const issues=Object.entries(unavailable??{}).map(([name,error])=>
+    '<p class="error">未载入 '+esc(name)+' · '+esc(error)+'。修复后重启服务。</p>').join('')
   const pending=active?.pending
   const actions=records.filter(r=>r.id!==active?.id&&(r.unread||r.questions||r.status==='paused'))
   const live=active?btn('live',active.name+' · '+(pending?.wait?'计时中':pending?.question?'等待答复':
     pending?'等待确认 · '+pending.tool:active.round?'思考 '+active.round+' 进行中':'正在启动'),'ov-live','pulse'):''
   const rows=actions.map(r=>open(r,`<span>${esc(r.name)} · ${when(r)}</span><span>`+
     [r.questions&&r.questions+' 待答',r.unread&&r.unread+' 未读',r.status==='paused'&&'已暂停'].filter(Boolean).join(' · ')+'</span>')).join('')
-  return heading('现场与待处理',btn('inbox','交互','under','chat'))+live+
+  return heading('现场与待处理',btn('inbox','交互','under','chat'))+issues+live+
     (rows?`<div class="ov-queue">${rows}</div>`:live?'':'<p>当前没有待处理的行动。</p>')
 }
 
