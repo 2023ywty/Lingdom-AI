@@ -26,8 +26,9 @@ export function edit(p:Profile,done:(name:string)=>Promise<void>){
 }
 
 export function images(p:Profile){
-  const rows=p.images.split(/\r?\n/).filter(line=>line.startsWith('|')).slice(2)
+  const rows=p.images.trim().split(/\r?\n/).slice(4)
   modal('初始意象',rows.map(r=>{
+    if(!r.trim())return '<br>'
     const [,word,meaning]=r.split('|')
     return `<div class="term"><b>${esc(word)}</b><span>${esc(meaning)}</span></div>`
   }).join('')+fold('Markdown 原文',pre(p.images)))

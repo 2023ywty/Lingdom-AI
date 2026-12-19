@@ -14,8 +14,8 @@ description: 构思。使用 select_context 查看、选取、编辑、比较、
 - `compare` 对照心中与本思维当前保存的脑海，`restore` 恢复这份脑海。
 - `branch` 从心中分出思维。分支上的 set 不改变原思维。
 - `heart` 查看本思维的心中、文档目录、其他思维、当前三分钟刻度 tick 和下个刻度时间 next（Unix 毫秒）。
-- `document` 用 path 读文档，附 text 写入。version 可校验旧版本。文档相对灵目录，如 印象/一.md。意象/初始意象.md 每刻恢复为统一原文，意象/补充意象.md 独立保存。事项用 事项/名称.json，text 是 JSON 字符串。定时 {"text":"…","at":12} 仅该刻，时段 {"text":"…","from":12,"until":18} 含首尾，触发一次移出，周期 {"text":"…","from":12,"every":3} 持续。刻度用 heart 返回的实际整数。仅心中的事项参与调度。
+- `document` 用 path 读文档，附 text 写入。version 可校验旧版本。文档相对灵目录，如 印象/一.md。意象/初始意象.md 每刻恢复为统一原文，意象/意象.md 独立保存。事项用 事项/名称.json，text 是 JSON 字符串。定时 {"text":"…","at":12} 仅该刻，时段 {"text":"…","from":12,"until":18} 含首尾，触发一次移出，周期 {"text":"…","from":12,"every":3} 持续。刻度用 heart 返回的实际整数。仅心中的事项参与调度。
 - `document` 也可用行动脉络里的完整路径按需读取本灵的本体行动记录，例如请求、回执和事件。此类路径只读。
-- `compose` 用 refs 全量替换提前构思的文件引用，例如 {"op":"compose","refs":[{"slot":"b01","path":"意象/补充意象.md"}],"events":"z99"}。思绪位置 a00 到 z99，同位依数组顺序，events 为新事件位置。每次请求前重读原文件。revision 可校验旧版本。空 refs 清除可选引用，自我不能移动或移除。
+- `compose` 用 refs 全量替换提前构思的文件引用，例如 {"op":"compose","refs":[{"slot":"b01","path":"意象/意象.md"}],"events":"z99"}。思绪位置 a00 到 z99，同位依数组顺序，events 为新事件位置。每次请求前重读原文件。revision 可校验旧版本。空 refs 清除可选引用，自我不能移动或移除。
 - `remind` 用 target 指定本灵的思维名称，text 写提醒，下一刻送达。
 - 单独传 `batch` 数组可依次执行多个操作，例如 `{"batch":[{"op":"inspect"},{"op":"compare"}]}`。后一步看到前一步的变化，失败的步骤不生效。按顺序合并为一份回执，保留在心中。

@@ -28,7 +28,13 @@ function documentText(m:Model,path:string,text:string){
     }).join('')
     rows.push('<div class="table"><table><thead><tr>'+cells(line,'th')+'</tr></thead><tbody>')
     i++
-    while(source[i+1]?.trim().startsWith('|'))rows.push('<tr>'+cells(source[++i],'td')+'</tr>')
+    while(source[i+1]?.trim().startsWith('|')){
+      rows.push('<tr>'+cells(source[++i],'td')+'</tr>')
+      if(path===images&&source[i+1]===''&&source[i+2]?.startsWith('|')){
+        rows.push('<tr aria-hidden="true" class="term-gap"><td colspan="2">&nbsp;</td></tr>')
+        i++
+      }
+    }
     rows.push('</tbody></table></div>')
   }
   flush()
@@ -105,7 +111,7 @@ export function article(m:Model,path:string,text?:string){
     try{body=raw(JSON.stringify(JSON.parse(text),null,2))}catch{body=raw(text)}
   }else if(path.startsWith('经历/'))body=raw(text)
   else body=documentText(m,path,text)
-  if(path===images)body='<p>所有灵共用初始意象，每刻校正。各灵的补充意象独立保存。</p>'+body
-  if(path==='意象/补充意象.md'&&!text)body='<p>尚未写入补充意象。</p>'
+  if(path===images)body='<p>所有灵共用初始意象，每刻校正。各灵独立维护意象.md。</p>'+body
+  if(path==='意象/意象.md'&&!text)body='<p>意象.md 为空。</p>'
   return head+body+index+'<details class="tech"><summary>技术说明</summary>'+intro(m,key)+'</details>'
 }

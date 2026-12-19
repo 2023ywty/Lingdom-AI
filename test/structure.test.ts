@@ -17,7 +17,7 @@ test('结构页只读默认灵的真实目录，包含空目录和原点链接�
   assert.ok(nodes.includes('思维/启蒙/思考'))
   assert.ok(nodes.includes('思维/启蒙/脑海.json'))
   assert.equal(JSON.parse(store.part('默认','思维/启蒙/脑海.json')),null)
-  assert.equal(store.part('默认','意象/补充意象.md'),'')
+  assert.equal(store.part('默认','意象/意象.md'),'')
   for(const word of ['记忆','念头'])assert.ok(!nodes.includes(word)&&!nodes.includes(word+'.md'))
   for(const word of ['关系','能力','造物'])assert.ok(data.items.some(i=>i.dir&&i.path===word)&&!nodes.includes(word+'.md'))
   assert.ok(!nodes.some(p=>p.includes('.gitkeep')))

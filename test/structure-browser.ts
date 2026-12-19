@@ -21,6 +21,8 @@ try{
   await shot('map')
   await on('#board [data-open="意象/初始意象.md"]')
   await page.locator('article table').waitFor()
+  assert.deepEqual(await page.locator('article [data-term]').allTextContents(),'意象 原点 自我 脉络 算力 思维 心中 思绪 构思 脑海 行动 思考 经历 印象 念头 记忆 认识 关系 能力 造物 见闻 往来 启蒙'.split(' '))
+  assert.equal(await page.locator('article .term-gap').count(),9)
   await shot('read')
   const offset=await page.locator('article').evaluate(e=>{e.scrollTop=212;return e.scrollTop})
   assert.ok(offset>0)

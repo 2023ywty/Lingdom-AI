@@ -26,6 +26,7 @@ export function concept(path:string){
   return title(path)
 }
 export const steps:Record<string,[string,string,string]>={
+  意象:['灵域世界里的基本概念','意象/初始意象.md · 意象/意象.md','初始意象每刻与默认原文对齐。意象.md 由各灵独立维护。'],
   触发:['检查行动入口','server/cadence.ts · tick','手动启蒙从调试终端进入，收信检查到期信封，三分钟刻度检查已接入的思维。到期事项、定向提醒和待梳理行动按思维合并。正在运行或暂停的思维不会再启动一段并行行动。'],
   行动:['登记本次调用','server/store.ts · wake','一次行动可包含多次模型请求。刻度唤醒会创建一条行动记录，保存思维名、事件和系统文字，按当前默认配置使用 Luna low。暂停续发沿用原行动编号。'],
   构思:['读取构思方案','server/heart.ts · apply','构思可以提前完成。compose 按 a00 到 z99 排列原文件引用，同位保留放入顺序。它替换选取方案，不改写文件正文。新事件默认放到 z99。'],

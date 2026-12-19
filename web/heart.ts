@@ -37,7 +37,7 @@ export async function openHeart(name:string,thought='启蒙'){
     <div class="row">${button('once','定时')}${button('range','时段')}${button('cycle','周期')}</div>
     ${area('body','正文或事项 JSON','新建时填写路径和正文。修改已有文件请先读取。',500000,false,'',7)}
     <div class="row">${button('write','写入原文件','pale')}<span class="hint" id="heartSaved"></span></div>
-    ${help('写入后立即生效。初始意象每刻恢复统一原文，补充意象由各灵独立保存。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
+    ${help('写入后立即生效。初始意象每刻恢复统一原文，意象由各灵独立保存。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
     <h3>下一刻提醒</h3><div class="row"><label class="grow">目标思维<select id="heartTarget">${options(v.thoughts,thought)}</select></label></div>
     <div class="row"><input id="heartText" placeholder="提醒内容" aria-label="提醒内容">${button('send','送出')}</div>
     <div role="alert" class="error" id="heartError"></div>
