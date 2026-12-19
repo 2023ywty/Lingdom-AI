@@ -54,11 +54,16 @@ export function compose(s:State,name:string,done:()=>Promise<void>){
     })
 }
 export function configure(s:State,done:()=>Promise<void>){
+  const tools=['request_input','notify','clock_wait'] as const
   modal('收信设置','<label>模型与思考强度<select name="preset">'+s.presets.map((p,i)=>opt(String(i),label(p),label(p)===label(s.receiveModel))).join('')+'</select></label>'+
     help(`自动收信的灵共用。每 ${s.batchMinutes} 分钟处理一批，每封信各开一段思维，按顺序使用本机订阅。设置对尚未启动的收信生效。`)+
+    tools.map((name,i)=>'<label>'+['请求输入','通知','计时等待'][i]+'<select name="'+name+'">'+
+      opt('deferred','按需加载')+opt('confirm','按需加载 · 每次确认',s.receiveTools[name]==='confirm')+
+      opt('off','关闭',s.receiveTools[name]==='off')+'</select></label>').join('')+
+    help('即时提问与逐次确认共用本段 90 秒时限，超时将停止行动。')+
     help('收信时寄出的新信也会自动唤醒收件灵。关闭网页后，本机服务仍继续处理。'),
     '保存',async data=>{
-      await act({op:'receive_model',...s.presets[Number(data.get('preset'))]})
+      await act({op:'receive_model',channels:Object.fromEntries(tools.map(t=>[t,String(data.get(t))])),...s.presets[Number(data.get('preset'))]})
       await done()
     })
 }

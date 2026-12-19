@@ -38,7 +38,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_PROJECT:envProject.path,TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image','search','search','search','http','http','environment'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image','search','search','search','http','http','environment','inbox','continue'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -245,8 +245,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment'],visible:['select_context','send_letter','terminal'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial',web_search:'deferred',http_request:'deferred',environment:'deferred'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment','notify'],visible:['select_context','send_letter','terminal'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'deferred',clock_wait:'deferred',notify:'deferred',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial',web_search:'deferred',http_request:'deferred',environment:'deferred'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -273,7 +273,7 @@ try{
   assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
   assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
   const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(String(i.output!)))
-  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['environment','http_request','select_context','send_letter','web_search'])
+  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['clock_wait','environment','http_request','notify','request_input','select_context','send_letter','web_search'])
   assert.ok(outputs2[1].error)
   assert.deepEqual(outputs2[2].loaded,['send_letter'])
   assert.match(outputs2[3].error,/not loaded/)
@@ -331,6 +331,8 @@ try{
     assert.match(await page.locator('.approval').innerText(),/<b>颜色<\/b>/)
     const text='  青\n<b>绿</b>  '
     if(decision==='answer'){
+      await page.getByRole('button',{name:'蓝',exact:true}).click()
+      assert.equal(await page.locator('#toolInput').inputValue(),'蓝')
       await page.locator('#toolInput').fill(text)
       await pause(850)
       assert.equal(await page.locator('#toolInput').inputValue(),text)
@@ -602,6 +604,50 @@ try{
   console.log('补丁差异、重载确认、版本冲突、成功回执与 CRLF 保留通过。')
   console.log('项目读写默认加载，刷新后拒绝或批准真实写入，回执顺序通过。')
   console.log('等待到时、重载后提前结束、完整回执续发及停止不续发通过。')
+  const inboxId=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  for(let i=0;i<180&&!control.active()?.pending?.wait;i++)await pause(30)
+  assert.ok(control.active()?.pending?.wait,JSON.stringify(store.detail(inboxId).summary))
+  await page.reload()
+  await page.locator('#navigation [data-do=inbox]').click()
+  await page.locator('[data-do=openInbox][data-id="'+inboxId+'"]').click()
+  await page.getByText('正在整理 <b>样本</b>',{exact:true}).waitFor()
+  await page.locator('[data-do=readNote]').click()
+  await page.getByText(/已读通知/).first().waitFor()
+  await page.locator('[data-do=respond]').first().click()
+  await page.getByRole('button',{name:'西',exact:true}).click()
+  await page.locator('#popup [type=submit]').click()
+  await page.locator('[data-do=append]').click()
+  await page.locator('#incoming').fill('追加原文\n  第二行')
+  await page.locator('#popup [type=submit]').click()
+  await page.getByText('追加原文\n  第二行',{exact:true}).first().waitFor()
+  control.act({op:'wake',id:inboxId,token:control.active()!.pending!.token})
+  for(let i=0;i<180&&control.active();i++)await pause(30)
+  const parked=store.detail(inboxId)
+  assert.equal(parked.pause?.reason,'input',JSON.stringify(parked.summary))
+  assert.equal(parked.requests.length,3)
+  const incoming=parked.requests[2].input.slice(-2)
+  assert.deepEqual(JSON.parse(incoming[0].content![0].text!),{question_id:parked.inbox[1].id,text:'西'})
+  assert.equal(incoming[1].content![0].text,'追加原文\n  第二行')
+  assert.equal(parked.summary.unread,0)
+  assert.equal(parked.summary.questions,1)
+  assert.throws(()=>control.act({op:'interact',id:inboxId,entry:{kind:'input',token:parked.inbox[1].id,text:'重复'}}))
+  await page.reload()
+  await page.locator('#navigation [data-do=inbox]').click()
+  await page.locator('[data-do=openInbox][data-id="'+inboxId+'"]').click()
+  await page.getByText(/已捕获编码原文/).first().waitFor()
+  await page.locator('[data-do=omit]').click()
+  await page.getByText(/跳过「补充」/).waitFor()
+  assert.equal(control.active(),undefined)
+  control.act({op:'resume',id:inboxId,after:3,steps:1})
+  for(let i=0;i<180&&control.active();i++)await pause(30)
+  const done=store.detail(inboxId)
+  assert.equal(done.summary.status,'done',JSON.stringify(done.summary))
+  const tail=done.requests[3].input
+  assert.deepEqual(tail.slice(0,-2),parked.requests[2].input)
+  assert.equal(tail.at(-2)?.role,'assistant')
+  assert.deepEqual(JSON.parse(tail.at(-1)!.content![0].text!),{question_id:parked.inbox[2].id,skipped:true})
+  assert.throws(()=>control.act({op:'interact',id:inboxId,entry:{kind:'input',text:'迟到'}}))
+  console.log('异步提问、通知、计时中答复与追加、结束后手动续发、原文与请求顺序通过。')
   assert.deepEqual(errors,[])
   console.log('Edge → 本机调用 → 甲寄信 → 乙独立收信、构思、寄信 → 下一批甲独立收信。2 封信，4 次 Core 回环请求，未使用订阅。')
 }finally{

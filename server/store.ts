@@ -1,3 +1,4 @@
+import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
 import {searches,type SearchTransport} from './search.ts'
@@ -33,10 +34,12 @@ const models=catalog()
 const capabilities=models.map(m=>({model:m.slug,window:m.context_window,inputs:m.input_modalities,lite:m.use_responses_lite,efforts:m.supported_reasoning_levels.map(r=>r.effort)}))
 export const presets=[...defaults,...capabilities.flatMap(m=>m.efforts.map(effort=>({model:m.model,effort}))).filter(p=>!defaults.some(d=>d.model===p.model&&d.effort===p.effort))]
 export type Scene='被唤醒'|'收信寄信'
+const channels=['request_input','notify','clock_wait'] as const
+export type Channels=Partial<Record<typeof channels[number],'off'|'deferred'|'confirm'>>
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment'] as const
+export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment','notify'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
@@ -47,10 +50,10 @@ function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):
   if(!workspace&&(files==='initial'||write_file==='initial'))throw Error('请先填写工作目录')
   if(input.apply_patch!==undefined&&input.apply_patch!==write_file)throw Error('补丁与写入共用加载设置')
   if(input.view_image!==undefined&&input.view_image!==files)throw Error('看图与读取共用加载设置')
-  return {environment:input.environment??'deferred',http_request:input.http_request??'deferred',web_search:input.web_search??'deferred',terminal:input.terminal??'initial',...(workspace?fileModes(files,write_file):fileModes('off','off')),clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  return {environment:input.environment??'deferred',http_request:input.http_request??'deferred',web_search:input.web_search??'deferred',terminal:input.terminal??'initial',...(workspace?fileModes(files,write_file):fileModes('off','off')),notify:input.notify??'deferred',clock_wait:input.clock_wait??'deferred',request_input:input.request_input??'deferred',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
-export type Approval={preview?:Preview,wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
+export type Approval={preview?:Preview,wait?:Timing,options?:string[],question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
 const permission=(tool:HostTool)=>tool==='apply_patch'?'write_file':tool==='view_image'?'files':tool
 function confirmations(names:HostTool[]=[]){
   if(!Array.isArray(names)||names.some(name=>!hostTools.includes(name)))throw Error('无效的确认设置')
@@ -59,8 +62,8 @@ function confirmations(names:HostTool[]=[]){
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type Spec = Model & Scope & {steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
-export type Live = {communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
+type Spec = Model & Scope & {interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+export type Live = {next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
 export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
@@ -132,10 +135,14 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     return preset
   }
   const receiveModel=()=>existsSync(settings)?modelFor(json<Model>(settings)):presets[0]
-  function configure(input:Model){
+  const receiveTools=():Channels=>existsSync(settings)?json<{channels?:Channels}>(settings).channels??{}:{}
+  function configure(input:Model&{channels?:Channels}){
+    const options=input.channels===undefined?receiveTools():input.channels
+    if(!options||typeof options!=='object'||Array.isArray(options)||Object.entries(options).some(([key,v])=>
+      !channels.some(c=>c===key)||!['deferred','off','confirm'].includes(v)))throw Error('无效的收信交互设置')
     const preset=modelFor(input)
     mkdirSync(join(root,'往来'),{recursive:true})
-    put(settings,JSON.stringify(preset))
+    put(settings,JSON.stringify({...preset,channels:options}))
   }
   const receiptDir=(id:string)=>join(evidence,'收信-'+id)
   const pending=()=>{
@@ -207,7 +214,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const inline=/^信件地址：$/m.test(template)&&/^对方留言：$/m.test(template)
     const system=inline?template.replace(/^(信件地址：|对方留言：)$/gm,label=>
       label+(label==='信件地址：'?`[${letter.from}的来信](${letter.link})`:letter.summary)):template
-    const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline)
+    const options=receiveTools(),access=accessFor(letter.to)
+    for(const key of channels)if(options[key]==='off')access[key]='off'
+    const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline,90,undefined,access,channels.filter(key=>options[key]==='confirm'))
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
   function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment){
@@ -222,7 +231,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
-    const spec:Spec={environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+    const spec:Spec={interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
@@ -249,7 +258,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function stamp(id:string,s:Spec,p:Pause){
     const dir=path(id),base=s.mode==='trial'?dir:spirit(s.name)
     const letter=s.mode==='letter'?mail.open(id):undefined
-    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[])])
+    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[]),...(s.inbox?[s.inbox]:[])])
   }
   function resume(id:string,after:number,steps:number,text=''){
     const dir=path(id),file=join(dir,'行动.json'),s=json<Spec>(file),p=s.pause
@@ -260,7 +269,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const model=modelFor(s)
     if(s.project)verifyProject(s.project)
     const next={...p,steps:budget(steps),text,started:Date.now()}
-    put(file,JSON.stringify({...s,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
+    put(file,JSON.stringify({...s,interactive:true,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
     return {id,name:s.name,mode:s.mode,...model,after}
   }
   function finish(id:string,status:Status,error?:string,forced=false,pause?:Pause){
@@ -331,7 +340,10 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
     const bodyAt=mode==='letter'?requests.findIndex(r=>r.keys?.includes(letterLink(id)))+1:0
-    const summary={id,name,mode,status,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const inbox=spec?.inbox??[]
+    const unread=inbox.filter(m=>m.kind==='notify'&&!m.read).length
+    const questions=['running','paused'].includes(status)?inbox.filter(m=>m.kind==='question'&&!m.answer).length:0
+    const summary={id,name,mode,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requests.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -403,7 +415,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     const lastSegment=segments.at(-1)
     const retrySteps=retryable?Math.max(1,(lastSegment?.steps??spec?.steps??10)-(requests.length-1-(lastSegment?.after??0))):undefined
-    return {images,environmentChanges:spec?.environment?.changes,projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
+    return {inbox,images,environmentChanges:spec?.environment?.changes,projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
   function state(active?:Live){
@@ -413,11 +425,11 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
         const s=detail(id,active?.id,false).summary
         if(id!==active?.id&&s.status==='done')summaries.set(id,s)
         return s
-      }catch{return {id,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
+      }catch{return {id,unread:0,questions:0,messages:0,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
-    return {timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
+    return {timer:timer.snapshot(),httpCount:http.running(),searchCount:search.running(),terminalCount:terminal.running(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),receiveTools:receiveTools(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
     const {summary:r,images,origin,measurements,canVary}=detail(id)
@@ -426,7 +438,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const {model,effort,name,timeout}=r
     const spec=json<Spec>(join(path(id),'行动.json'))
     const opening=spec.environment?.opening??spec
-    const toolAccess:Partial<ToolAccess>={environment:'off',http_request:'off',web_search:'off',terminal:'off',...opening.toolAccess}
+    const toolAccess:Partial<ToolAccess>={notify:'off',request_input:'off',clock_wait:'off',environment:'off',http_request:'off',web_search:'off',terminal:'off',...opening.toolAccess}
     if(!opening.project){
       delete toolAccess.view_image;delete toolAccess.apply_patch
       for(const key of ['files','write_file'] as const){
@@ -446,7 +458,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
-    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}},retry,images)}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{notify:'off' as const,request_input:'off' as const,clock_wait:'off' as const,environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}},retry,images)}
   }
   function terminalScope(id:string){
     const spec=json<Spec>(join(path(id),'行动.json'))
@@ -481,11 +493,28 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       return result
     },visible)
   }
+  function interact(id:string,entry:Interaction,active?:Live,call?:string){
+    const file=join(path(id),'行动.json'),spec=json<Spec>(file)
+    const live=active?.id===id?active:undefined
+    const paused=spec.status==='paused'&&spec.pause
+    if(paused&&(!spec.seal||stamp(id,spec,paused)!==spec.seal))throw Error('暂停现场已变动')
+    if(entry.kind!=='read'&&!paused&&(!live||live.stopping||live.closed||spec.status!=='running'))throw Error('行动已结束，未提交')
+    const round=paused?paused.after:live?.round??0
+    const token=add(spec.inbox??=[],entry,round,paused?paused.after+1:live?.next??round+1,call)
+    if(paused)spec.seal=stamp(id,spec,paused)
+    put(file,JSON.stringify(spec))
+    summaries.delete(id)
+    return token
+  }
+  function takeInput(live:Live,round:number,closing:boolean){
+    const spec=json<Spec>(join(path(live.id),'行动.json'))
+    return boundary(live,spec.inbox??[],round,closing)
+  }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
        ((tool==='terminal'||tool==='web_search'||tool==='http_request'||tool==='environment')&&!spec.toolAccess?.[tool])||
-       ((tool==='request_input'||tool==='clock_wait')&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
+       ((tool==='request_input'||tool==='clock_wait'||tool==='notify')&&!spec.toolAccess?.[tool])||
        ((permission(tool)==='files'||permission(tool)==='write_file')&&(!spec.project||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
@@ -493,7 +522,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const confirm=spec.confirmTools?.includes(permission(tool))
     return {thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
-  return {terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

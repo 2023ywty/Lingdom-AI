@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) struct Segment {
+    pub interactive: bool,
     pub after: i32,
     pub steps: i32,
     pub text: String,
@@ -11,6 +12,7 @@ pub(super) struct Segment {
 impl Default for Segment {
     fn default() -> Self {
         Self {
+            interactive: false,
             after: 0,
             steps: 10,
             text: String::new(),
@@ -32,6 +34,7 @@ impl Segment {
             return Err("invalid step budget");
         }
         let mut segment = Self {
+            interactive: spec["interactive"] == true,
             steps: steps as i32,
             ..Self::default()
         };

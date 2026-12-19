@@ -1,12 +1,8 @@
-//! One question, one reply from the paired workbench.
-use crate::{
-    context::Context,
-    tools::{Effect, Tool},
-};
+use crate::tools::Tool;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use serde_json::json;
 
-const LABEL: &str = "在工作台提出一个问题，等待一次文字答复。也可能收到跳过或取消。";
+const LABEL: &str = "向工作台提问，可附选项。默认等待文字答复或跳过。async 为 true 时立即返回问题编号，答复随后续请求送入。";
 const NAME: &str = "request_input";
 pub(crate) const TOOL: Tool = Tool {
     name: NAME,
@@ -18,23 +14,13 @@ pub(crate) const TOOL: Tool = Tool {
     declare: |_| DynamicToolFunctionSpec {
         name: NAME.into(),
         description: LABEL.into(),
-        input_schema: json!({"type":"object","properties":{"question":{"type":"string","minLength":1}},"required":["question"],"additionalProperties":false}),
+        input_schema: json!({"type":"object","properties":{
+            "question":{"type":"string","minLength":1},
+            "options":{"type":"array","items":{"type":"string","minLength":1}},
+            "async":{"type":"boolean"}
+        },"required":["question"],"additionalProperties":false}),
         output_schema: None,
         defer_loading: false,
     },
-    run: |_, call| {
-        if call.args.as_object().map(|m| m.len()) != Some(1)
-            || call.args["question"]
-                .as_str()
-                .is_none_or(|q| q.trim().is_empty())
-        {
-            return Ok(Effect::Failed(json!({"error":"expected one question"})));
-        }
-        let result = call.host.ok_or("workbench unavailable")?(NAME, call.id, call.args)?;
-        if result["text"].is_string() {
-            Ok(Effect::Append(result, Context::default(), false))
-        } else {
-            Ok(Effect::Failed(result))
-        }
-    },
+    run: |_, call| crate::files::execute(NAME, call),
 };

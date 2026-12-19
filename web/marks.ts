@@ -1,4 +1,5 @@
 const shapes={
+ chat:'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
  network:'M3 8h18l-5-5M21 16H3l5 5',
  search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0m-2 6 6 6',
  terminal:'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',

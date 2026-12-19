@@ -233,11 +233,18 @@ impl Initial {
         let start = Instant::now();
         let stop = self.path.join("停止.json");
         let segment = &self.segment;
-        if !segment.text.is_empty() {
-            mind.append_input(segment.after + 1, &segment.text);
-        }
         for n in segment.after + 1..=segment.after + segment.steps {
             if stop.exists() { return Err("stopped before request"); }
+            if segment.interactive && n > 1 {
+                let inbox = boundary(n, false)?;
+                for entry in inbox.as_array().ok_or("invalid queued input")? {
+                    mind.incoming(entry["id"].as_str().ok_or("missing input id")?,
+                        entry["text"].as_str().ok_or("missing input text")?);
+                }
+            }
+            if n == segment.after + 1 && !segment.text.is_empty() {
+                mind.append_input(n, &segment.text);
+            }
             let action = Action::new(&mind, &self.prompt);
             let preview = action.input().step(info, effort.clone());
             let input =
@@ -369,14 +376,21 @@ impl Initial {
                 record(json!(["branch", mind.path().file_name().unwrap().to_string_lossy(), next.path().file_name().unwrap().to_string_lossy()]));
             }
             if failed.get() { return Err("incomplete event log"); }
-            let Some(mut next) = result.map_err(|e| {
+            let (mut next, pause) = match result.map_err(|e| {
                 eprintln!("{e}");
                 "compose failed"
-            })? else { return Ok(()); };
+            })? {
+                Some(next) => (next, segment.pause(&self.path, n)),
+                None if segment.interactive && boundary(n, true)? == true => {
+                    mind.retain_answer(n, &reply);
+                    (mind, Some("input"))
+                }
+                None => return Ok(()),
+            };
             if let Some(modes) = activation {
                 next.attach_project(&modes, vision).map_err(|_| "activate project tools")?;
             }
-            if let Some(reason) = segment.pause(&self.path, n) {
+            if let Some(reason) = pause {
                 let thought = next.path().file_name().unwrap().to_string_lossy();
                 Action::new(&next, &self.prompt).persist(info, &effort)
                     .map_err(|_| "cannot save next input")?;
@@ -427,17 +441,30 @@ fn read_letter(id: &str, recipient: &str, in_system: bool) -> Result<Incoming> {
 }
 
 fn host_tool(tool: &str, call: &str, args: &Value) -> std::result::Result<Value, String> {
+    let ack = exchange("tool", json!({"tool":tool,"call":call,"args":args}))?;
+    if ack["call"] != call || ack["tool"] != tool {
+        return Err("wrong tool receipt".into());
+    }
+    Ok(ack["result"].clone())
+}
+
+// The workbench serializes input acceptance and request boundaries on one event loop.
+fn boundary(round: i32, closing: bool) -> Result<Value> {
+    let ack = exchange("boundary", json!({"round":round,"closing":closing}))
+        .map_err(|_| "input boundary failed")?;
+    if ack["round"] != round || ack["closing"] != closing || ack["value"].is_null() {
+        return Err("wrong input boundary");
+    }
+    Ok(ack["value"].clone())
+}
+
+fn exchange(kind: &str, data: Value) -> std::result::Result<Value, String> {
     use std::io::{self, Write};
-    println!("tool={}", json!({"tool":tool,"call":call,"args":args}));
+    println!("{kind}={data}");
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut reply = String::new();
     io::stdin()
         .read_line(&mut reply)
         .map_err(|e| e.to_string())?;
-    let ack: Value =
-        serde_json::from_str(&reply).map_err(|_| "missing tool receipt".to_owned())?;
-    if ack["call"] != call || ack["tool"] != tool {
-        return Err("wrong tool receipt".into());
-    }
-    Ok(ack["result"].clone())
+    serde_json::from_str(&reply).map_err(|_| "missing workbench receipt".to_owned())
 }

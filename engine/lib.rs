@@ -17,4 +17,5 @@ mod web_search;
 mod http_request;
 mod environment;
 mod input;
+mod notify;
 mod dispatch;

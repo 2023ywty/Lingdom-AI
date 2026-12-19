@@ -48,6 +48,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     crate::web_search::TOOL,
     crate::http_request::TOOL,
     crate::environment::TOOL,
+    crate::notify::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {

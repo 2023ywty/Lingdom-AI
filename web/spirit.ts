@@ -87,9 +87,10 @@ export function launch(p:Profile,state:State,draft:Draft){
       choice('environment','执行环境','deferred')+help('可查询本机设备和环境变量（含密钥），接入或切换项目，修改后续终端环境。接入后默认读写。')+
       choice('http_request','网络通信','deferred')+help('直接请求公网、本机和局域网。请求与响应含凭据明文保存在本机。')+
       choice('web_search','网络搜索','deferred')+help('使用本机订阅。仅附带调用时主动填写的文字。')+
-      choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
+      choice('request_input','请求输入','deferred')+help('即时答复计入本段 90 秒。异步问题可以稍后回答，答复随下一次请求发送。')+
+      choice('notify','工作台通知','deferred')+help('仅在灵域网页显示，不等待答复。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+
-      choice('clock_wait','等待','off')+'<div id="manualTimer">'+timerView(state.timer)+'</div>'+
+      choice('clock_wait','等待','deferred')+'<div id="manualTimer">'+timerView(state.timer)+'</div>'+
       help('试用计时不调用模型。模型等待计入本段时限，可在运行记录中提前结束。')+
       (p.name==='默认'?help('默认模板不能寄信。'):choice('send_letter','寄信','initial')))}
 

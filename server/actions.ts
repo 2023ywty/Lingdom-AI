@@ -32,6 +32,7 @@ type NormalCommand=
   | {op:'pause',id:string}
   | {op:'resume',id:string,after:number,steps:number,text?:string}
   | {op:'stop',id:string}
+  | {op:'interact',id:string,entry:import('./interactions.ts').Entry}
   | {op:'input',id:string,token:string,text:string|null}
   | {op:'decide',id:string,token:string,allow:boolean}
   | {op:'clock_now'}
@@ -40,7 +41,7 @@ type NormalCommand=
   | {op:'retry',id:string}
   | {op:'variant',id:string,system:string}
   | ({op:'send_letter',name:string}&Letter)
-  | ({op:'receive_model'}&Model)
+  | ({op:'receive_model',channels?:import('./store.ts').Channels}&Model)
   | {op:'system',scene:Scene,previous:string,text:string}
   | (RunCommand&{images?:never})
 
@@ -76,7 +77,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   function start(input:Model & {id:string,name:string,mode:Mode,after?:number}){
     const {id,name,mode}=input
     let pause:Pause|undefined
-    const live:Live={id,name,mode,after:input.after,round:0,text:'',stopping:false}
+    const live:Live={id,name,mode,next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
     const worker=workerFactory(core,['--workbench',id,input.model,input.effort])
     let deadline:NodeJS.Timeout|undefined,forced=false
     let error='',status:Status='done'
@@ -86,6 +87,16 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       if(line.startsWith('request=')){live.round=Number(line.slice(8));live.text=''}
       if(line.startsWith('delta=')){
         try{live.text+=JSON.parse(line.slice(6))}catch{/* final receipt remains authoritative */}
+      }
+      if(line.startsWith('boundary=')){
+        try{
+          const {round,closing}=JSON.parse(line.slice(9))
+          const value=store.takeInput(live,round,closing)
+          worker.stdin.write(JSON.stringify({round,closing,value})+'\n')
+        }catch(e){
+          if(!live.stopping)console.error('无法读取排队输入',e)
+          worker.stdin.write('{}\n')
+        }
       }
       if(line.startsWith('tool='))tools.request(line.slice(5))
       if(line.startsWith('paused=')){
@@ -199,6 +210,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         return input.id
       case 'send_letter':return send(input.name,input,{web:true}).id
       case 'receive_model':store.configure(input);return input.model
+      case 'interact':return store.interact(input.id,input.entry,job?.live)
       case 'input':
         if(!job||job.live.id!==input.id)throw Error('这次思维已不在运行')
         job.tools.input(input.token,input.text)

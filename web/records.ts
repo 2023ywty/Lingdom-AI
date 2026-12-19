@@ -9,6 +9,7 @@ import {groupMaterials} from '../server/materials.ts'
 import {comparison,describeMaterials,equality as change} from './compare'
 import {differences} from './patch'
 import type {Preview} from '../server/patch.ts'
+import {messages,choices} from './interactions'
 import {waitView} from './clock'
 import {icon} from './marks'
 
@@ -74,7 +75,7 @@ function approval(live:Live){
     meta('第 '+live.round+' 次思考 · '+p.call)+waitView(p.wait,p.token)+
     help('提前结束只唤回本次等待。后续推理仍可能使用订阅。')+'</div>'
   if(p.question)return '<div class="approval"><strong>等待答复 · '+esc(live.name)+'</strong>'+
-    meta('第 '+live.round+' 次思考 · '+p.call)+prose(p.question)+
+    meta('第 '+live.round+' 次思考 · '+p.call)+prose(p.question)+choices(p.options)+
     '<textarea id="toolInput" rows="3" aria-label="答复" placeholder="输入答复"></textarea>'+
     help('答复将保存并交给模型。跳过后模型可继续思考。'+new Date(p.expires).toLocaleTimeString('zh-CN',{hour12:false})+' 前未处理将停止行动。')+
     '<div class="row">'+btn('answer','提交答复','primary',undefined,p.token)+btn('skip','跳过','plain',undefined,p.token)+'</div></div>'
@@ -253,10 +254,11 @@ export function report(d:Detail,live?:Live){
     ${live?.searching?help('正在等待网络搜索回执'):''}
     ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}
     ${live?.pausing?help('已请求本轮后暂停。当前工具仍会执行，若模型直接给出最终回答则结束。'):''}
-    ${d.pause&&!d.projectMissing?help((d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的心思已保存，等待续发。'):''}
+    ${d.pause&&!d.projectMissing?help((d.pause.reason==='input'?'思考已结束，另有待答问题或待发送输入':d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的心思已保存，等待续发。'):''}
     ${r.steps?meta('首段最多 '+r.steps+' 次推理')+d.segments.map(s=>s.error?help('第 '+s.after+' 次后续发未启动 · '+s.error):meta('第 '+s.after+' 次后续发 · 本段最多 '+s.steps+' 次')+(s.text?fold('追加输入',pre(s.text)):'')).join(''):''}
     ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
     ${live?.pending?approval(live):live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
+    ${messages(d,!!d.pause||!!live&&!live.stopping&&!live.closed)}
     ${r.final?'<div class="answer">'+meta('最后一次思考')+answer(r.final)+'</div>':''}
     ${r.error?`<p class="error">${esc(r.error)}</p>`:''}
     ${metrics({'思考':r.rounds+' 次','总 Token':r.total==null?'—':n(r.total),'用时':seconds(r.elapsed),'输入':sum('input_tokens'),'输出':sum('output_tokens'),'其中推理':sum('reasoning_output_tokens')})}

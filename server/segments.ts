@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {existsSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 
-export type Pause={after:number,thought:string,reason:'budget'|'manual'}
+export type Pause={after:number,thought:string,reason:'budget'|'manual'|'input'}
 export type Segment=Pause & {steps:number,text:string,started:number,error?:string}
 
 export function budget(steps=10){
@@ -12,7 +12,7 @@ export function budget(steps=10){
 
 // No second editable heart. Bind continuation to the exact saved state and evidence.
 export function checkpoint(dir:string,base:string,p:Pause,settings:unknown){
-  if(!Number.isSafeInteger(p.after)||p.after<1||!['manual','budget'].includes(p.reason)||
+  if(!Number.isSafeInteger(p.after)||p.after<1||!['manual','budget','input'].includes(p.reason)||
     !/^(初念|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(p.thought))throw Error('暂停点无效')
   const round=String(p.after).padStart(2,'0')
   if(existsSync(join(dir,'请求-'+String(p.after+1).padStart(2,'0')+'.json')))throw Error('此暂停点已使用')

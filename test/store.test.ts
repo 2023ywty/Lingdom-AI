@@ -843,3 +843,57 @@ test('自动收信按需接入项目，文件按下一轮声明开放，延迟�
   assert.equal(s.onAttach?.view_image,'deferred')
   assert.equal(s.onAttach?.apply_patch,'initial')
 })
+
+test('异步输入按请求分界收取，未读通知不续发，拒绝迟到或重复答复',t=>{
+  const {store,input,name}=sample(t)
+  const id=store.prepare(input)
+  const live:Live={id,name,round:1,next:2,mode:'trial',text:'',stopping:false}
+  const post=(entry:Parameters<typeof store.interact>[1])=>store.interact(id,entry,live)
+  assert.throws(()=>post({kind:'question',question:'选项',options:[' ']}))
+  const token=post({kind:'question',question:'方向',options:['东','西']})
+  assert.throws(()=>post({kind:'input',token,text:' '}))
+  assert.throws(()=>post({kind:'input',token:'other',text:'西'}))
+  assert.deepEqual(store.takeInput(live,2,false),[])
+  const answer=post({kind:'input',token,text:'西'})
+  assert.throws(()=>post({kind:'input',token,text:null}))
+  live.round=2
+  assert.throws(()=>store.takeInput(live,2,false))
+  assert.equal(store.takeInput(live,2,true),true)
+  assert.deepEqual(store.takeInput(live,3,false),[{id:answer,text:JSON.stringify({question_id:token,text:'西'})}])
+  live.round=3
+  const note=post({kind:'notify',text:'完成'})
+  assert.equal(store.takeInput(live,3,true),false)
+  assert.throws(()=>post({kind:'input',text:'迟到'}))
+  store.finish(id,'done')
+  assert.equal(store.state().records[0].unread,1)
+  store.interact(id,{kind:'read',token:note})
+  assert.equal(store.state().records[0].unread,0)
+})
+
+test('自动收信的交互工具分别按需加载、关闭或逐次确认，不为其他工具授权',t=>{
+  const {store,act,name,evidence}=sample(t)
+  const configure={op:'receive_model' as const,...presets[0]}
+  assert.throws(()=>act({...configure,channels:{notify:'initial' as 'off'}}))
+  act({...configure,channels:{notify:'confirm',clock_wait:'off'}})
+  act(configure)
+  const letter=store.mail.send(name,{to:name,summary:'test',body:'fixture'},{web:true})
+  const {id}=store.receive(letter)
+  const live:Live={id,name,round:1,mode:'letter',text:'',stopping:false}
+  const request=join(evidence,'收信-'+id,'请求-01.json')
+  writeFileSync(request,JSON.stringify({tools:{visible:['clock_wait','notify','request_input']},input:[]}))
+  assert.throws(()=>store.authorize(live,'clock_wait'),/无权/)
+  assert.equal(store.authorize(live,'request_input').confirm,false)
+  assert.equal(store.authorize(live,'notify').confirm,true)
+  const ack:unknown[]=[]
+  const tools=execution(store,live,()=>'',()=>{throw Error('mail')},r=>ack.push(r),()=>{})
+  tools.request(JSON.stringify({call:'note',tool:'notify',args:{text:'通知'}}))
+  assert.ok(live.pending)
+  assert.equal(store.detail(id,id).inbox.length,0)
+  tools.decide(live.pending.token,false)
+  assert.equal(store.detail(id,id).inbox.length,0)
+  assert.match(JSON.stringify(ack),/未获允许/)
+  tools.request(JSON.stringify({call:'question',tool:'request_input',args:{question:'继续',async:true}}))
+  assert.equal(store.detail(id,id).summary.questions,1)
+  assert.equal(live.pending,undefined)
+  store.finish(id,'stopped')
+})

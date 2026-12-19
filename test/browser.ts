@@ -122,7 +122,8 @@ try{
   await page.getByText('系统上下文 · 收信寄信',{exact:true}).waitFor()
   await click('close')
   await click('configure')
-  assert.ok(await page.locator('#popup select option').count()>=3)
+  assert.ok(await page.locator('#popup select[name=preset] option').count()>=3)
+  for(const name of ['notify','request_input','clock_wait'])assert.equal(await page.locator('#popup select[name='+name+']').inputValue(),'deferred')
   await click('close')
   await click('compose')
   await page.locator('#popup select[name=to]').selectOption('甲')
@@ -157,7 +158,7 @@ try{
   await page.locator('[data-tool=send_letter]').selectOption('deferred')
   await click('clock')
   await page.locator('#notice').getByText(/服务器 UTC · .*Z/).waitFor()
-  assert.equal(await page.locator('[data-tool=clock_wait]').inputValue(),'off')
+  assert.equal(await page.locator('[data-tool=clock_wait]').inputValue(),'deferred')
   await click('timer')
   await page.locator('#popup input[name=ms]').fill('12000')
   await page.locator('#popup button[type=submit]').click()
@@ -288,7 +289,8 @@ try{
       const fits=await page.evaluate(()=>{
         const box=(id:string)=>document.getElementById(id)!.getBoundingClientRect()
         const panel=box('sheet'),lens=box('lens'),corner=box('corner')
-        return panel.top>=box('mast').bottom&&panel.bottom<=innerHeight&&panel.right<=innerWidth
+        return box('navigation').right<=box('account').left+1&&box('account').right<=innerWidth
+          &&panel.top>=box('mast').bottom&&panel.bottom<=innerHeight&&panel.right<=innerWidth
           &&corner.width>0&&corner.right<lens.left&&lens.right<panel.left&&box('welcome').right<=panel.left
           &&box('foot').bottom<=panel.bottom&&box('body').height>0
       })

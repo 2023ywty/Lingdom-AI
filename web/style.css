@@ -27,6 +27,8 @@ svg{flex-shrink:0;vertical-align:middle}
 .brand img{width:37px;height:auto;filter:drop-shadow(0 0 13px #6be1c94a)}
 .brand span{font:600 23px/1.4 var(--serif);letter-spacing:.3em;color:#ecfff9;text-shadow:0 2px 12px #0006}
 #navigation,#account,#corner,#lens,.row,.head,.line,.formbar{display:flex;align-items:center}
+.options{flex-wrap:wrap;gap:6px;margin:8px 0}
+.options button{max-width:100%;overflow-wrap:anywhere}
 #navigation{gap:4px;padding:4px;background:#0a182274;box-shadow:0 8px 24px #020c140f;border:1px solid var(--line);border-radius:25px;backdrop-filter:blur(16px)}
 #navigation button,#account button,.pale,.primary,.plain,.quiet,.danger,.round,.under{
   display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;min-height:38px;line-height:1.35;font-weight:450;border-radius:10px;font-size:14px;padding:8px 14px
@@ -39,6 +41,15 @@ svg{flex-shrink:0;vertical-align:middle}
 #account .status{flex:none;font-size:12px;color:#b3d6d6}
 #account .name{max-width:122px}
 #account .profile{min-width:0;border-color:var(--line);background:#0a182586;padding:5px 12px 5px 6px}
+@media(max-width:1250px){
+  #navigation button{min-width:70px;padding-inline:9px;white-space:nowrap}
+  #mast{grid-template-columns:minmax(120px,1fr) auto minmax(212px,1fr)}
+  #account{gap:5px}
+}
+@media(max-width:1030px){
+  #navigation button{min-width:56px;padding-inline:8px}
+  #navigation button svg{display:none}
+}
 .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{height:7px;width:7px;border-radius:50%;background:var(--muter);display:inline-block;flex:none}
 .dot.live{background:#95f6d8;box-shadow:0 0 10px #82efd180}
@@ -108,6 +119,10 @@ svg{flex-shrink:0;vertical-align:middle}
 .empty h3{font-size:15px!important;margin:0 0 7px!important}
 #sheet pre,#popup pre{white-space:pre-wrap;font:12px/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;padding:12px;margin:6px 0 8px;background:#06101791;border-radius:8px}
 #popup{padding:0;border-radius:22px;width:454px;max-height:90vh;color:var(--text);background:linear-gradient(140deg,#122731,#0a1720);border:1px solid #c2edf138;box-shadow:0 22px 112px #0009;overflow:hidden}
+#monitor .interaction{margin-top:10px;overflow-wrap:anywhere}
+.interaction .line{color:var(--mint);margin:0}
+.interaction .line small{color:var(--muted)}
+.interaction .stream{margin:4px 0}
 #monitor{font-variant-numeric:tabular-nums}
 #monitor .measure{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:16px 0 20px}
 #monitor .measure>div{padding:11px 14px;background:#10232c;display:grid;gap:4px}

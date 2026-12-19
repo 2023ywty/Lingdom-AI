@@ -173,6 +173,16 @@ impl Thinking {
         );
         self.current = ctx.snapshot();
     }
+    pub fn incoming(&mut self, id: &str, text: &str) {
+        let mut ctx = self.current.context().clone();
+        ctx.parts.insert(format!("inbox/{id}"), Part::text("工作台输入", "user", text));
+        self.current = ctx.snapshot();
+    }
+    pub fn retain_answer(&mut self, round: i32, reply: &Reply) {
+        let mut ctx = self.current.context().clone();
+        ctx.parts.insert(format!("answer/{round}"), Part::new(&reply.response_id, reply.items.clone()));
+        self.current = ctx.snapshot();
+    }
     pub fn current(&self) -> &Snapshot {
         &self.current
     }

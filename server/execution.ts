@@ -1,3 +1,4 @@
+import {validateQuestion,type Question} from './interactions.ts'
 import type {EnvironmentArgs} from './environment.ts'
 import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
@@ -12,7 +13,7 @@ import {clockWait,duration} from './clock.ts'
 import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'environment',args:EnvironmentArgs}|{tool:'http_request',args:HttpArgs}|{tool:'web_search',args:SearchArgs}|{tool:'terminal',args:TerminalArgs}|{tool:'view_image',args:ImageArgs}|{tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'environment',args:EnvironmentArgs}|{tool:'http_request',args:HttpArgs}|{tool:'web_search',args:SearchArgs}|{tool:'terminal',args:TerminalArgs}|{tool:'view_image',args:ImageArgs}|{tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:Question}|{tool:'notify',args:{text:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
@@ -49,7 +50,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
     function runTask<T>(handler:Handler<T>,expires:number,done:(value:T)=>void=answer){
       let settled=false
       const job=task(handler,question=>{
-        const p={call,tool,args,token:randomUUID(),expires,question}
+        const p={call,tool,args,token:randomUUID(),expires,question,options:tool==='request_input'?args.options:undefined}
         store.toolEvent(live,p,'waiting')
         live.pending=p
       })
@@ -129,6 +130,9 @@ export function execution(store:Store,live:Live,clock:()=>string,
           return result
         }finally{timer.cancel()}
       },expires)
+      if(tool==='notify')return answer({id:store.interact(live.id,{kind:'notify',text:args.text},live,call)})
+      if(tool==='request_input'&&args.async)return answer({question_id:store.interact(live.id,
+        {kind:'question',question:args.question,options:args.options},live,call)})
       if(tool==='request_input')return runTask(async({ask})=>({text:await ask(args.question)}),expires)
       const letter=send(live.name,args,{run:live.id,call})
       answer({sent:true,id:letter.id,to:letter.to,link:letter.link,due:letter.due})
@@ -156,8 +160,9 @@ export function execution(store:Store,live:Live,clock:()=>string,
     try{
       if(finish)throw Error('上一条工具请求仍在等待处理')
       if(!args||typeof args!=='object'||Array.isArray(args)||
-        (tool==='request_input'&&(Object.keys(args).length!==1||typeof args.question!=='string'||!args.question.trim()))||
+        (tool==='notify'&&(Object.keys(args).length!==1||typeof args.text!=='string'||!args.text.trim()))||
         (tool==='clock_now'&&Object.keys(args).length))throw Error('无效的工具参数')
+      if(tool==='request_input')validateQuestion(args)
       const grant=check(),{expires}=grant
       if(rejectExpired(grant))return
       if(tool==='clock_wait'){

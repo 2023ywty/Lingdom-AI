@@ -1,4 +1,5 @@
 import './style.css'
+import {inbox,interact} from './interactions'
 import {openHttp} from './http'
 import {openSearch} from './search'
 import {openPatch} from './patch'
@@ -31,12 +32,13 @@ function draft(){
   return current
 }
 function header(){
-  const nav=(op:Page|'terminal'|'web_search'|'http_request',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
+  const nav=(op:Page|'inbox'|'terminal'|'web_search'|'http_request',title:string,glyph:Icon)=>`<button title="${title}" aria-label="${title}" data-do="${op}"
     class="${(page==='detail'?'records':page)===op?'active':''}">${icon(glyph,17)}${title}</button>`
   const manual=state.manual.includes(p.name)
   const count=(title:string,n:number)=>n?title+' '+n:title
   el('navigation').innerHTML=nav('origin','原点','lotus')+(manual?'':nav('launch','初念','stars'))+
     nav('mail','信件','mail')+(manual?'':nav('records','记录','clock'))+
+    nav('inbox',count('交互',state.records.reduce((n,r)=>n+r.unread+r.questions,0)),'chat')+
     nav('web_search',count('搜索',state.searchCount),'search')+
     nav('http_request',count('通信',state.httpCount),'network')+
     nav('terminal',count('终端',state.terminalCount),'terminal')
@@ -160,8 +162,12 @@ async function inspect(id:string){
   const [s,record]=await Promise.all([sync(),detail(id)])
   const profile=await spirit(record.summary.name)
   if(rev!==revision)return
+  const pending=state.active?.pending?.token
+  const draft=pending&&pending===s.active?.pending?.token?el<HTMLTextAreaElement>('toolInput')?.value:undefined
   state=s;p=profile;d=record
   show('detail')
+  const field=el<HTMLTextAreaElement>('toolInput')
+  if(field&&draft!==undefined)field.value=draft
   if(state.active)schedulePoll()
 }
 function people(){
@@ -199,6 +205,15 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'inbox':return inbox(await sync())
+    case 'openInbox':popup.close();return inspect(id)
+    case 'choose':{
+      const field=el<HTMLTextAreaElement>('incoming')??el<HTMLTextAreaElement>('toolInput')
+      field.value=id;field.focus();return
+    }
+    case 'append':case 'post':case 'ask':case 'readNote':case 'respond':case 'omit':
+      if(d)return interact(op,id,d,inspect)
+      return
     case 'environment':{
       const target=id&&d?.summary.id===id?{id,after:d.pause?.after}:page==='launch'?{preview:launchScope()}:{}
       return (await import('./environment')).openEnvironment(target,()=>inspect(id))
@@ -310,7 +325,7 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      const toolAccess={environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
+      const toolAccess={notify:'off' as const,request_input:'off' as const,clock_wait:'off' as const,environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
       delete toolAccess.apply_patch;delete toolAccess.view_image
       if(!r.project){
         delete toolAccess.files;delete toolAccess.write_file
@@ -355,15 +370,15 @@ async function refresh(){
       const slot=el('manualTimer')
       if(slot)slot.innerHTML=timerView(s.timer)
     }
-    const mailChanged=s.letters[0]?.id!==state.letters[0]?.id||s.receiveModel.model!==state.receiveModel.model||s.receiveModel.effort!==state.receiveModel.effort
+    const mailChanged=JSON.stringify(s.receiveTools)!==JSON.stringify(state.receiveTools)||s.letters[0]?.id!==state.letters[0]?.id||s.receiveModel.model!==state.receiveModel.model||s.receiveModel.effort!==state.receiveModel.effort
     const systemChanged=s.systems.被唤醒!==state.systems.被唤醒
-    const phaseChanged=s.records.some((r,i)=>r.status!==state.records[i]?.status||r.rounds!==state.records[i]?.rounds)
+    const phaseChanged=s.records.some((r,i)=>r.messages!==state.records[i]?.messages||r.unread!==state.records[i]?.unread||r.status!==state.records[i]?.status||r.rounds!==state.records[i]?.rounds)
     const countsChanged=s.terminalCount!==state.terminalCount||s.searchCount!==state.searchCount||s.httpCount!==state.httpCount
     const changed=countsChanged||phaseChanged||systemChanged||mailChanged||!!s.active||!!state.active||s.records[0]?.id!==state.records[0]?.id||s.people.length!==state.people.length
     if(!online){online=true;header()}
     if(!changed)return
     const sameWait=s.active?.pending&&s.active.pending.token===state.active?.pending?.token
-    if(sameWait&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
+    if(sameWait&&!phaseChanged&&!countsChanged&&s.active?.pausing===state.active?.pausing&&!mailChanged&&!systemChanged)return
     const last=state.active?.id
     const record=page==='detail'&&d&&(d.summary.id===s.active?.id||d.summary.id===last||phaseChanged||mailChanged)?await detail(d.summary.id):null
     const profile=last!==s.active?.id||s.records[0]?.id!==state.records[0]?.id?await spirit(p.name):p
