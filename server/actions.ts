@@ -1,3 +1,4 @@
+import type {TerminalArgs} from './terminal.ts'
 import {attachments,viewImage,type ImageArgs,type Upload} from './images.ts'
 import {planPatch,commitPatch,type PatchArgs,type Preview} from './patch.ts'
 import {files,type FileArgs} from './files.ts'
@@ -17,7 +18,8 @@ export type PatchCommand={op:'apply_patch',directory:string,args:PatchArgs,versi
 export type ImageCommand={op:'view_image',directory:string,args:ImageArgs}
 type RunCommand={op:'run',system?:string}&Omit<Run,'system'>
 type ImageRun=RunCommand&{images:Upload[]}
-export type Command=ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type TerminalCommand={op:'terminal',directory?:string,args:TerminalArgs}
+export type Command=TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
@@ -127,6 +129,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:TerminalCommand,signal?:AbortSignal):ReturnType<Store['terminal']['execute']>
   function act(input:ImageCommand,signal?:AbortSignal):ReturnType<typeof viewImage>
   function act(input:ImageRun,signal?:AbortSignal):Promise<string>
   function act(input:PatchCommand,signal?:AbortSignal):Promise<Preview & {applied?:boolean}>
@@ -135,6 +138,8 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
   function act(input:Command,signal?:AbortSignal){
     // Direct workbench calls use the same project and file handlers as Core.
     switch(input.op){
+      case 'terminal':return store.terminal.execute(input.args,signal??lifetime.signal,
+        input.directory&&input.args?.op==='start'?project(input.directory):undefined)
       case 'view_image':return viewImage(project(input.directory),input.args,
         signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
       case 'apply_patch':return patch(input,signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal)
@@ -200,6 +205,6 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     store.timer.close()
     clearTimeout(timer)
     job?.stop()
-    await job?.done
+    await Promise.all([job?.done,store.terminal.close()])
   }}
 }

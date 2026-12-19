@@ -684,6 +684,41 @@ test('工作目录看图共用读取权限，拒绝越界与伪图，截图与�
   writeFileSync(join(folder,'图像.json'),'[]')
   assert.throws(()=>store.resume(id,1,1),/变动/)
 })
+test('终端拒绝时不启动，切换灵并结束上一行动后仍可与网页共用同一进程',async t=>{
+  const {store,name,evidence,input,act}=sample(t)
+  const other=store.create('后续',{})
+  const start={op:'start',command:'$s=[Console]::ReadLine(); Write-Output ("收到"+$s)',waitMs:0}
+  async function invoke(who:string,args:unknown,mode:'off'|'confirm'|'direct'){
+    const id=store.prepare({...input,name:who,origin:store.profile(who).origin,
+      toolAccess:mode==='off'?{terminal:'off'}:{},confirmTools:mode==='confirm'?['terminal']:[]})
+    const live:Live={id,name:who,round:1,mode:'trial',text:'',stopping:false}
+    writeFileSync(join(evidence,'初念-'+id,'请求-01.json'),JSON.stringify({tools:{visible:['terminal']},input:[]}))
+    const ack=Promise.withResolvers<any>()
+    const env=execution(store,live,()=>'',()=>{throw Error('unexpected mail')},ack.resolve,()=>{})
+    env.request(JSON.stringify({call:'terminal-test',tool:'terminal',args}))
+    if(mode==='confirm')env.decide(live.pending!.token,false)
+    const {result}=await ack.promise
+    env.close()
+    store.finish(id,'done')
+    return result
+  }
+  try{
+    assert.match((await invoke(name,start,'off')).error,/无权/)
+    assert.match((await invoke(name,start,'confirm')).error,/未获允许/)
+    assert.equal(store.terminal.running(),0)
+    const {id}=await invoke(name,start,'direct')
+    const list=await act({op:'terminal',args:{op:'list'}})
+    assert.ok('sessions' in list)
+    assert.equal(list.sessions[0].source?.name,name)
+    assert.equal(list.sessions[0].id,id)
+    const result=await invoke(other,{op:'write',id,text:'跨行动\n',waitMs:3500},'direct')
+    assert.equal(result.code,0,result.error)
+    assert.match(JSON.stringify(result.output),/收到跨行动/)
+    const page=await act({op:'terminal',args:{op:'read',id}})
+    assert.ok('output' in page)
+    assert.deepEqual(page.output,result.output)
+  }finally{await store.terminal.close()}
+})
 test('行动过期后不再投递或写入，先停止再返回唯一的失败回执',t=>{
   using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-expiry-'))
   const {store,input,evidence,name}=sample(t)
@@ -696,6 +731,7 @@ test('行动过期后不再投递或写入，先停止再返回唯一的失败�
     {tool:'write_file',args:{path:'x',text:'不应写入'}},
     {tool:'files',args:{op:'list'}},
     {tool:'view_image',args:{path:'x.png'}},
+    {tool:'terminal',args:{op:'list'}},
     {tool:'clock_now',args:{}},
     {tool:'clock_wait',args:{ms:1}},
   ]

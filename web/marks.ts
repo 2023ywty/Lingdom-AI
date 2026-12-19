@@ -1,4 +1,5 @@
 const shapes={
+ terminal:'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',
  add:'M12 5v14M5 12h14',
  minus:'M5 12h14',
  close:'M6 6l12 12M6 18L18 6',

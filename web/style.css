@@ -204,3 +204,13 @@ svg{flex-shrink:0;vertical-align:middle}
 .image-row img{width:80px;height:64px;object-fit:contain}
 .image-row select{margin:3px 0}
 #images[hidden],#imageDetail[hidden]{display:none}
+
+#popup:has(#console){width:min(1060px,96vw)}
+#console{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,690px);gap:24px}
+#console>div{min-width:0}
+#console .row,#console .line{gap:8px;margin-top:10px}
+#console button{white-space:nowrap}
+#console #screen{background:#061017;border-radius:10px;padding:12px;overflow:auto}
+#console #process{padding:6px 0;font-size:11px}
+#console #stdin{min-width:80px;flex:1}
+#console .help{margin-top:12px}

@@ -46,7 +46,7 @@ export function compose(s:State,name:string,done:()=>Promise<void>){
     '<label>收件灵<select name="to" required>'+opt('','选择收件灵',true)+s.people.map(x=>opt(x.name,x.name)).join('')+'</select></label>'+
     '<label>短讯<input name="summary" autocomplete="off" required placeholder="随正文链接送达的一行文字"></label>'+
     '<label>正文 · Markdown<textarea name="body" rows="9" required></textarea></label>'+
-    help(`以${name}的身份调用 send_letter。亲自收取的信直接送达。其余来信下一批使用订阅自动收信，当前设置为 ${label(s.receiveModel)}。`),
+    help(`以${name}的身份调用 send_letter。亲自收取的信直接送达。其余来信下一批使用订阅自动收信，当前设置为 ${label(s.receiveModel)}。自动收信可直接执行本机命令并操作所有灵域终端。`),
     '保存并寄出',async data=>{
       await act({op:'send_letter',name,to:String(data.get('to')),summary:String(data.get('summary')),body:String(data.get('body'))})
       notify(s.manual.includes(String(data.get('to')))?'已送达':'已寄出，等待下一批收信')

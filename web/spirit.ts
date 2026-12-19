@@ -78,6 +78,9 @@ export function launch(p:Profile,state:State,draft:Draft){
       ${help('填入目录即允许本次行动读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。补丁可新增、修改、移动或删除文件，共用下方写入设置。')}
       ${choice('files','读取、看图、搜索与监听','initial')+choice('write_file','写入与补丁','initial')}
     </div>
+    <div class="line"><strong>本机终端</strong>${btn('terminal','管理进程','under','terminal')}</div>
+    ${choice('terminal','命令与交互','initial')}
+    ${help('按当前 Windows 用户权限执行，可访问目录外文件、网络和其他终端，独立于文件工具开关。进程跨行动保留，关闭面板不会停止。')}
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
       choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
       choice('clock_now','服务器时间','deferred')+btn('clock','读取服务器时间','under')+

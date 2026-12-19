@@ -22,7 +22,7 @@ const sources=(dir:string)=>readdirSync(join(root,dir),{withFileTypes:true}).fil
 
 export function buildWeb(){
   const run=(command:string)=>execSync(command,{cwd:root,stdio:'inherit',windowsHide:true})
-  if(!existsSync(join(root,'node_modules/vite/package.json')))run('npm ci --no-audit --no-fund')
+  if(['vite','@xterm/xterm'].some(pkg=>!existsSync(join(root,'node_modules',pkg,'package.json'))))run('npm ci --no-audit --no-fund')
   run('npm run build')
   if(!webReady())throw Error('网页构建不完整')
 }

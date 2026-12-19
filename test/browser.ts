@@ -13,6 +13,7 @@ const live=process.argv.includes('--live')
 mkdirSync(runtime,{recursive:true})
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const dir=mkdtempSync(join(runtime,'browser-'))
+let shutdown:(()=>Promise<void>)|undefined
 try{
   const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'})
   assert.equal((await page.request.get(url+'api/state')).status(),401)
@@ -56,6 +57,7 @@ try{
   // Use deterministic, disposable records for the remaining UI checks.
   const store=storage(dir,root)
   const control=actions(store,dir,()=>{throw Error('fixture cannot start a worker')})
+  shutdown=control.close
   for(const name of ['甲','乙'])store.create(name,{wish:'页面测试'})
   mkdirSync(join(dir,'往来'),{recursive:true})
   writeFileSync(join(dir,'往来/亲自收发.json'),JSON.stringify(['乙']))
@@ -162,6 +164,23 @@ try{
   await page.locator('#popup button[type=submit]').click()
   await page.locator('#manualTimer').getByText(/上次计时到时/).waitFor()
   await snap('launch')
+  assert.equal(await page.locator('[data-tool=terminal]').inputValue(),'initial')
+  await click('terminal','#navigation')
+  await page.locator('#cmd').fill('Write-Output "READY"; $line=[Console]::ReadLine(); Write-Output ("DONE-"+$line); exit 6')
+  await page.locator('#tty').selectOption('tty')
+  await page.locator('#spawn').click()
+  await page.locator('#screen .xterm-rows').getByText(/READY/).first().waitFor()
+  await snap('terminal')
+  await click('close','#popup')
+  await page.reload()
+  await click('terminal','#navigation')
+  await page.locator('#screen .xterm-screen').click()
+  await page.keyboard.type('keyboard')
+  await page.keyboard.press('Enter')
+  await page.locator('#streamState').getByText(/退出码 6/).waitFor()
+  await page.locator('#screen .xterm-rows').getByText(/DONE-keyboard/).first().waitFor()
+  await click('close','#popup')
+  await click('launch','#navigation')
   using project=mkdtempDisposableSync(join(tmpdir(),'ly-browser-project-'))
   await page.locator('#directory').fill(project.path)
   for(const name of ['files','write_file'])assert.equal(await page.locator('[data-tool='+name+']').inputValue(),'initial')
@@ -240,5 +259,5 @@ try{
   await page.getByText('原点包含同名章节，以下显示完整原文。').waitFor()
   assert.match(await page.locator('#body pre').innerText(),/引用\n## 唤醒祈愿\n保留 \$&\n\n## 唤醒祈愿\n\n实际祈愿/)
   assert.deepEqual(errors,[])
-  console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
-}finally{await browser.close();rmSync(dir,{recursive:true,force:true})}
+  console.log('Edge: paired, reload, origin, edit form, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
+}finally{await browser.close();await shutdown?.();rmSync(dir,{recursive:true,force:true})}

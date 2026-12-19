@@ -82,6 +82,7 @@ try{
   await click('close')
   assert.equal(first.summary.name,'乙')
   assert.equal(first.requests.length,3)
+  assert.ok(first.requests.every(r=>r.tools?.visible.includes('terminal')))
   assert.equal(first.events.length,3)
   for(const [i,events] of first.events.entries()){
     const names=events.map(row=>(row as {event:string[]}).event[0])
@@ -126,7 +127,7 @@ try{
   await page.locator('#monitor .round-item').nth(2).waitFor()
   await page.locator('#monitor .call').filter({hasText:'寄信 · 甲'}).first().waitFor()
   const round=page.locator('#monitor .round-item').nth(1)
-  await round.getByText('工具 · 声明 2 项 · 进入处理 1 次',{exact:true}).click()
+  await round.getByText('工具 · 声明 '+first.requests[1].tools!.visible.length+' 项 · 进入处理 1 次',{exact:true}).click()
   await round.getByText('send_letter · 成功',{exact:true}).waitFor()
   await round.getByText('调用编号 · post',{exact:true}).waitFor()
   await round.getByText(/^推理时间线/).click()
@@ -232,8 +233,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal'],visible:['select_context','send_letter','terminal'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -251,7 +252,7 @@ try{
   assert.deepEqual(store.mail.list().filter(l=>'run' in l.source&&l.source.run===batchId).map(l=>l.id),[results[3].id])
   console.log('同一响应 6 个调用，5 个进入处理，1 个未执行，按编号返回 6 份结果。批内 4 步有 3 步成功。成功投递 1 次。')
   const found=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
-    toolAccess:{send_letter:'deferred',clock_now:'off'}})
+    toolAccess:{send_letter:'deferred',clock_now:'off',terminal:'off'}})
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const discovered=store.detail(found)
   assert.equal(discovered.summary.status,'done',discovered.summary.error)

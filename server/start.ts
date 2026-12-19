@@ -45,6 +45,7 @@ async function start(){
       return console.log('已核对网页、Core 身份与运行记录',url)
     }
     if(info.value.active)throw Error('有思维运行中，请在网页停止或等它结束')
+    if(mode==='--restart'&&info.value.terminalCount)throw Error('仍有终端在运行，请先在网页停止后再重启')
     unlinkSync(access)
     let stopped=false
     for(let i=0;i<50;i++){

@@ -1,6 +1,6 @@
 import type {Envelope} from '../server/letters.ts'
 import type {Preview} from '../server/patch.ts'
-import type {Command,FileCommand,PatchCommand,ImageCommand} from '../server/actions.ts'
+import type {Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
 
 const storageKey='lingyu.core.access'
@@ -28,7 +28,8 @@ export const sync=()=>request<State>('state')
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,FileCommand|PatchCommand|ImageCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,FileCommand|PatchCommand|ImageCommand|TerminalCommand>)=>request<string>('action',action)
+export const terminalAction=(action:TerminalCommand,signal?:AbortSignal)=>request<Awaited<ReturnType<Store['terminal']['execute']>>>('action',action,access,signal)
 export const imageAction=(action:ImageCommand,signal:AbortSignal)=>request<import('../server/images.ts').ImageData>('action',action,access,signal)
 export const patchAction=(action:PatchCommand,signal:AbortSignal)=>request<Preview & {applied?:boolean}>('action',action,access,signal)
 export const fileAction=(action:FileCommand,signal:AbortSignal)=>request<Awaited<ReturnType<typeof import('../server/files.ts').files>>|ReturnType<typeof import('../server/project.ts').writeText>>('action',action,access,signal)
