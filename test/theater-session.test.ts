@@ -80,6 +80,7 @@ test('异目录恢复后，待投递的公开信只读副本，并为本次投�
     for(const notice of state.notices){
       const event=JSON.parse(JSON.parse(notice.text).原事件)
       assert.equal(event.地址,join(moved,'往来','信件',letter.id,'正文.md'))
+      assert.equal(letter.deliveryLink,event.地址)
     }
     assert.equal(readFileSync(letter.link,'utf8'),'备份后原库的变更')
   }finally{await stage.close()}

@@ -43,8 +43,9 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       shared:!!services,
       tick:()=>s.tick,
       readLetter(path){
+        if(typeof path!=='string'||!path)return
         const letter=s.letters.find(l=>l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id)
-          &&(l.link===path||letterPath(dir,l.id)===path))
+          &&(l.link===path||l.deliveryLink===path||letterPath(dir,l.id)===path))
         if(letter)return letterBody(dir,letter.id)
       },
       acceptTarget:thought=>targets(c).includes(thought),
@@ -213,12 +214,14 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     event('tick','第 '+s.tick+' 时点')
     s.cursor=s.events.length
     for(const {l,text} of deliveries){
-      const publicLetter=l.to==='公开'
+      const publicLetter=l.to==='公开',link=letterPath(dir,l.id)
+      // The recipient may still hold this address after another relocation.
+      if(link!==l.link)l.deliveryLink=link
       event('letter',text,publicLetter,s.cast.find(c=>c.address===l.from)?.id)
       for(const {actor,thought} of l.recipients){
         const key=actor+'/'+thought
         const group=groups.get(key)??{actor,thought,attempt:0,kind:'mail' as const,text:''}
-        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:letterPath(dir,l.id)})+'\n'
+        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:link})+'\n'
         groups.set(key,group)
       }
     }

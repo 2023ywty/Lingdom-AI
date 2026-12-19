@@ -30,7 +30,15 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
   const deliver=(to:string,body:string)=>post(dir,s,a,{to,summary:'短讯',body},{web:true},Date.now(),stores)
   const real=deliver(b.address,'已交付'),other=deliver(a.address,'另一收件人')
   const archived=deliver(b.address,'副本正文')
-  s.opened=true;s.phase='paused';s.tick=1
+  const intermediate=join(base.root,'投递时',id)
+  cpSync(dir,intermediate,{recursive:true})
+  s.opened=true;s.phase='paused'
+  const delivery=session(intermediate,s,root,'',()=>{throw Error('不得调用')})
+  try{
+    delivery.command({op:'theater',do:'step',id})
+    assert.equal(s.tick,1)
+    s.notices=[] // No prior action in this fixture. Test document reads separately.
+  }finally{await delivery.close()}
   const future=deliver(b.address,'未交付')
   future.due=3
   const temporary=uuid(),store=stores.get(b.id)!
@@ -40,6 +48,8 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
   const moved=join(base.root,'恢复检查',id)
   cpSync(dir,moved,{recursive:true})
   writeFileSync(archived.link,'原库后来改过')
+  const received=join(intermediate,'往来','信件',archived.id,'正文.md')
+  writeFileSync(received,'中间副本后来改过')
   const local=join(moved,'往来','信件',archived.id,'正文.md')
   const input=[
     {op:'heart'},
@@ -49,10 +59,12 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
     {op:'remind',target:'启蒙',text:'下刻'},
     {op:'status'},
     {op:'document',path:archived.link},
-    {op:'document',path:local}
+    {op:'document',path:local},
+    {op:'document',path:received}
   ]
   const log=join(base.root,'回传.json')
-  const scene=session(moved,s,root,'',(_,args,home)=>{
+  const restoredState=structuredClone(s)
+  const scene=session(moved,restoredState,root,'',(_,args,home)=>{
     const folder=join(home!,'行动','唤醒-'+args[1])
     writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[],tools:{visible:['select_context','environment']}}))
     writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
@@ -75,15 +87,17 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
   try{
     scene.command({op:'theater',do:'step',id})
     for(let i=0;i<300&&scene.busy();i++)await wait(20)
-    assert.equal(s.runs.length,2,s.reason??JSON.stringify(s.events))
-    assert.equal(s.runs.at(-1)!.status,'done',s.runs.at(-1)!.error??s.reason??'未完成场内行动')
-    const [heart,read,foreign,early,write,rejected,accepted,env,oldLink,newLink]=JSON.parse(readFileSync(log,'utf8'))
+    assert.equal(restoredState.runs.length,2,restoredState.reason??JSON.stringify(restoredState.events))
+    const run=restoredState.runs.at(-1)!
+    assert.equal(run.status,'done',run.error??restoredState.reason??'未完成场内行动')
+    const [heart,read,foreign,early,write,rejected,accepted,env,oldLink,newLink,receivedLink]=JSON.parse(readFileSync(log,'utf8'))
     assert.deepEqual(heart.thoughts,['启蒙'])
     assert.equal(heart.tick,2)
     assert.ok(!('period' in heart)&&!('next' in heart))
     assert.equal(read.text,'已交付')
     assert.equal(oldLink.text,'副本正文')
     assert.equal(newLink.text,'副本正文')
+    assert.equal(receivedLink.text,'副本正文')
     for(const result of [foreign,early,write,rejected])assert.ok(result.error)
     assert.equal(readFileSync(join(moved,'往来','信件',real.id,'正文.md'),'utf8'),'已交付')
     const restored=storage(branchRoot(moved,b.id),root,undefined,true,base)
