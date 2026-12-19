@@ -65,7 +65,7 @@ fn spirit(name: &str) -> Result<PathBuf> {
     {
         return Err("invalid spirit");
     }
-    Ok(Path::new(ROOT).join("灵").join(name).join("思维/初念"))
+    Ok(Path::new(ROOT).join("灵").join(name).join("思维/启蒙"))
 }
 
 fn save(path: &Path, value: &Value) -> Result<()> {
@@ -103,7 +103,7 @@ impl Initial {
             let path = if wake.is_dir() { wake } else if receive.is_dir() {
                 receive
             } else {
-                base.join(format!("初念-{key}"))
+                base.join(format!("启蒙-{key}"))
             };
             let spec: Value = serde_json::from_slice(
                 &fs::read(path.join("行动.json")).map_err(|_| "missing action")?,
@@ -129,11 +129,11 @@ impl Initial {
                     letter = Some(read_letter(key, name, spec["letterInSystem"] == true)?);
                     initial.with_file_name(key)
                 }
-                Some("trial") => path.join("思维/初念"),
+                Some("trial") => path.join("思维/启蒙"),
                 Some("wake") => {
                     planned = true;
                     let title = spec["thought"].as_str().ok_or("missing thought")?;
-                    if !matches!(title, "初念" | "梳理印象") && ThreadId::from_string(title).is_err() {
+                    if !matches!(title, "启蒙" | "梳理印象") && ThreadId::from_string(title).is_err() {
                         return Err("invalid wake target");
                     }
                     spirit(spec["name"].as_str().ok_or("missing spirit")?)?.with_file_name(title)
@@ -158,7 +158,7 @@ impl Initial {
                     || previous.len() != 36 || !previous.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                     return Err("invalid retry source");
                 }
-                let source = base.join(format!("初念-{previous}/请求-{round:02}.json"));
+                let source = base.join(format!("启蒙-{previous}/请求-{round:02}.json"));
                 let prior: Value = serde_json::from_slice(&fs::read(source)
                     .map_err(|_| "missing retry request")?).map_err(|_| "invalid retry request")?;
                 // Older requests only expose the originating thread in the wire trace.
@@ -177,28 +177,29 @@ impl Initial {
             }
             (path, dir, prompt)
         } else {
-            let path = base.join(format!("初念-{id}"));
+            let path = base.join(format!("启蒙-{id}"));
             let real = if args.len() > 1 {
                 spirit(&args[1])?
             } else {
-                Path::new("../灵域·AI/灵/默认/思维/初念").to_path_buf()
+                Path::new("../灵域·AI/灵/默认/思维/启蒙").to_path_buf()
             };
             let dir = if args.len() == 2 {
                 real.clone()
             } else {
-                path.join("思维/初念")
+                path.join("思维/启蒙")
             };
             let prompt = args.get(2).cloned().unwrap_or_default();
             fs::create_dir_all(&path).map_err(|_| "create evidence")?;
             if dir != real {
-                fs::create_dir_all(&dir).map_err(|_| "create trial")?;
+                lingyu_step::mind::initialize(&dir).map_err(|_| "create trial")?;
+                fs::copy(real.join("../../自我.md"), path.join("自我.md")).map_err(|_| "copy self")?;
             }
             fs::copy(real.join("../../原点.md"), path.join("原点.md"))
                 .map_err(|_| "copy origin")?;
             fs::write(path.join("系统提示词.txt"), &prompt).map_err(|_| "save system")?;
             (path, dir, prompt)
         };
-        if !dir.is_dir() || (!planned || segment.after > 0) && dir.join("心思.json").exists() != (segment.after > 0 || baseline.is_some() && !variant) {
+        if !dir.is_dir() || (!planned || segment.after > 0) && lingyu_step::mind::initialized(&dir).map_err(|_| "read mind")? != (segment.after > 0 || baseline.is_some() && !variant) {
             return Err("not a fresh thought");
         }
         Ok(Self {
@@ -255,7 +256,7 @@ impl Initial {
         for n in segment.after + 1..=segment.after + segment.steps {
             if stop.exists() { return Err("stopped before request"); }
             let mut tick = None;
-            if self.weave && (self.baseline.is_none() || n > 1) {
+            if self.weave && (self.baseline.is_none() || self.variant || n > 1) {
                 let frame = exchange("heart", json!({"round":n,"thought":mind.path().file_name().unwrap().to_string_lossy()}))
                     .map_err(|_| "heart boundary failed")?;
                 if let Some(error) = frame["error"].as_str() {
@@ -268,6 +269,16 @@ impl Initial {
                     mind.weave(&frame).map_err(|_| "invalid heart materials")?;
                 }
             }
+            if !self.weave {
+                let root = mind.path().join("../..");
+                let mut rows = Vec::new();
+                for (slot, path) in [("a00", "原点.md"), ("a01", "自我.md")] {
+                    if n > 1 && slot == "a00" { continue; }
+                    let text = fs::read_to_string(root.join(path)).map_err(|_| "missing required material")?;
+                    rows.push(json!({"slot":slot,"path":path,"text":text}));
+                }
+                mind.weave(&json!({"rows":rows})).map_err(|_| "invalid heart materials")?;
+            }
             if segment.interactive && n > 1 {
                 let inbox = boundary(n, false)?;
                 for entry in inbox.as_array().ok_or("invalid queued input")? {
@@ -279,6 +290,9 @@ impl Initial {
                 mind.append_input(n, &segment.text);
             }
             let action = Action::new(&mind, &self.prompt);
+            if !action.input().context().parts.iter().any(|(k,p)| k.starts_with("心中/a01/") && p.source == "自我.md") {
+                return Err("missing required self");
+            }
             let preview = action.input().step(info, effort.clone());
             let input =
                 json!({"base":preview.prompt.base_instructions.text,"input":preview.prompt.input});

@@ -30,7 +30,7 @@ export function buildWeb(){
 
 export function build(){
   if(!webReady()||stale(join(root,'dist/index.html'),[...sources('web'),...sources('web/debug'),...sources('web/structure'),join(root,'server/materials.ts'),join(root,'package-lock.json'),join(root,'package.json')]))buildWeb()
-  if(stale(join(core,binary),[...sources('engine').filter(s=>s.endsWith('.rs')),join(core,'subscription.rs'),join(core,'build-subscription.ps1'),join(root,'.agents/skills/select-context/SKILL.md')]))
+  if(stale(join(core,binary),[...sources('engine').filter(s=>s.endsWith('.rs')||s.endsWith('.json')),join(core,'subscription.rs'),join(core,'build-subscription.ps1'),join(root,'.agents/skills/select-context/SKILL.md')]))
   {
     const bundled=join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')
     execFileSync(existsSync(bundled)?bundled:'pwsh.exe',['-NoProfile','-File',join(core,'build-subscription.ps1'),'-ContextSkill'],{cwd:core,stdio:'inherit',windowsHide:true})

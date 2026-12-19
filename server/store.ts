@@ -1,3 +1,4 @@
+import {defaults as spiritDefaults,initializeMind} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
 import {actionTrail,finishedAction,readActionFile} from './trail.ts'
 import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput} from './heart.ts'
@@ -114,6 +115,13 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     return name==='默认'?source:join(spirits,name)
   }
   const origin=(name:string)=>read(join(spirit(name),'原点.md'))
+  const applyDefaults=spiritDefaults(source,put)
+  initializeMind(source,'启蒙')
+  function enforce(){
+    for(const base of [source,...names().map(name=>join(spirits,name))]){
+      try{applyDefaults(base,{tick:true})}catch(e){console.error('初始文件校正失败',base,e)}
+    }
+  }
   const mail=letters(root,names)
   const timer=workbenchClock(),terminal=terminals(root)
   const http=communications(root)
@@ -156,7 +164,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const path=(id:string)=>{
     if(typeof id!=='string'||!uuid.test(id))throw Error('记录编号无效')
     const wake=join(evidence,'唤醒-'+id)
-    const dir=existsSync(wake)?wake:existsSync(receiptDir(id))?receiptDir(id):join(evidence,'初念-'+id)
+    const dir=existsSync(wake)?wake:existsSync(receiptDir(id))?receiptDir(id):join(evidence,'启蒙-'+id)
     if(!lstatSync(dir).isDirectory())throw Error('找不到记录')
     return dir
   }
@@ -178,12 +186,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return readActionFile(dir,keys[2])
   }
-  const ids=()=>folders(evidence).filter(s=>/^(初念|收信|唤醒)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
+  const ids=()=>folders(evidence).filter(s=>/^(启蒙|收信|唤醒)-/.test(s)&&uuid.test(s.slice(3))).map(s=>s.slice(3)).sort().reverse()
   function minds(base:string,requested?:Set<string>){
     const dir=join(base,'思维')
     if(!existsSync(dir))return []
-    return folders(dir).filter(f=>(!requested||requested.has(f))&&(f==='初念'||f===reviewer||uuid.test(f))).map(title=>{
-      const file=join(dir,title,'心思.json'), outputs=join(dir,title,'思考')
+    return folders(dir).filter(f=>(!requested||requested.has(f))&&(f==='启蒙'||f===reviewer||uuid.test(f))).map(title=>{
+      const file=join(dir,title,'脑海.json'), outputs=join(dir,title,'思考')
       return {title,heart:existsSync(file)?json<Heart>(file):null,
         thoughts:existsSync(outputs)?files(outputs).filter(f=>f.endsWith('.json')).map(f=>json<Pick<Receipt,'response_id'|'items'>>(join(outputs,f))):[]}
     })
@@ -194,7 +202,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const part=(name:string,path:string)=>readPart(spirit(name),path)
   function profile(name:string){
     const dir=spirit(name),text=origin(name)
-    return {name,origin:text,birth:birth(text),images:read(join(dir,'意象/初始意象.md')),minds:minds(dir)}
+    return {name,origin:text,self:read(join(dir,'自我.md')),birth:birth(text),images:read(join(dir,'意象/初始意象.md')),minds:minds(dir)}
   }
   function create(name:string,fields:Record<string,string>){
     if(!validName(name))throw Error('名字可用文字、数字、空格、·、_、-，最长 64 字，不能用保留名')
@@ -204,6 +212,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const stage=join(spirits,'.new-'+randomUUID())
     try {
       cpSync(source,stage,{recursive:true,filter:s=>!lstatSync(s).isSymbolicLink()&&!s.endsWith('.json')&&!s.endsWith('.gitkeep')})
+      applyDefaults(stage)
+      initializeMind(stage,'启蒙')
       writeFileSync(join(stage,'原点.md'),text)
       publishDirectory(stage,join(spirits,name))
     }finally{rmSync(stage,{recursive:true,force:true})}
@@ -227,7 +237,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(!['trial','first'].includes(mode)||typeof system!=='string')throw Error('请检查运行方式和系统上下文')
     const text=origin(name)
     if(text!==input.origin)throw Error('原点已变动，请刷新后确认')
-    if(mode==='first'&&(name==='默认'||existsSync(join(spirit(name),'思维/初念/心思.json'))))throw Error('已有初念或当前为模板，请选独立试跑')
+    if(mode==='first'&&(name==='默认'||json<Heart|null>(join(spirit(name),'思维/启蒙/脑海.json'))!==null))throw Error('已有启蒙或当前为模板，请选独立试跑')
     const timeout=input.timeout??90
     if(!Number.isInteger(timeout)||timeout<1||timeout>90)throw Error('单次推理超时须为 1 到 90 秒的整数')
     const workspace=input.directory===undefined||input.directory===''?undefined:project(input.directory)
@@ -246,21 +256,24 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const options=receiveTools(),access=accessFor(letter.to)
     for(const key of channels)if(options[key]==='off')access[key]='off'
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline,90,undefined,access,channels.filter(key=>options[key]==='confirm'))
-    if(space(letter.to,'初念').enrolled)space(letter.to,id).configure(true)
+    if(space(letter.to,'启蒙').enrolled)space(letter.to,id).configure(true)
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
   function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}){
-    const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'初念-')+id)
+    const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
-      mkdirSync(join(spirit(name),'思维',id,'思考'),{recursive:true})
+      initializeMind(spirit(name),id)
     }
     mkdirSync(dir,{recursive:mode==='letter'})
-    if(mode==='trial')mkdirSync(join(dir,'思维/初念/思考'),{recursive:true})
+    if(mode==='trial'){
+      initializeMind(dir,'启蒙')
+      applyDefaults(dir,{personal:path=>part(name,path)})
+    }
     writeFileSync(join(dir,'原点.md'),text)
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
-    if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
+    if(baseline?.heart)put(join(dir,'思维/启蒙/脑海.json'),baseline.heart)
     const spec:Spec={weave:true,...wake,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
     put(join(dir,'行动.json'),JSON.stringify(spec))
@@ -370,7 +383,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     let name=spec?.name||birth(text??'').name||'默认'
     if(!spec&&!text&&receipts.length)name=names().find(s=>minds(spirit(s)).some(m=>m.thoughts.some(r=>r.response_id===receipts[0].response_id)))||'未关联'
     const mode:Mode=spec?.mode??(existsSync(join(dir,'思维'))?'trial':'first')
-    const initial=spec?.thought??(mode==='letter'?id:'初念')
+    const initial=spec?.thought??(mode==='letter'?id:'启蒙')
     const requested=new Set([initial,...requests.map(r=>r.thought)])
     if(spec?.pause)requested.add(spec.pause.thought)
     const history=!includeEvents&&hasSystem?[]:mode!=='trial'&&names().includes(name)?minds(spirit(name),requested):minds(dir)
@@ -431,7 +444,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       &&(name==='默认'||names().includes(name))&&text===origin(name)
       &&isDeepStrictEqual(spec.people,name==='默认'?[]:names())
     const images=includeEvents&&list.includes('图像.json')?json<Attachment[]>(join(dir,'图像.json')):[]
-    const opening=['tool','origin-link',...images.flatMap((x,i)=>x.send?['图像/'+(i+1)]:[])]
+    const opening=['tool','心中/a00/0/原点.md','心中/a01/1/自我.md',...images.flatMap((x,i)=>x.send?['图像/'+(i+1)]:[])]
     let openingAvailable=spec?.environment?.opening?true:!projectMissing
     if(includeEvents&&spec?.environment?.opening?.project){
       try{verifyProject(spec.environment.opening.project)}catch{openingAvailable=false}
@@ -494,9 +507,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function retry(id:string){
     const {summary:r,images,origin,retryable,retrySteps,requests,measurements}=detail(id)
-    if(!retryable||origin==null||r.system==null||!r.model||!r.effort)throw Error('无法恢复，请核对原点、名单、末次请求、心思与回执')
+    if(!retryable||origin==null||r.system==null||!r.model||!r.effort)throw Error('无法恢复，请核对原点、名单、末次请求、脑海与回执')
     const {model,effort,name,timeout,system}=r
-    const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
+    const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'脑海.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
     return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:{notify:'off' as const,request_input:'off' as const,clock_wait:'off' as const,environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}},retry,images)}
@@ -593,12 +606,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(typeof on!=='boolean'||manual().includes(name))throw Error('此灵不能加入实验')
     if(title===reviewer){
       if(name==='默认'||on&&birth(origin(name)).domain!=='格林童话')throw Error('梳理印象当前接入格林童话域')
-      const dir=join(spirit(name),'思维')
-      if(!lstatSync(dir).isDirectory())throw Error('思维目录无效')
-      const review=join(dir,reviewer)
-      if(!existsSync(review))mkdirSync(review)
-      if(!lstatSync(review).isDirectory())throw Error('梳理印象目录无效')
-      mkdirSync(join(review,'思考'),{recursive:true})
+      initializeMind(spirit(name),reviewer)
     }
     space(name,title).configure(on)
     return title
@@ -606,10 +614,16 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   // Enrol once, never scan historical actions or override an explicit opt-out.
   function enrollReview(name:string,text:string){
     if(birth(text).domain!=='格林童话'||manual().includes(name))return
-    if(!existsSync(join(spirits,name,'思维',reviewer,'心中.json')))configureHeart(name,reviewer,true)
+    if(!existsSync(join(spirits,name,'思维',reviewer,'心中.json'))||space(name,reviewer).enrolled===undefined)configureHeart(name,reviewer,true)
   }
   for(const name of names()){
-    try{enrollReview(name,origin(name))}
+    try{
+      const base=spirit(name)
+      applyDefaults(base)
+      initializeMind(base,'启蒙')
+      for(const title of folders(join(base,'思维')))if(title===reviewer||uuid.test(title))initializeMind(base,title)
+      enrollReview(name,origin(name))
+    }
     catch(e){console.error('梳理印象接入失败',name,e)}
   }
   function* participants(){
@@ -637,13 +651,13 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function scope(live:Live){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name)throw Error('行动已结束')
-    const title=live.thought??spec.pause?.thought??spec.thought??(live.mode==='letter'?live.id:'初念')
+    const title=live.thought??spec.pause?.thought??spec.thought??(live.mode==='letter'?live.id:'启蒙')
     const heart=live.mode==='trial'?heartSpace(dir,title,put):space(live.name,title)
     return {spec,heart,dir,title}
   }
   function savedDeliveries(live:Live){
     const base=live.mode==='trial'?path(live.id):spirit(live.name)
-    const saved=json<Heart>(join(base,'思维',live.thought!,'心思.json'))
+    const saved=json<Heart>(join(base,'思维',live.thought!,'脑海.json'))
     return saved.parts.flatMap(part=>{
       if(!part.key.startsWith('心中/')||!/^新事件\/\d+$/.test(part.source))return []
       const value:Delivery=JSON.parse(part.items[0]?.content?.[0]?.text??'')
@@ -668,7 +682,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

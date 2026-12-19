@@ -65,7 +65,7 @@ function show(view:Page){
     bindResources(state,p.name)
   }
   if(view==='experiment'){
-    panel('实验对比',p.name+' · 初念和试跑',experiment(state,p.name))
+    panel('实验对比',p.name+' · 启蒙和试跑',experiment(state,p.name))
     bindExperiment(state,p.name,restore)
   }
   if(view==='system'){
@@ -83,7 +83,7 @@ function show(view:Page){
   if(view==='origin'){
     panel('原点',p.name,origin(p),
       (p.name==='默认'?btn('create','新建灵','plain','add'):btn('edit','编辑原点','plain','settings'))+
-      (state.manual.includes(p.name)?btn('mail','进入信件','primary','mail'):btn('launch','进入初念','primary','open')))
+      (state.manual.includes(p.name)?btn('mail','进入信件','primary','mail'):btn('launch','进入启蒙','primary','open')))
   }
   if(view==='mail'){
     panel('信件',p.name+' · 往来',mailbox(state,p.name),
@@ -92,13 +92,13 @@ function show(view:Page){
   if(view==='records'){
     const rows=state.records.filter(r=>r.name===p.name)
     panel('思维记录',p.name+' · '+rows.length+' 次行动',
-      rows.length?filtersView:blank('clock','暂无记录','从初念开始一次试跑。'),
-      btn('people','切换灵','plain','person')+btn('launch','进入初念','primary','stars'))
+      rows.length?filtersView:blank('clock','暂无记录','从启蒙开始一次试跑。'),
+      btn('people','切换灵','plain','person')+btn('launch','进入启蒙','primary','stars'))
     if(rows.length)bindRecords(rows,p.name)
   }
   if(view==='launch'){
     const a=draft()
-    panel('初念',p.name+' · '+(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写')),launch(p,state,a),
+    panel('启蒙',p.name+' · '+(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写')),launch(p,state,a),
       state.running.some(l=>l.mode==='trial')?btn('live','查看正在运行的思维','primary full','pulse'):
       '<div class="hint"><strong id="runSummary"></strong><br>使用本机订阅，文件改动和寄信真实生效</div>'+btn('run','','primary','play'))
     bindLaunch(a,state,p.name)
@@ -110,7 +110,7 @@ function show(view:Page){
     const prev=records[index+1],next=records[index-1]
     const received=d.summary.mode==='letter'
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
-    panel(received?'收信':d.summary.mode==='wake'?(d.summary.thought==='梳理印象'?'梳理印象':'刻度唤醒'):d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'初念',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
+    panel(received?'收信':d.summary.mode==='wake'?(d.summary.thought==='梳理印象'?'梳理印象':'刻度唤醒'):d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'启蒙',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
       report(d,live,btn('trail','行动脉络','under','link',id)+(live&&!live.stopping&&!live.pausing?btn('pause','本轮后暂停','pale',undefined,id):'')+
       (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
@@ -190,7 +190,7 @@ async function doAction(op:string,id:string){
     case 'filesHome':
       ++revision;show('launch')
       if(draft().directory)return openFiles(draft().directory!)
-      el('directory').focus();notify('先在初念填写工作目录');return
+      el('directory').focus();notify('先在启蒙填写工作目录');return
     case 'tab':case 'closeTab':{
       const tab=op==='tab'?getTab(id):closeTab(id)
       if(!tab)return
@@ -243,7 +243,7 @@ async function doAction(op:string,id:string){
       const scene=id==='格林童话·梳理印象'?'格林童话·梳理印象':page==='mail'||id==='收信寄信'?'收信寄信':'被唤醒'
       const previous=current.systems[scene]
       modal('系统上下文 · '+scene,'<div class="editor"><textarea rows="12" name="text" spellcheck="false" aria-label="系统上下文"></textarea>'+
-        help(scene==='格林童话·梳理印象'?'格林童话域共用。保存后只影响新开始的梳理行动。':scene==='被唤醒'?'保存后用于所有灵的初念和试跑，并载入当前编辑框。':'单独成行的「信件地址：」和「对方留言：」同时存在时，收信自动填入链接与短讯。')+'</div>','保存',async data=>{
+        help(scene==='格林童话·梳理印象'?'格林童话域共用。保存后只影响新开始的梳理行动。':scene==='被唤醒'?'保存后用于所有灵的启蒙和试跑，并载入当前编辑框。':'单独成行的「信件地址：」和「对方留言：」同时存在时，收信自动填入链接与短讯。')+'</div>','保存',async data=>{
           const text=String(data.get('text'))
           await act({op:'system',scene,previous,text})
           state.systems[scene]=text
@@ -291,7 +291,7 @@ async function doAction(op:string,id:string){
       if(!d?.pause||id!==d.summary.id||busy)return
       const after=d.pause.after
       modal('从第 '+after+' 次思考后续发',help('沿用当前思维和模型，已执行的工具不会重放。新推理会使用订阅，模型仍可发起新的工具调用。')+
-        stepBudget(1)+'<label>追加输入（可选）<textarea name="text" rows="5" placeholder="留空时直接使用已保存的心思"></textarea></label>',
+        stepBudget(1)+'<label>追加输入（可选）<textarea name="text" rows="5" placeholder="留空时直接使用已保存的脑海"></textarea></label>',
         '续发',async data=>{
           await inspect(await act({op:'resume',id,after,steps:Number(data.get('steps')),text:String(data.get('text'))}))
         })
@@ -299,7 +299,7 @@ async function doAction(op:string,id:string){
     }
     case 'retry':
       if(busy||state.running.some(l=>l.mode==='trial')||!d?.retryable||d.summary.id!==id)return
-      if(!confirm('从未收到回执的请求恢复心思，创建独立试跑。不会重放之前的工具。上次请求可能已计费，本次会再次使用订阅，最多推理 '+d.retrySteps+' 次。模型新发出的寄信仍会真实送达。继续吗？'))return
+      if(!confirm('从未收到回执的请求恢复脑海，创建独立试跑。不会重放之前的工具。上次请求可能已计费，本次会再次使用订阅，最多推理 '+d.retrySteps+' 次。模型新发出的寄信仍会真实送达。继续吗？'))return
       busy=true
       try{await inspect(await act({op:'retry',id}))}finally{busy=false}
       return
@@ -353,7 +353,7 @@ async function doAction(op:string,id:string){
       notify(d.projectMissing?'原目录已失效，复用时已清空工作目录。':d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
     }
-    case 'status':modal('本机服务',state.running.map(l=>btn('detail',l.name+' · '+l.thought+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join('')+help(location.origin+' · Codex Core')+help('网页已连接本机服务。初念和自动收信会使用本机订阅。')+
+    case 'status':modal('本机服务',state.running.map(l=>btn('detail',l.name+' · '+l.thought+(l.waitingTick?' · 等待刻度 '+l.waitingTick:' · 第 '+l.round+' 次'),'plain full','pulse',l.id)).join('')+help(location.origin+' · Codex Core')+help('网页已连接本机服务。启蒙和自动收信会使用本机订阅。')+
       help('Ctrl+K 快速前往 · Ctrl+B 切换侧栏 · Ctrl+J 切换辅助面板')+btn('environment','本机环境','plain','box')+btn('refresh','重新读取文件','plain','cycle'));return
     case 'refresh':popup.close();return select(p.name)
   }

@@ -51,7 +51,7 @@ function list(rows:RecordRow[],ordinals:Map<string,number>){
     <span class="grow"><span class="row"><strong>${esc(model(r.model))} · ${esc(r.effort)}</strong>
     <small>${r.started?time(r.started):''}</small></span>
     <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||status[r.status])}</span>
-    <span class="hint">${r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'初念':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
+    <span class="hint">${r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'启蒙':r.mode==='letter'?'收信':'试跑'} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
 const decisions:Record<string,string>={waiting:'等待确认',allowed:'已允许',denied:'已拒绝',cancelled:'已取消',expired:'确认超时',closed:'进程退出，未执行'}
@@ -103,7 +103,7 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
         const input=(row.event[3] as {input?:Entry[]})?.input
         return Array.isArray(input)&&input.some(paired)
       })
-      const delivery=encoded?'下一次编码请求含回执':next?.input.some(paired)?'已加入下一次心思，未在编码请求中确认':
+      const delivery=encoded?'下一次编码请求含回执':next?.input.some(paired)?'已加入下一次脑海，未在编码请求中确认':
         next?'下一次输入无独立回执':'尚无下一次请求'
       const result=end?.[4] as {output?:{text?:string}[],code?:number,error?:string}|undefined
       const stream=call.name==='terminal'&&Array.isArray(result?.output)?result.output.map(x=>x?.text).join(''):''
@@ -175,7 +175,7 @@ function timeline(events:unknown[]=[],req?:Request){
   const rows=events as Row[]
   const start=rows[0]?.at
   if(!start)return ''
-  const labels:Record<string,string>={patch:'补丁预览',wait:'计时',paused:'保存心思并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
+  const labels:Record<string,string>={patch:'补丁预览',wait:'计时',paused:'保存脑海并暂停',pause_requested:'请求本轮后暂停',resumed:'从暂停点续发',input:'交互输入',parallel_reads:'并行读取',approval:'工具授权',stop_requested:'请求停止',forced_exit:'强制结束',prepared:'请求准备',wire:'Core 编码请求',created:'服务端创建响应',model:'服务端模型',limits:'额度快照',item:'输出项完成',completed:'响应流完成',receipt_saved:'回执保存',worker_exit:'进程退出',failed:'失败',wire_done:'传输完成',wire_failed:'传输失败',branch:'分出思维',tool_step:'开始批内操作',tool_step_end:'结束批内操作',tool_rejected:'未执行工具调用',tool_begin:'开始处理工具调用',tool_end:'结束处理工具调用',local_end:'本地结束等待',wire_cancelled:'Core 已关闭本地响应流',trace_error:'追踪异常',text:'首段文字',arguments:'工具参数开始'}
   const seen=new Set<string>()
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
@@ -255,7 +255,7 @@ export function report(d:Detail,live:Live|undefined,controls:string){
     ${live?.searching?help('正在等待网络搜索回执'):''}
     ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}
     ${live?.pausing?help('已请求本轮后暂停。当前工具仍会执行，若模型直接给出最终回答则结束。'):''}
-    ${d.pause&&!d.projectMissing?help((d.pause.reason==='input'?'思考已结束，另有待答问题或待发送输入':d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的心思已保存，等待续发。'):''}
+    ${d.pause&&!d.projectMissing?help((d.pause.reason==='input'?'思考已结束，另有待答问题或待发送输入':d.pause.reason==='manual'?'已按要求暂停':'本段推理次数已用完')+'。第 '+d.pause.after+' 次思考后的脑海已保存，等待续发。'):''}
     ${d.forced?help('停止等待超时或通知失败，进程已强制结束。'):''}
     ${live?.pending?approval(live):live?`<div class="note"><i class="dot busy"></i> ${live.stopping?'正在停止':live.round?'正在进行第 '+live.round+' 次思考':'正在连接 Core'}<div class="stream">${esc(live.text)}</div></div>`:''}
     ${messages(d,!!d.pause||!!live&&!live.stopping&&!live.closed)}
@@ -288,7 +288,7 @@ export function bindReport(d:Detail,live?:Live){
     const timeLabel=[req?.at,out?.at].filter(x=>Number.isFinite(x)).map(t=>when(t!)).join(' → ')
     const lastHeart=!req&&i===d.receipts.length-1?d.history.find(m=>m.thoughts.at(-1)?.response_id===out?.response_id)?.heart:null
     const input=req?meta('Core 调用前 · '+req.thought+(req.tick!=null?' · 刻度 '+req.tick:''))+meta('系统上下文')+prose(req.base)+materials(req)+fold('请求 JSON',json(req)):
-      lastHeart?help('来自这段思维最后保存的心思。')+heart(lastHeart):help('当时未单独留存这一轮的请求。')
+      lastHeart?help('来自这段思维最后保存的脑海。')+heart(lastHeart):help('当时未单独留存这一轮的请求。')
     return `<div class="hint">${timeLabel?timeLabel+' · ':''}${seconds(ms)}${out?.usage?' · '+n(out.usage.total_tokens)+' Token':''}</div>
       ${out?usage(out.usage):help(live?'等待回执':'未收到完整回执')}
       <div class="line focusTitle"><strong>${out?.items.some(x=>x.type==='function_call')?'模型请求':'模型输出'}</strong></div>

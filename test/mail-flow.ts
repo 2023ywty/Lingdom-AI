@@ -58,6 +58,7 @@ try{
       await route.fulfill({json:{value}})
     }catch(e){errors.push(String(e));await route.fulfill({status:400,json:{error:String(e)}})}
   })
+  const showAction=(id:string)=>page.goto(url+'debug?record='+id)
   const click=(op:string)=>page.locator(`[data-do="${op}"]`).first().click()
   const tick=async()=>{
     const [e]=store.pending()
@@ -216,21 +217,22 @@ try{
   const [a,b,c]=branch.requests
   assert.notEqual(a.thought,b.thought)
   assert.equal(b.thought,c.thought)
-  assert.deepEqual(b.input.slice(0,a.input.length),a.input)
+  assert.deepEqual(a.keys,['tool','心中/a00/0/原点.md','心中/a01/1/自我.md','图像/1'])
+  assert.deepEqual(b.input.slice(0,3),[a.input[0],a.input[2],a.input[3]])
   assert.equal(JSON.parse(String(b.input.at(-1)!.output!)).branched,true)
-  assert.deepEqual(c.keys,['tool','原点.md'])
-  assert.deepEqual(b.parts!.slice(0,a.parts!.length),a.parts)
+  assert.deepEqual(c.keys,['tool','心中/a01/0/自我.md','原点.md'])
+  assert.deepEqual(b.keys,['tool','心中/a01/0/自我.md','图像/1','call/fork'])
   assert.equal(b.parts!.at(-1)?.source,branch.receipts[0].response_id)
-  assert.deepEqual(c.parts!.map(p=>p.source),['select-context','原点.md'])
+  assert.deepEqual(c.parts!.map(p=>p.source),['select-context','自我.md','原点.md'])
   assert.deepEqual(branch.history.find(h=>h.title===a.thought)?.heart?.parts.map(p=>p.key),a.keys)
   assert.equal(branch.history.find(h=>h.title===b.thought)?.thoughts.length,2)
   assert.ok(JSON.stringify(branch.events[0]).includes(b.thought))
-  assert.deepEqual(branch.materials[1]?.added,['call/fork'])
-  assert.deepEqual(branch.materials[2],{added:['原点.md'],removed:['origin-link','图像/1','call/fork'],content:[],source:[],order:null})
+  assert.deepEqual(branch.materials[1]?.added,['心中/a01/0/自我.md','call/fork'])
+  assert.deepEqual(branch.materials[2],{added:['原点.md'],removed:['图像/1','call/fork'],content:[],source:[],order:null})
   assert.deepEqual(store.compare(fork+':2',fork+':3').materials,branch.materials[2])
-  assert.equal(store.compare(fork+':1',fork+':2').after.comparison?.prefix,branch.measurements[0]?.items)
+  assert.equal(store.compare(fork+':1',fork+':2').after.comparison?.prefix,2)
   assert.throws(()=>store.compare(fork+':1',fork+':../2'))
-  console.log('分支继承前缀，分支重选原点后父思维保持不变。')
+  console.log('分支保留自我，分支重选原点后父思维保持不变。')
   assert.ok(branch.canVary)
   const variation=control.act({op:'variant',id:fork,system:'compare'})
   for(let i=0;i<150&&control.active();i++)await pause(50)
@@ -274,7 +276,7 @@ try{
   const [unloaded,after]=discovered.requests
   assert.deepEqual(unloaded.tools?.visible,['select_context'])
   assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
-  assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
+  assert.deepEqual(after.input.filter(i=>i.role==='user'),[unloaded.input[2]])
   const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(String(i.output!)))
   assert.deepEqual(Object.keys(outputs2[0].available).sort(),['clock_wait','environment','http_request','notify','request_input','select_context','send_letter','web_search'])
   assert.ok(outputs2[1].error)
@@ -294,6 +296,8 @@ try{
     assert.equal(sent().length,0)
     assert.throws(()=>control.act({op:'decide',id,token:token+'x',allow:true}),/无效/)
     if(decision==='deny'){
+      await showAction(id)
+      await page.locator('#monitor .approval').waitFor()
       await page.reload()
       await page.locator('#monitor .approval').waitFor()
       assert.match(await page.locator('.approval pre').innerText(),/<b>正文<\/b>/)
@@ -318,7 +322,7 @@ try{
       assert.equal(JSON.parse(String(returns[2].output!)).sent,decision==='allow')
     }
   }
-  console.log('独立时钟和心思对照并行分发，模型回执有序。寄信逐次确认、刷新后拒绝、停止及过期凭据检查通过。')
+  console.log('独立时钟和脑海对照并行分发，模型回执有序。寄信逐次确认、刷新后拒绝、停止及过期凭据检查通过。')
   for(const decision of ['answer','skip','stop']){
     const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
       toolAccess:{request_input:'initial'}})
@@ -329,7 +333,7 @@ try{
     assert.throws(()=>control.act({op:'input',id,token,text:' '}))
     assert.throws(()=>control.act({op:'input',id:id+'x',token,text:'x'}))
     assert.throws(()=>control.act({op:'input',id,token:token+'x',text:'x'}))
-    await page.reload()
+    await showAction(id)
     await page.locator('#toolInput').waitFor()
     assert.match(await page.locator('.approval').innerText(),/<b>颜色<\/b>/)
     const text='  青\n<b>绿</b>  '
@@ -361,7 +365,7 @@ try{
     if(mode==='input'){
       for(let i=0;i<100&&!control.active()?.pending;i++)await pause(30)
       assert.ok(control.active()?.pending)
-      await page.reload()
+      await showAction(id)
       await page.locator('#toolInput').fill('青色')
       await page.locator('[data-do=pause]').click()
       await page.getByText(/^已请求本轮后暂停/).waitFor()
@@ -402,7 +406,7 @@ try{
       await page.locator('#popup button[type=submit]').click()
       await page.locator('#monitor .tag').filter({hasText:'已结束'}).waitFor()
     }else{
-      if(mode==='branch')assert.notEqual(saved.pause!.thought,'初念')
+      if(mode==='branch')assert.notEqual(saved.pause!.thought,'启蒙')
       if(mode==='input')assert.equal(JSON.parse(String(parts.at(-1)!.output!)).text,'青色')
       assert.equal(control.act({op:'resume',id,after:1,steps:2}),id)
     }
@@ -413,13 +417,14 @@ try{
     assert.equal(d.requests[1].thought,saved.pause!.thought)
     assert.deepEqual(d.requests[1].keys.filter(k=>k.startsWith('图像/')),['图像/1'])
     assert.equal(d.measurements[1]?.identity?.thread,true)
-    assert.deepEqual(d.requests[1].input.slice(0,parts.length),parts)
+    const retained=next.parts.filter(p=>p.source!=='原点.md').flatMap(p=>p.items)
+    assert.deepEqual(d.requests[1].input.filter(i=>i.type!=='additional_tools').slice(0,retained.filter(i=>i.type!=='additional_tools').length),retained.filter(i=>i.type!=='additional_tools'))
     assert.deepEqual(d.receipts[0],saved.receipts[0])
     if(mode==='post'){
       assert.ok(d.requests[1].tools?.visible.includes('files'))
       assert.ok(d.requests[1].tools?.visible.includes('apply_patch'))
       assert.equal(d.requests[1].input.filter(i=>i.type==='additional_tools').length>1,true)
-    }else assert.equal(d.requests[1].input.length,parts.length+(text?1:0))
+    }else assert.equal(d.requests[1].input.length,retained.length+(text?1:0))
     if(text)assert.equal(d.requests[1].input.at(-1)?.content?.[0].text,text)
     assert.throws(()=>control.act({op:'resume',id,after:1,steps:1}),/失效/)
     assert.equal(sent().length,mode==='post'?1:0)
@@ -437,7 +442,7 @@ try{
       assert.throws(()=>control.act({op:'wake',id:'workbench',token:p.token}))
       assert.throws(()=>control.act({op:'wake',id,token:p.token+'x'}))
       if(end==='interrupted'){
-        await page.reload()
+        await showAction(id)
         await page.locator('[data-do=wake]').click()
       }else control.act({op:'stop',id})
     }
@@ -465,7 +470,7 @@ try{
     for(let i=0;i<150&&!control.active()?.pending;i++)await pause(30)
     assert.equal(control.active()?.pending?.tool,'write_file')
     assert.equal(existsSync(target),false)
-    await page.reload()
+    await showAction(id)
     await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
     for(let i=0;i<150&&control.active();i++)await pause(30)
     const d=store.detail(id)
@@ -489,7 +494,7 @@ try{
     const pending=control.active()?.pending
     assert.equal(pending?.tool,'apply_patch')
     assert.match(pending!.preview!.changes[0].diff,/\+新行/)
-    await page.reload()
+    await showAction(id)
     await page.locator('#monitor .approval .minus').waitFor()
     assert.equal(await page.locator('#monitor .approval .minus').textContent(),'-旧行')
     assert.equal(await page.locator('#monitor .approval .plus').textContent(),'+新行')
@@ -515,12 +520,12 @@ try{
       directory,confirmTools:['files'],images:[{url,send:true},{url,send:false}]})
     for(let i=0;i<180&&!control.active()?.pending;i++)await pause(30)
     assert.equal(control.active()?.pending?.tool,'view_image',store.detail(id).summary.error)
-    await page.reload()
+    await showAction(id)
     await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
     for(let i=0;i<150&&control.active();i++)await pause(30)
     const d=store.detail(id)
     assert.equal(d.summary.status,'done',d.summary.error)
-    assert.deepEqual(d.requests[0].keys,['tool','origin-link','图像/1'])
+    assert.deepEqual(d.requests[0].keys,['tool','心中/a00/0/原点.md','心中/a01/1/自我.md','图像/1'])
     assert.equal(d.images.length,2)
     assert.equal(d.requests[0].input.at(-1)?.content?.[0].image_url,d.images[0].url)
     const output=d.requests[1].input.find(x=>x.type==='function_call_output'&&x.call_id==='see')!.output
@@ -538,7 +543,7 @@ try{
     const pending=control.active()?.pending
     assert.equal(pending?.tool,'web_search',store.detail(id).summary.error)
     assert.equal(store.search.recent().length,before)
-    await page.reload()
+    await showAction(id)
     await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
     for(let i=0;i<150&&control.active();i++)await pause(30)
     const d=store.detail(id)
@@ -568,7 +573,7 @@ try{
     if(confirm){
       for(let i=0;i<180&&!control.active()?.pending;i++)await pause(30)
       assert.equal(control.active()?.pending?.tool,'http_request')
-      await page.reload()
+      await showAction(id)
       await page.locator('[data-do=deny]').click()
     }
     for(let i=0;i<180&&control.active();i++)await pause(30)

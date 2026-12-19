@@ -44,10 +44,10 @@ export function entries(items:Entry[],preview=false){
 export function heart(m:Heart){
   return meta(model(m.model)+' · '+m.effort)+
     '<h3>系统上下文</h3>'+prose(m.base)+m.parts.map(p=>'<h3>'+esc(p.key)+'</h3>'+meta('来源 · '+p.source)+entries(p.items)).join('')+
-    fold('心思 JSON',json(m))
+    fold('脑海 JSON',json(m))
 }
 export function showMinds(history:Profile['minds']){
   modal('思维',`<div class="mind-pane">${history.map(m=>`<h3>${esc(m.title)} · ${m.thoughts.length} 次思考</h3>
-    ${m.heart?fold('当前心思',heart(m.heart)):help('还没有保存心思')}
+    ${m.heart?fold('当前脑海',heart(m.heart)):help('还没有保存脑海')}
     ${m.thoughts.map((t,i)=>fold('思考 '+(i+1),entries(t.items)+fold('原始输出',json(t)))).join('')}`).join(sep)||help('没有思维记录')}</div>`)
 }

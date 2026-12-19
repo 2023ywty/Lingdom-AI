@@ -8,12 +8,12 @@ import './heart.css'
 type View=ReturnType<ReturnType<Store['space']>['view']>
 const button=(key:string,label:string,style='plain')=>'<button type="button" class="'+style+'" data-heart="'+key+'">'+label+'</button>'
 
-export async function openHeart(name:string,thought='初念'){
+export async function openHeart(name:string,thought='启蒙'){
   const request=(args:HeartInput)=>heartAction({op:'select_context',name,thought,args})
   const v=await request({op:'heart'}) as View
   const rows:Ref[]=v.rows.map(({slot,path})=>({slot,path}))
   const options=(paths:string[],value='')=>paths.map(path=>opt(path,path,path===value)).join('')
-  const advice=thought==='梳理印象'?'接入后，新的本体行动只要留下思考，结束后就会排队。自动梳理使用 Luna low，后台会消耗订阅。':'加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。初念加入后新收信思维随之加入。独立试跑仍即时运行。'
+  const advice=thought==='梳理印象'?'接入后，新的本体行动只要留下思考，结束后就会排队。自动梳理使用 Luna low，后台会消耗订阅。':'加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。启蒙加入后新收信思维随之加入。独立试跑仍即时运行。'
   modal('心中 · '+name,`<div id="heartPanel">
     <div class="row"><label class="grow">思维<select id="heartTitle">${options(v.thoughts,thought)}</select></label>
     <label>当前刻度<strong>${v.tick}</strong></label><label>下一刻<strong>${time(v.next)}</strong></label>
@@ -22,7 +22,8 @@ export async function openHeart(name:string,thought='初念'){
     <span>${v.last!=null?'上次行动 '+v.last+' · ':''}待送提醒 ${v.pending.length}</span>
     ${button('toggle',v.enrolled?'退出实验':'接入实验',v.enrolled?'plain':'pale')}</div>
     ${help(advice)}
-    <div class="heart-grid"><section><h3>文件与位置</h3>
+    <div class="heart-grid"><section><h3>思绪 · 文件与位置</h3>
+    ${v.fixed.map(r=>fold(r.slot+' · '+r.path+(r.slot==='a00'?' · 启蒙首次':' · 每次固定'),pre(r.text))).join('')}
     <div id="heartRows"></div>
     <div class="row"><label class="grow">按原文件选入<select id="heartFiles">${options(v.catalog)}</select></label>${button('add','放入心中')}</div>
     <label>新事件位置<input id="heartEvents" maxlength="3" pattern="[a-z][0-9]{2}" value="${esc(v.plan?.events??'z99')}"></label>
@@ -36,7 +37,7 @@ export async function openHeart(name:string,thought='初念'){
     <div class="row">${button('once','定时')}${button('range','时段')}${button('cycle','周期')}</div>
     ${area('body','正文或事项 JSON','新建时填写路径和正文。修改已有文件请先读取。',500000,false,'',7)}
     <div class="row">${button('write','写入原文件','pale')}<span class="hint" id="heartSaved"></span></div>
-    ${help('写入后立即生效。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
+    ${help('写入后立即生效。初始意象每刻恢复统一原文，补充意象由各灵独立保存。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
     <h3>下一刻提醒</h3><div class="row"><label class="grow">目标思维<select id="heartTarget">${options(v.thoughts,thought)}</select></label></div>
     <div class="row"><input id="heartText" placeholder="提醒内容" aria-label="提醒内容">${button('send','送出')}</div>
     <div role="alert" class="error" id="heartError"></div>
@@ -69,7 +70,7 @@ export async function openHeart(name:string,thought='初念'){
     const list=el('heartRows')
     list.innerHTML=rows.map((r,i)=>`<div class="heart-ref"><input aria-label="位置 ${i+1}" pattern="[a-z][0-9]{2}" required maxlength="3" value="${esc(r.slot)}">
     <button class="under" type="button" data-heart="load-${i}" title="${esc(r.path)}">${esc(r.path)}</button>
-    ${button('up-'+i,'↑','quiet')}${button('down-'+i,'↓','quiet')}${button('drop-'+i,'移出','quiet')}</div>`).join('')||help('空选时保留原点链接')
+    ${button('up-'+i,'↑','quiet')}${button('down-'+i,'↓','quiet')}${button('drop-'+i,'移出','quiet')}</div>`).join('')||help('没有额外选入文档，自我正文始终保留')
     list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value})
   }
   render()
@@ -117,6 +118,7 @@ export async function openHeart(name:string,thought='初念'){
       }
       return
     }
+    if(op==='add'&&files.value==='自我.md')throw Error('自我固定在 a01，无需额外选取')
     if(op==='add'&&files.value)rows.push({slot:rows.at(-1)?.slot??'a00',path:files.value})
     if(op==='drop')rows.splice(i,1)
     if(op==='up'&&i>0)rows.splice(i-1,0,...rows.splice(i,1))

@@ -199,10 +199,7 @@ impl Selector {
                 if !next.parts.contains_key("tool") {
                     next = self.frame()?;
                 }
-                let declarations = next.parts.len();
                 if keys.is_empty() {
-                    next.parts
-                        .extend(self.available.select(&["origin-link"])?.parts);
                     return Ok(Effect::Replace(next.snapshot()));
                 }
                 if op == "set" {
@@ -215,11 +212,6 @@ impl Selector {
                         if k != "tool" && !k.starts_with("tool/") {
                             next.parts.insert(k, p);
                         }
-                    }
-                    if next.parts.len() == declarations {
-                        next.parts
-                            .extend(self.available.select(&["origin-link"])?.parts);
-                        return Ok(Effect::Replace(next.snapshot()));
                     }
                     return Ok(Effect::Replace(next.snapshot()));
                 }
@@ -255,7 +247,7 @@ impl Selector {
     }
 
     pub(crate) fn opening(&self) -> Result<Snapshot, String> {
-        let mut base = self.initial()?.context().clone();
+        let mut base = self.frame()?;
         if let Some(link) = self.available.parts.get("letter-link") {
             base.parts.insert("letter-link".into(), link.clone());
         }
@@ -263,9 +255,6 @@ impl Selector {
     }
 
     pub fn initial(&self) -> Result<Snapshot, String> {
-        let mut base = self.frame()?;
-        base.parts
-            .extend(self.available.select(&["origin-link"])?.parts);
-        Ok(base.snapshot())
+        Ok(self.frame()?.snapshot())
     }
 }

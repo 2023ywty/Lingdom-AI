@@ -41,9 +41,9 @@ function policies(draft:Draft,mail:boolean,timer:State['timer']){
 }
 
 export function launch(p:Profile,state:State,draft:Draft){
-  const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='初念'&&m.heart)
+  const fresh=p.name!=='默认'&&!p.minds.some(m=>m.title==='启蒙'&&m.heart)
   if(!fresh)draft.mode='trial'
-  const modes=fresh?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first','写入本体的初念',draft.mode==='first')}</select></label>`:''
+  const modes=fresh?`<label>运行方式<select id="mode">${opt('trial','独立试跑',draft.mode==='trial')}${opt('first','写入本体的启蒙',draft.mode==='first')}</select></label>`:''
   return `<div class="workbench" id="launch">
     <div class="column">
       <div class="line"><strong>本次系统上下文</strong><div>${btn('systems','共用原文','under','settings')}<button id="resetSystem" class="under">还原</button><button id="clear" class="under">清空</button></div></div>
@@ -60,7 +60,7 @@ export function launch(p:Profile,state:State,draft:Draft){
       <div class="line"><strong>工作目录</strong><div>${btn('environment','查看环境','under','box')}<span id="projectControls" ${draft.directory?'':'hidden'}>${btn('patch','文件补丁','under')}${btn('project','操作文件','under','open')}</span></div></div>
       <input id="directory" aria-label="工作目录" autocomplete="off" placeholder="可选 · 本机项目的绝对路径" value="${esc(draft.directory)}">
       ${pictureFields}
-      ${fold('初念中的材料',pre('[原点](原点.md)'))}
+      ${fold('启蒙中的材料',help('首次发送原点和自我正文，后续每次请求固定带入自我。')+fold('a00 · 原点.md',pre(p.origin))+fold('a01 · 自我.md',pre(p.self)))}
     </div>
     <div class="column">
       <div id="launchModes"><button type="button">本次工具设置</button><button type="button">参照记录</button></div>
@@ -76,7 +76,7 @@ function references(a:Draft,state:State,name:string){
   const panel=el('reference'),buttons=el('launchModes').querySelectorAll('button')
   function draw(){
     const r=list.find(x=>x.id===a.reference)??list[0]
-    if(!r){panel.innerHTML=help('有初念或试跑记录后，可在这里对照原文和输出。');return}
+    if(!r){panel.innerHTML=help('有启蒙或试跑记录后，可在这里对照原文和输出。');return}
     a.reference=r.id
     panel.innerHTML='<select aria-label="参照记录">'+list.map(x=>opt(x.id,'#'+(rows.length-rows.indexOf(x))+'　'+time(x.started)+'　'+model(x.model)+' · '+x.effort,x.id===r.id)).join('')+'</select>'+
       '<div class="line"><span class="hint">'+r.rounds+' 次思考 · '+(r.total?.toLocaleString('zh-CN')??'—')+' Token</span>'+
@@ -137,12 +137,12 @@ export function bindLaunch(a:Draft,state:State,name:string){
   }
   const mode=el<HTMLSelectElement>('mode')
   function hint(){
-    el('modeHint').textContent=(a.mode==='trial'?'试跑单独保存。':'写入本体的初念。')+'单次推理最多 90 秒，次数用完仍需继续时暂停。'
+    el('modeHint').textContent=(a.mode==='trial'?'试跑单独保存。':'写入本体的启蒙。')+'单次推理最多 90 秒，次数用完仍需继续时暂停。'
     const button=el('foot').querySelector<HTMLButtonElement>('[data-do=run]')
     if(!button)return
     const m=state.presets[a.preset]
     el('runSummary').textContent=model(m.model)+' · '+m.effort+' · '+(a.steps===1?'单步':'最多 '+(a.steps??10)+' 次')
-    button.innerHTML=icon('play',16)+(a.mode==='trial'?'独立试跑':'开启初念')
+    button.innerHTML=icon('play',16)+(a.mode==='trial'?'独立试跑':'开启启蒙')
   }
   if(mode)mode.onchange=()=>{a.mode=mode.value as Draft['mode'];hint()}
   steps.onchange=()=>{a.steps=Number(steps.value);hint()}

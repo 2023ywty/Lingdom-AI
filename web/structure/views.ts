@@ -76,7 +76,7 @@ export function flow(m:Model,width:number,height:number){
   const lines=arrow+Array.from({length:8},(_,i)=>edge(i,i+1)).join('')+edge(7,9)+edge(9,10)+
     '<path class="edge return" marker-end="url(#tip)" d="M'+points[8][0]+' '+(points[8][1]-tall/2)+' V'+(points[3][1]+tall/2+4)+'"/>'
   const nodes=route.map((key,i)=>{
-    const virtual=['心中','心思'].includes(key)&&!m.related(key).some(item=>!item.virtual)
+    const virtual=['心中','脑海'].includes(key)&&!m.related(key).some(item=>!item.virtual)
     return '<button class="step'+(virtual?' future':'')+'"'+attr('@'+key)+' style="'+pos(points[i][0],points[i][1])+';width:'+card+'px;height:'+tall+'px">'+
       '<span>'+icon(glyph(key),17)+key+'</span><small>'+steps[key][0]+'</small></button>'
   }).join('')

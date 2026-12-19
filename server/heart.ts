@@ -40,7 +40,7 @@ function slot(s:string){
 export const ordered=<T extends {slot:string}>(rows:T[])=>rows.toSorted((a,b)=>a.slot<b.slot?-1:a.slot>b.slot?1:0)
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
 const fileText=(p:string)=>readFileSync(p,'utf8')
-const validTitle=(s:string)=>typeof s==='string'&&/^(初念|梳理印象|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
+const validTitle=(s:string)=>typeof s==='string'&&/^(启蒙|梳理印象|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
 function directory(p:string){
   if(!lstatSync(p).isDirectory())throw Error('无效目录')
   return p
@@ -49,7 +49,7 @@ const checked=(p:string)=>{
   if(!lstatSync(p).isFile())throw Error('无效文件')
   return p
 }
-const subdirs=['意象','印象','经历','记忆','认识','见闻','念头','事项']
+const subdirs=['意象','印象','经历','记忆','认识','见闻','事项']
 const validPart=(v:string)=>v&&!/[<>:"\\|?*\x00-\x1f]/.test(v)&&!/[. ]$/.test(v)&&!/^(con|aux|nul|prn|com\d|lpt\d)(\.|$)/i.test(v)
 function resolve(base:string,path:string,write=false){
   if(typeof path!=='string'||!path.split('/').every(validPart))throw Error('请使用灵目录内的相对路径')
@@ -84,6 +84,10 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
   const dir=directory(join(minds,title)),file=join(dir,'心中.json')
   const raw=existsSync(file)?fileText(checked(file)):''
   const data:Memory=raw?JSON.parse(raw):{pending:[]}
+  const fixed=(first:boolean)=>[
+    ...(first?[{slot:'a00',path:'原点.md',text:doc('原点.md')}]:[]),
+    {slot:'a01',path:'自我.md',text:doc('自我.md')}
+  ]
   const revision=hash(JSON.stringify(data.plan??null))
   const save=()=>{
     if((existsSync(file)?fileText(checked(file)):'')!==raw)throw Error('心中已变化，请重新查看')
@@ -104,7 +108,9 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     })
     return {title,tick,period,next:(tick+1)*period,revision,...data,rows}
   }
-  const view=(now:number)=>({...inspect(now),catalog:catalog(base),thoughts:readdirSync(minds).filter(validTitle)})
+  const brain=join(dir,'脑海.json')
+  const needsOrigin=()=>title==='启蒙'&&(!existsSync(brain)||fileText(checked(brain)).trim()==='null')
+  const view=(now:number)=>({...inspect(now),fixed:fixed(needsOrigin()),catalog:catalog(base),thoughts:readdirSync(minds).filter(validTitle)})
   function apply(args:HeartInput,now:number){
     if(args.op==='heart')return view(now)
     if(args.op==='document'){
@@ -127,7 +133,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
         const text=doc(r.path)
         if(r.path.startsWith('事项/'))matter(text)
         return {slot:slot(r.slot),path:r.path}
-      }))
+      }).filter(r=>r.path!=='自我.md'))
       data.plan={refs,events:slot(args.events??data.plan?.events??'z99')}
       save()
       return {title,plan:data.plan}
@@ -170,20 +176,20 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     const delivery:Delivery={tick,events,messages,...(actions.length?{actions}:{})}
     return {delivery,remove}
   }
-  function frame(now:number,delivery?:Delivery|Delivery[],remove?:Map<string,string>,opening=true){
+  function frame(now:number,delivery?:Delivery|Delivery[],remove?:Map<string,string>,opening=true,first=false){
     const {rows,plan}=inspect(now)
     const onlyImpressions=title===reviewer&&opening
     const materials=rows.flatMap(r=>{
-      if(onlyImpressions&&!r.path.startsWith('印象/'))return []
+      if(r.path==='自我.md'||first&&r.path==='原点.md'||onlyImpressions&&!r.path.startsWith('印象/'))return []
       if('error' in r)throw Error('心中文档无法读取 '+r.path+' '+r.error)
       if(remove?.has(r.path)&&remove.get(r.path)===hash(r.text))return []
       return [{slot:r.slot,path:r.path,text:r.text}]
     })
     const deliveries=Array.isArray(delivery)?delivery:delivery?[delivery]:[]
     for(const entry of deliveries)materials.push({slot:plan?.events??'z99',path:'新事件/'+entry.tick,text:JSON.stringify(entry)})
-    return {active:!!plan||!!deliveries.length,planned:onlyImpressions||!!plan,rows:ordered(materials)}
+    return {active:true,planned:true,rows:ordered([...fixed(first),...materials])}
   }
-  return {apply,inspect,view,triggers,frame,exists:!!raw,enrolled:data.enrolled,blocked:data.blocked,last:data.last,
+  return {apply,inspect,view,triggers,frame,needsOrigin,exists:!!raw,enrolled:data.enrolled,blocked:data.blocked,last:data.last,
     block(n:number){data.blocked=n;save()},
     configure(enrolled?:boolean){data.enrolled=enrolled;save()},
     collect(id:string,ended:number){

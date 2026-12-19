@@ -10,7 +10,7 @@ export function create(done:(name:string)=>Promise<void>){
     '<div class="row">'+field('domain','诞生的域')+field('by','唤醒者','羽')+'</div>'+
     area('idea','最初的念头','',32000,false,'',3)+area('wish','唤醒祈愿','',32000,false,'',2)+
     fold('初始关系',area('relations','关系原文','',32000,false,'',2))+
-    help('使用默认灵的初始结构。保存后可再开启初念，不会自动调用模型。'),'创建',async data=>{
+    help('使用默认灵的初始结构。保存后可再开启启蒙，不会自动调用模型。'),'创建',async data=>{
       const name=String(data.get('name')).trim()
       const fields=Object.fromEntries(data) as Record<string,string>
       await act({op:'create',name,fields})
@@ -47,6 +47,6 @@ export function origin(p:Profile){
     <div class="list">${item('images','box','初始意象','意象与对应含义')}
     ${p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 格林童话实验')}
     ${p.birth.domain==='格林童话'?item('impressions','box','梳理印象','格林童话 · 待梳理的行动 · 心中预览 · 自动梳理'):''}
-    ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看心思与输出':'本体 · 尚未开始思考')}
+    ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看脑海与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`
 }

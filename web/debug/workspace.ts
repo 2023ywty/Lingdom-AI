@@ -5,7 +5,7 @@ import {model} from '../records'
 import {traceRoute} from '../trace'
 
 const pages={
-  overview:['总览','aperture'],origin:['原点','lotus'],launch:['初念','stars'],records:['运行记录','clock'],
+  overview:['总览','aperture'],origin:['原点','lotus'],launch:['启蒙','stars'],records:['运行记录','clock'],
   detail:['行动','pulse'],experiment:['实验对比','cycle'],mail:['信件','mail'],resources:['资源用量','pulse'],system:['系统','settings']
 } as const
 export type Page=keyof typeof pages

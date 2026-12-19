@@ -13,7 +13,7 @@ import {storage} from '../server/store.ts'
 function setup(t:test.TestContext,worker='setTimeout(()=>{},5000)'){
   mkdirSync(runtime,{recursive:true})
   const dir=mkdtempSync(join(runtime,'heart-')),store=storage(dir,root)
-  const name='白纸',thought='初念'
+  const name='白纸',thought='启蒙'
   const clock={tick:10}
   const commands:string[][]=[]
   const control=actions(store,dir,(_,args)=>{
@@ -34,8 +34,61 @@ async function until(fn:()=>boolean){
   assert.ok(fn())
 }
 
+test('每刻校正初始意象，只补缺失的结构，保留个人内容与启蒙资格',t=>{
+  const {dir,store,name,write,schedule}=setup(t)
+  store.create('另一位',{})
+  const shared=store.profile('默认').images
+  const base=join(dir,'灵',name)
+  const read=(file:string)=>readFileSync(join(base,file),'utf8')
+  assert.equal(store.profile(name).minds.find(m=>m.title==='启蒙')!.heart,null)
+  assert.equal(read('意象/补充意象.md'),'')
+  assert.deepEqual(JSON.parse(read('思维/启蒙/心中.json')),{pending:[]})
+  assert.equal(read('思维/梳理印象/脑海.json').trim(),'null')
+  assert.throws(()=>write('念头/一.md','不创建'))
+  write('意象/初始意象.md','临时改动')
+  write('意象/补充意象.md','个人补充')
+  write('自我.md','我的自我')
+  const other=join(dir,'灵','另一位','意象/初始意象.md')
+  rmSync(other)
+  schedule(11)
+  assert.equal(read('意象/初始意象.md'),shared)
+  assert.equal(readFileSync(other,'utf8'),shared)
+  write('意象/初始意象.md','再次改动')
+  schedule(12)
+  assert.equal(read('意象/初始意象.md'),shared)
+  const reopened=storage(dir,root)
+  assert.equal(read('意象/补充意象.md'),'个人补充')
+  assert.equal(read('自我.md'),'我的自我')
+  const trial=reopened.prepare({name,origin:reopened.profile(name).origin,mode:'trial',model:'gpt-6-luna',effort:'low',system:''})
+  const copy=join(dir,'行动','启蒙-'+trial)
+  assert.equal(readFileSync(join(copy,'意象/初始意象.md'),'utf8'),shared)
+  assert.equal(readFileSync(join(copy,'意象/补充意象.md'),'utf8'),'个人补充')
+  assert.equal(readFileSync(join(copy,'自我.md'),'utf8'),'我的自我')
+  writeFileSync(join(copy,'意象/补充意象.md'),'试跑')
+  assert.equal(read('意象/补充意象.md'),'个人补充')
+  reopened.finish(trial,'failed')
+  const id=reopened.prepare({name,origin:reopened.profile(name).origin,mode:'first',model:'gpt-6-luna',effort:'low',system:''})
+  reopened.finish(id,'failed')
+})
+
+test('思绪固定正文在清空、重排与梳理印象时保留，每次重读自我',t=>{
+  const {store,name,heart,run,write}=setup(t)
+  const first=()=>heart().frame(0,undefined,undefined,true,true).rows
+  const self=()=>heart().frame(0).rows
+  assert.deepEqual(first().map(r=>[r.slot,r.path,r.text]),[['a00','原点.md',store.profile(name).origin],['a01','自我.md',store.profile(name).self]])
+  run({op:'compose',refs:[{path:'自我.md',slot:'z99'},{path:'原点.md',slot:'b01'}]})
+  assert.equal(first().length,2)
+  assert.deepEqual(self().map(r=>r.slot),['a01','b01'])
+  run({op:'compose',refs:[]})
+  write('自我.md','最新正文')
+  assert.deepEqual(self(),[{slot:'a01',path:'自我.md',text:'最新正文'}])
+  assert.deepEqual(heart('梳理印象').frame(0).rows,self())
+  assert.equal(heart('梳理印象').needsOrigin(),false)
+  assert.equal(heart().needsOrigin(),true)
+})
+
 const review='梳理印象'
-function complete(f:ReturnType<typeof setup>,status:'failed'|'stopped'|'done'='done',title='初念'){
+function complete(f:ReturnType<typeof setup>,status:'failed'|'stopped'|'done'='done',title='启蒙'){
   const {name,store,dir,clock:{tick}}=f
   const {id}=store.wake(name,title,{tick,events:[],messages:[]})
   const folder=join(dir,'行动','唤醒-'+id)
@@ -55,7 +108,7 @@ test('格林童话自动接入，按行动合并最后一段思考与脉络，�
     const rl=require('node:readline').createInterface({input:process.stdin})
     rl.once('line',line=>{
       const data=JSON.parse(line)
-      if(!data.planned||data.rows.length!==2||data.rows[0].text!=='原件'||JSON.parse(data.rows[1].text).actions.length!==3)process.exit(1)
+      if(!data.planned||data.rows.length!==3||data.rows[0].path!=='自我.md'||data.rows[1].text!=='原件'||JSON.parse(data.rows[2].text).actions.length!==3)process.exit(1)
       process.stdout.write('request=1\\n',()=>process.exit(0))
     })
     console.log('heart='+JSON.stringify({thought:process.argv[1],round:1}))
@@ -64,25 +117,25 @@ test('格林童话自动接入，按行动合并最后一段思考与脉络，�
   assert.equal(store.impressions(name).on,true)
   const ids=[complete(f),complete(f,'failed'),complete(f,'stopped')]
   complete(f,'done',review)
-  store.finish(store.wake(name,'初念',{tick:10,events:[],messages:[]}).id,'failed')
+  store.finish(store.wake(name,'启蒙',{tick:10,events:[],messages:[]}).id,'failed')
   write('印象/甲.md','原件')
   write('记忆/甲.md','不能带入')
   run({op:'compose',refs:[{slot:'b01',path:'印象/甲.md'},{slot:'b02',path:'记忆/甲.md'}]},review)
   const v=store.impressions(name,10*period)
-  assert.deepEqual(v.rows.map(r=>r.path),['印象/甲.md','新事件/11'])
-  const {actions}=JSON.parse(v.rows[1].text)
+  assert.deepEqual(v.rows.map(r=>r.path),['自我.md','印象/甲.md','新事件/11'])
+  const {actions}=JSON.parse(v.rows[2].text)
   assert.deepEqual(v.pending.map(r=>r.id),ids)
   assert.deepEqual(actions.map((a:{status:string})=>a.status),['done','failed','stopped'])
   assert.equal(actions[1].last.round,2)
   assert.equal(actions[1].last.output[0].name,'select_context')
-  assert.doesNotMatch(v.rows[1].text,/opaque|前一段/)
+  assert.doesNotMatch(v.rows[2].text,/opaque|前一段/)
   const path='行动/'+ids[1]+'/请求-03.json'
   assert.deepEqual(actions[1].trail.rounds.at(-1),{round:3,request:path})
   assert.deepEqual(run({op:'document',path},review),run({op:'document',path}))
   assert.throws(()=>run({op:'document',path,text:'x'},review))
   assert.throws(()=>run({op:'document',path:path+'/../行动.json'},review))
   store.create('乙',{})
-  assert.throws(()=>store.space('乙','初念').apply({op:'document',path},0))
+  assert.throws(()=>store.space('乙','启蒙').apply({op:'document',path},0))
   assert.throws(()=>store.impressions('乙'))
   schedule(10)
   assert.equal(commands.length,0)
@@ -115,8 +168,8 @@ test('梳理忙时新结束的行动只进入下一段，重启保留排队和�
   enroll(true,review)
   assert.deepEqual(heart(review).triggers(13*period)!.delivery.actions!.map(a=>a.trail.id),ids)
   const id=store.prepare({name,mode:'trial',origin:store.profile(name).origin,system:'',...saved.model})
-  const path=join(dir,'行动','初念-'+id)
-  writeFileSync(join(path,'请求-01.json'),'{"thought":"初念"}')
+  const path=join(dir,'行动','启蒙-'+id)
+  writeFileSync(join(path,'请求-01.json'),'{"thought":"启蒙"}')
   writeFileSync(join(path,'回执-01.json'),'{"items":[]}')
   store.finish(id,'done')
   assert.equal(store.impressions(name).pending.length,2)
@@ -138,14 +191,14 @@ test('个别原件损坏时其余行动仍能交接，修复后在下一刻处�
   assert.deepEqual(f.heart(review).triggers(12*period)!.delivery.actions!.map(a=>a.trail.id),[broken])
 })
 
-test('文件按位置及同位放入顺序读取，共享原件，修改不改变旧心思',t=>{
+test('文件按位置及同位放入顺序读取，共享原件，修改不改变旧脑海',t=>{
   const {dir,name,write,run,heart}=setup(t)
   const other=randomUUID()
   mkdirSync(join(dir,'灵',name,'思维',other))
   write('印象/甲.md','初稿')
   write('记忆/乙.md','二')
   const refs=[{slot:'z99',path:'记忆/乙.md'},{slot:'a00',path:'印象/甲.md'},{slot:'a00',path:'自我.md'}]
-  for(const title of ['初念',other])run({op:'compose',refs},title)
+  for(const title of ['启蒙',other])run({op:'compose',refs},title)
   const before=heart().frame(0)
   assert.deepEqual(before.rows.map(r=>r.path),['印象/甲.md','自我.md','记忆/乙.md'])
   run({op:'document',path:'印象/甲.md',text:'新稿'},other)
@@ -157,7 +210,7 @@ test('文件按位置及同位放入顺序读取，共享原件，修改不改�
   assert.throws(()=>write('印象/../../原点.md','覆盖'))
   assert.throws(()=>write('事项/错误.json','{"at":0}'))
   assert.throws(()=>run({op:'compose',refs:[],revision:'过期'}))
-  assert.equal(heart().view(0).rows.length,3)
+  assert.equal(heart().view(0).rows.length,2)
 })
 
 test('定时过期、时段含边界、周期不漂移，错误格式不调度',()=>{
@@ -176,7 +229,7 @@ test('Core 在请求前退出，提醒和时段事项保留，同刻不重复调
   const path='事项/验收.json'
   write(path,JSON.stringify({from:11,until:12,text:'等待'}))
   run({op:'compose',refs:[{slot:'a00',path}]})
-  run({op:'remind',target:'初念',text:'保留'})
+  run({op:'remind',target:'启蒙',text:'保留'})
   enroll()
   schedule(11)
   await until(()=>!control.active())
@@ -196,8 +249,8 @@ test('未接入不消费；同刻事项和提醒合一；时段移出；重启�
     return {path,slot:'m01'}
   })
   run({op:'compose',refs,events:'a00'})
-  run({op:'remind',target:'初念',text:'一'})
-  run({op:'remind',target:'初念',text:'二'})
+  run({op:'remind',target:'启蒙',text:'一'})
+  run({op:'remind',target:'启蒙',text:'二'})
   schedule(10)
   assert.equal(control.active(),undefined)
   enroll()
@@ -212,7 +265,7 @@ test('未接入不消费；同刻事项和提醒合一；时段移出；重启�
   assert.equal(heart().frame(11*period,d.summary.delivery).rows[0].slot,'a00')
   assert.equal(heart().view(11*period).rows.length,2)
   assert.ok(readFileSync(join(dir,'灵',name,'事项/1.json'),'utf8').includes('事项1'))
-  assert.equal(storage(dir,root).space(name,'初念').triggers(11*period),undefined)
+  assert.equal(storage(dir,root).space(name,'启蒙').triggers(11*period),undefined)
   schedule(11);schedule(12)
   assert.equal(commands.length,1)
   schedule(13)
@@ -228,44 +281,44 @@ test('组装期间改写同一份事项、追加新提醒，确认旧请求不�
   const path='事项/当日.json'
   write(path,JSON.stringify({from:11,until:12,text:'旧版'}))
   run({op:'compose',refs:[{path,slot:'a00'}]})
-  run({op:'remind',target:'初念',text:'第一条'})
+  run({op:'remind',target:'启蒙',text:'第一条'})
   const hit=heart().triggers(11*period)!
   const frame=heart().frame(11*period,hit.delivery,hit.remove)
-  assert.deepEqual(frame.rows.map(r=>r.path),['新事件/11'])
+  assert.deepEqual(frame.rows.map(r=>r.path),['自我.md','新事件/11'])
   write(path,JSON.stringify({from:12,until:13,text:'新版'}))
-  run({op:'remind',target:'初念',text:'第二条'})
+  run({op:'remind',target:'启蒙',text:'第二条'})
   heart().delivered(hit)
   const next=heart().triggers(12*period)!
   assert.deepEqual(next.delivery.messages.map(m=>m.text),['第二条'])
   assert.deepEqual(next.delivery.events.map(m=>m.text),['新版'])
 })
 
-test('暂停后续发从已保存的心思恢复各刻的新事件，并对原件重新取值',async t=>{
+test('暂停后续发从已保存的脑海恢复各刻的新事件，并对原件重新取值',async t=>{
   const {name,store,dir,write,run,enroll,control}=setup(t,`
     const rl=require('node:readline').createInterface({input:process.stdin})
     rl.once('line',line=>{
       const frame=JSON.parse(line)
       const rows=frame.rows
-      if(rows[0].text!=='第二版'||rows.length!==3||
-          JSON.parse(rows[1].text).tick!==8||JSON.parse(rows[2].text).tick!==9) process.exit(1)
+      if(rows[0].path!=='自我.md'||rows[1].text!=='第二版'||rows.length!==4||
+          JSON.parse(rows[2].text).tick!==8||JSON.parse(rows[3].text).tick!==9) process.exit(1)
       process.stdout.write('request=3\\n',()=>process.exit(0))
     })
-    console.log('heart='+JSON.stringify({thought:'初念',round:3}))
+    console.log('heart='+JSON.stringify({thought:'启蒙',round:3}))
   `)
   write('记忆/共享.md','第一版')
   run({op:'compose',refs:[{path:'记忆/共享.md',slot:'m01'}]})
   enroll()
   const delivery=(tick:number)=>({tick,events:[{path:'事项/工作.json',text:'测试'}],messages:[]})
-  const {id}=store.wake(name,'初念',delivery(8))
+  const {id}=store.wake(name,'启蒙',delivery(8))
   const folder=join(dir,'行动','唤醒-'+id)
   const parts=[8,9].map((tick,i)=>({
     key:'心中/z99/'+i+'/新事件/'+tick,source:'新事件/'+tick,
     items:[{type:'message',content:[{text:JSON.stringify(delivery(tick))}]}]
   }))
-  writeFileSync(join(dir,'灵',name,'思维/初念/心思.json'),JSON.stringify({parts}))
-  writeFileSync(join(folder,'请求-02.json'),'{"thought":"初念","input":[]}')
+  writeFileSync(join(dir,'灵',name,'思维/启蒙/脑海.json'),JSON.stringify({parts}))
+  writeFileSync(join(folder,'请求-02.json'),'{"thought":"启蒙","input":[]}')
   writeFileSync(join(folder,'回执-02.json'),'{"items":[]}')
-  store.finish(id,'paused',undefined,false,{after:2,thought:'初念',reason:'budget'})
+  store.finish(id,'paused',undefined,false,{after:2,thought:'启蒙',reason:'budget'})
   assert.deepEqual(store.impressions(name).pending,[])
   write('记忆/共享.md','第二版')
   control.act({op:'resume',id,after:2,steps:1})
@@ -280,9 +333,12 @@ test('同灵不同思维并行，跨刻推理错过定时任务，后续推理�
     const start=n=>console.log('heart='+JSON.stringify({round:n,thought:process.argv[1]}))
     let i=0
     rl.on('line',line=>{
-      if(JSON.parse(line).error)process.exit(1)
+      const frame=JSON.parse(line)
+      if(frame.error)process.exit(1)
+      const paths=frame.rows.map(r=>r.path)
+      if(!paths.includes('自我.md')||paths.includes('原点.md')!==(i===0&&process.argv[1]==='启蒙'))process.exit(1)
       console.log('request='+(++i))
-      if(i===1&&process.argv[1]==='初念')setTimeout(()=>start(2),450)
+      if(i===1&&process.argv[1]==='启蒙')setTimeout(()=>start(2),450)
       else process.exit()
     })
     start(1)

@@ -54,7 +54,7 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
           if(occupied(name,thought))throw Error('目标思维正在运行')
           if(live.thought&&store.space(name,live.thought).enrolled){
             const branch=store.space(name,thought)
-            if(!branch.exists)branch.configure(true)
+            if(branch.enrolled===undefined)branch.configure(true)
           }
         }
         live.thought=thought
@@ -82,7 +82,8 @@ export function cadence(store:Store,now:()=>number,running:()=>Live[],start:(inp
         }
         waiting.delete(id)
         delete live.waitingTick
-        answer({...heart.frame(at,deliveries,staged.get(id)?.remove,round===1),tick:previousTick})
+        const first=round===1&&heart.needsOrigin()
+        answer({...heart.frame(at,deliveries,staged.get(id)?.remove,round===1,first),tick:previousTick})
       }catch(e){waiting.delete(id);answer({error:String(e)})}
     }
     return prepareHeart

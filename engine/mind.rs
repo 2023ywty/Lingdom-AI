@@ -19,6 +19,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn initialized(dir: &Path) -> io::Result<bool> {
+    match fs::read_to_string(dir.join("脑海.json")) {
+        Ok(text) => Ok(text.trim() != "null"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn initialize(dir: &Path) -> io::Result<()> {
+    let entries: std::collections::BTreeMap<String,String> =
+        serde_json::from_str(include_str!("thought.json"))?;
+    fs::create_dir_all(dir)?;
+    for (name, text) in entries {
+        let path = dir.join(&name);
+        if name.ends_with('/') {
+            fs::create_dir_all(path)?;
+        } else if !path.try_exists()? {
+            fs::File::create_new(path)?.write_all(text.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(crate) struct Archive(PathBuf);
 impl Archive {
@@ -37,7 +60,7 @@ impl Archive {
         result
     }
     pub(crate) fn load(&self) -> Result<Context, String> {
-        let path = self.0.join("心思.json");
+        let path = self.0.join("脑海.json");
         let raw = fs::read(path).map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
         let mut ctx = Context::default();
@@ -110,11 +133,7 @@ impl Thinking {
             menu.incoming(letter)?;
         }
         let archive = Archive(dir);
-        let current = if archive
-            .0
-            .join("心思.json")
-            .try_exists()
-            .map_err(|e| e.to_string())?
+        let current = if initialized(&archive.0).map_err(|e| e.to_string())?
         {
             archive.load()?.snapshot()
         } else {
@@ -156,7 +175,7 @@ impl Thinking {
         for (key, part) in &current.parts {
             if key == "tool" || key.starts_with("tool/") {
                 ctx.parts.insert(key.clone(), part.clone());
-            } else if !key.starts_with("心中/") && !(key == "origin-link" && frame["planned"] == true && !rows.is_empty()) {
+            } else if !key.starts_with("心中/") {
                 tail.parts.insert(key.clone(), part.clone());
             }
         }
@@ -166,10 +185,6 @@ impl Thinking {
             let text = row["text"].as_str().ok_or("missing source text")?;
             ctx.parts.insert(format!("心中/{slot}/{i}/{path}"), Part::text(path, "user", text));
         }
-        if rows.is_empty() && tail.parts.is_empty() {
-            ctx.parts.extend(self.menu.initial()?.context().parts.iter()
-                .filter(|(key,_)| key.as_str() == "origin-link").map(|(k,v)| (k.clone(),v.clone())));
-        }
         ctx.parts.extend(tail.parts);
         self.current = ctx.snapshot();
         Ok(())
@@ -177,7 +192,7 @@ impl Thinking {
 
     pub fn attach_images(&mut self, images: Vec<Value>) -> Result<(), String> {
         use codex_protocol::models::{ContentItem, ResponseInputItem};
-        let opening = !self.archive.0.join("心思.json").try_exists().map_err(|e| e.to_string())?;
+        let opening = !initialized(&self.archive.0).map_err(|e| e.to_string())?;
         let mut ctx = self.current.context().clone();
         for (i, mut image) in images.into_iter().enumerate() {
             let key = format!("图像/{}", i + 1);
@@ -272,7 +287,7 @@ impl Thinking {
                 .unwrap()
                 .join(ThreadId::new().to_string());
             fs::create_dir(&path).map_err(|e| e.to_string())?;
-            fs::create_dir(path.join("思考")).map_err(|e| e.to_string())?;
+            initialize(&path).map_err(|e| e.to_string())?;
             Archive(path)
         } else {
             self.archive.clone()
@@ -314,10 +329,10 @@ impl<'a> Action<'a> {
             .collect::<Vec<_>>();
         self.mind.archive
             .save(
-                &self.mind.path().join("心思.json"),
+                &self.mind.path().join("脑海.json"),
                 &json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts}),
             )
-            .map_err(|e| format!("心思保存失败：{e}"))
+            .map_err(|e| format!("脑海保存失败：{e}"))
     }
 
     pub async fn run(

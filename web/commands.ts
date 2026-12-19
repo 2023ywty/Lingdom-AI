@@ -2,7 +2,7 @@ import {el,esc,modal} from './ui'
 import type {State} from '../server/store.ts'
 
 const shortcuts=[
-  ['overview','总览','工作台'],['resources','资源用量','Token'],['experiment','实验对比','试跑 差异'],['system','系统','模型目录'],['filesHome','项目文件','目录 补丁'],['environment','执行环境','变量'],['origin','原点','诞生'],['launch','初念','试跑 模型 工具配置'],
+  ['overview','总览','工作台'],['resources','资源用量','Token'],['experiment','实验对比','试跑 差异'],['system','系统','模型目录'],['filesHome','项目文件','目录 补丁'],['environment','执行环境','变量'],['origin','原点','诞生'],['launch','启蒙','试跑 模型 工具配置'],
   ['records','记录','思维 历史 回执'],['mail','信件','寄信 收信'],['inbox','交互','提问 通知'],
   ['web_search','网络搜索','搜索'],['http_request','网络通信','HTTP'],['terminal','终端','命令 进程'],
   ['people','切换灵','默认'],['create','新建灵','创建']

@@ -16,7 +16,7 @@ let open=false,split=false,left='',right='',ratio=.43,zoom=1,x=0,y=0
 const tabs:string[]=[],closed=new Set<string>(),raw=new Set<string>()
 const offsets=new Map<string,number>(),texts=new Map<string,string>()
 const expanded=new Map<string,boolean[]>()
-const tabName=(path:string)=>path.startsWith('@')?title(path)+' · 运行':path.startsWith('思维/')&&/\/心[中思]\.json$/.test(path)?base(parent(path))+' / '+base(path):base(path)
+const tabName=(path:string)=>path.startsWith('@')?title(path)+' · 运行':path.startsWith('思维/')&&/\/(?:心中|脑海)\.json$/.test(path)?base(parent(path))+' / '+base(path):base(path)
 const scrollKey=(p:string)=>p+(raw.has(p)?'|source':'')
 const zoomable=()=>view!=='tree'
 let treeScroll=0

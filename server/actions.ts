@@ -79,13 +79,14 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     const at=now()
     timer=setTimeout(schedule,nextBatch(at)-at)
     timer.unref()
+    store.enforce()
     drain()
     try{tick(at)}catch(e){console.error('刻度处理失败',e)}
   }
   function start(input:Model & {id:string,name:string,mode:Mode,after?:number,thought?:string}){
     const {id,name,mode}=input
     let pause:Pause|undefined
-    const live:Live={id,name,mode,thought:input.thought??(mode==='letter'?id:'初念'),next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
+    const live:Live={id,name,mode,thought:input.thought??(mode==='letter'?id:'启蒙'),next:input.after?input.after+1:2,after:input.after,round:0,text:'',stopping:false}
     let worker:ReturnType<typeof launch>
     try{worker=workerFactory(core,['--workbench',id,input.model,input.effort])}
     catch(e){
@@ -223,7 +224,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       case 'variant':
       case 'retry':
       case 'run':
-        if(input.op==='run'&&input.mode==='first'?occupied(input.name,'初念'):input.op!=='resume'&&running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
+        if(input.op==='run'&&input.mode==='first'?occupied(input.name,'启蒙'):input.op!=='resume'&&running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
         if(workerFactory===launch&&!existsSync(join(core,binary)))throw Error('找不到 Core 调用程序，请重新启动灵域')
         if(input.op==='resume')return start(store.resume(input.id,input.after,input.steps,input.text))
         if(input.op==='variant')return start(store.variant(input.id,input.system))
@@ -232,7 +233,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(input.images!==undefined){
           return attachments(input.images,abort).then(images=>{
             abort.throwIfAborted()
-            if(input.mode==='first'?occupied(input.name,'初念'):running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
+            if(input.mode==='first'?occupied(input.name,'启蒙'):running().some(l=>l.mode==='trial'))throw Error('已有思维在运行')
             return start({...run,after:0,id:store.prepare(run,undefined,images)})
           })
         }

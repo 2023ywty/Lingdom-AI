@@ -100,12 +100,12 @@ try{
   mkdirSync(join(dir,'往来'),{recursive:true})
   writeFileSync(join(dir,'往来/亲自收发.json'),JSON.stringify(['乙']))
   const testId=store.prepare({name:'甲',mode:'trial',origin:store.profile('甲').origin,system:'示例文字',toolAccess:{send_letter:'off',clock_now:'initial'},...presets[1]})
-  const write=(file:string,o:unknown)=>writeFileSync(join(dir,'行动','初念-'+testId,file),JSON.stringify(o))
+  const write=(file:string,o:unknown)=>writeFileSync(join(dir,'行动','启蒙-'+testId,file),JSON.stringify(o))
   for(let i=1;i<=3;i++){
-    write('请求-0'+i+'.json',{thought:'初念',keys:[],base:'示例文字',input:[]})
+    write('请求-0'+i+'.json',{thought:'启蒙',keys:[],base:'示例文字',input:[]})
     write('回执-0'+i+'.json',{elapsed_ms:i*100,items:[{type:'message',content:[{text:'示例'+i}]}],usage:{total_tokens:10}})
   }
-  write('思维/初念/心思.json',{...presets[1],base:'示例文字',parts:[]})
+  write('思维/启蒙/脑海.json',{...presets[1],base:'示例文字',parts:[]})
   store.finish(testId,'done')
   let parallel:import('../server/store.ts').Live[]=[]
   await page.route(url+'api/**',async route=>{
@@ -164,7 +164,7 @@ try{
     await heart.getByText('格林童话 · 已接入',{exact:true}).waitFor()
     await page.locator('#popup button[type=submit]').click()
     await heart.waitFor({state:'hidden'})
-    const view=store.space('甲','初念').view(Date.now())
+    const view=store.space('甲','启蒙').view(Date.now())
     assert.equal(view.enrolled,true)
     assert.deepEqual(view.plan,{events:'a01',refs:[{slot:'m02',path:'事项/时段.json'}]})
     await click('heart')
@@ -181,7 +181,7 @@ try{
   assert.match(await page.locator('#popup textarea').inputValue(),/甲/)
   await click('close')
   await click('minds')
-  await page.getByText('还没有保存心思',{exact:true}).first().waitFor()
+  await page.getByText('还没有保存脑海',{exact:true}).first().waitFor()
   await click('close')
   await click('create','#corner')
   await page.locator('input[name=name]').fill('甲')
@@ -251,7 +251,7 @@ try{
   await page.keyboard.press('Control+j')
   await page.locator('#dock.expanded').waitFor({state:'hidden'})
   await page.keyboard.press('/')
-  await page.locator('#commands input').fill('初念')
+  await page.locator('#commands input').fill('启蒙')
   await page.keyboard.press('Escape')
   await page.locator('#popup').waitFor({state:'hidden'})
   await click('history')

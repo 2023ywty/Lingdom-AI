@@ -72,11 +72,11 @@ test('origin edit checks concurrent edits and the name, rejects filesystem escap
 test('independent run keeps origin, prompt, request, receipt and latest heart distinct',t=>{
   const {store,evidence,name,input}=sample(t)
   const id=store.prepare(input)
-  const path=join(evidence,'初念-'+id)
+  const path=join(evidence,'启蒙-'+id)
   const write=(key:string,data:unknown)=>writeFileSync(join(path,key),JSON.stringify(data))
-  const request={input:[],base:input.system,thought:'初念'}
+  const request={input:[],base:input.system,thought:'启蒙'}
   write('请求-01.json',request)
-  write('思维/初念/心思.json',{parts:[],base:input.system})
+  write('思维/启蒙/脑海.json',{parts:[],base:input.system})
   assert.equal(store.detail(id,id).summary.status,'running')
   assert.equal(store.detail(id).summary.status,'interrupted')
   assert.equal(store.profile(name).minds[0].heart,null)
@@ -99,9 +99,9 @@ test('first thought runs only once and cannot use the template',t=>{
   assert.throws(()=>store.prepare({...first,model:'not-available'}))
   assert.throws(()=>act({op:'run',...first}),/找不到 Core/)
   const id=store.prepare(first)
-  writeFileSync(join(dir,'灵',name,'思维/初念/心思.json'),'{"base":"","parts":[]}')
+  writeFileSync(join(dir,'灵',name,'思维/启蒙/脑海.json'),'{"base":"","parts":[]}')
   store.finish(id,'stopped')
-  assert.throws(()=>store.prepare(first),/已有初念/)
+  assert.throws(()=>store.prepare(first),/已有启蒙/)
   assert.equal(store.detail(id).summary.status,'stopped')
   assert.ok(store.prepare(input))
   assert.throws(()=>act({op:'stop',id}),/不在运行/)
@@ -190,8 +190,8 @@ test('trial tool and web send together, each gets a new thought, reply waits one
     })`
   const worker=(_core:string,args:string[])=>{
     calls.push(args)
-    const folder=join(evidence,(calls.length===1?'初念-':'收信-')+args[1])
-    if(calls.length<=2)writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['send_letter']},thought:calls.length===1?'初念':args[1],input:[]}))
+    const folder=join(evidence,(calls.length===1?'启蒙-':'收信-')+args[1])
+    if(calls.length<=2)writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['send_letter']},thought:calls.length===1?'启蒙':args[1],input:[]}))
     const code=calls.length===1?reply('乙'):calls.length===2?reply(name):'console.log("request=1")'
     return spawn(process.execPath,['-e',code],{windowsHide:true,stdio:['pipe','pipe','pipe'] as const})
   }
@@ -201,7 +201,7 @@ test('trial tool and web send together, each gets a new thought, reply waits one
   const trial=engine.act({op:'run',...input})
   await idle(engine)
   assert.equal(store.detail(trial).summary.status,'done')
-  const spec=JSON.parse(readFileSync(join(evidence,'初念-'+trial,'行动.json'),'utf8'))
+  const spec=JSON.parse(readFileSync(join(evidence,'启蒙-'+trial,'行动.json'),'utf8'))
   assert.ok(spec.people.includes('乙')&&!spec.people.includes('默认'))
   const [first]=store.pending()
   assert.equal(first.from,name)
@@ -211,7 +211,7 @@ test('trial tool and web send together, each gets a new thought, reply waits one
   assert.equal(calls.length,1)
   assert.equal(first.due,180000)
   assert.equal(nextBatch(first.due),360000)
-  assert.deepEqual(store.profile('乙').minds.map(m=>m.title),['初念'])
+  assert.deepEqual(store.profile('乙').minds.map(m=>m.title),['启蒙'])
   engine.act({op:'receive_model',...presets[1]})
   await engine.close()
   const recovered=storage(dir,root)
@@ -316,8 +316,8 @@ test('personal correspondence has no model activity in either direction',t=>{
 
 test('interrupted attempt retains complete events and never bills a partial sum as the total', t=>{
   const {store,evidence,input}=sample(t)
-  const id=store.prepare(input), dir=join(evidence,'初念-'+id)
-  for(const i of ['01','02'])writeFileSync(join(dir,'请求-'+i+'.json'),JSON.stringify({thought:'初念',input:[]}))
+  const id=store.prepare(input), dir=join(evidence,'启蒙-'+id)
+  for(const i of ['01','02'])writeFileSync(join(dir,'请求-'+i+'.json'),JSON.stringify({thought:'启蒙',input:[]}))
   writeFileSync(join(dir,'回执-01.json'),JSON.stringify({items:[],usage:{total_tokens:11}}))
   writeFileSync(join(dir,'事件-02.jsonl'),'{"event":["created","r2"]}\n{"event":')
   store.finish(id,'stopped')
@@ -342,7 +342,7 @@ test('本次工具设置校验，服务再次核对行动权限、声明和名�
   assert.throws(()=>store.prepare({...input,name:'默认',origin:store.profile('默认').origin,toolAccess:{send_letter:'initial'}}),/不能寄信/)
   const id=store.prepare({...input,toolAccess:{send_letter:'deferred',clock_now:'off'}})
   const live={id,name,round:1,mode:input.mode,text:'',stopping:false}
-  const stamp=(visible:string[])=>writeFileSync(join(evidence,'初念-'+id,'请求-01.json'),JSON.stringify({tools:{visible}}))
+  const stamp=(visible:string[])=>writeFileSync(join(evidence,'启蒙-'+id,'请求-01.json'),JSON.stringify({tools:{visible}}))
   stamp(['clock_now'])
   assert.throws(()=>store.authorize(live,'clock_now'),/无权/)
   assert.throws(()=>store.authorize(live,'send_letter',name),/没有声明/)
@@ -359,8 +359,8 @@ test('确认只放行原调用，批准时重查权限，超时取消等待',asy
   assert.throws(()=>store.prepare({...input,confirmTools:['other' as 'clock_now']}),/确认设置/)
   const id=store.prepare({...input,confirmTools:['clock_now'],toolAccess:{clock_now:'initial'}})
   const live:Live={id,name,round:1,mode:input.mode,text:'',stopping:false}
-  const folder=join(evidence,'初念-'+id)
-  const setVisible=(visible:string[])=>writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'初念',input:[],tools:{visible}}))
+  const folder=join(evidence,'启蒙-'+id)
+  const setVisible=(visible:string[])=>writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],tools:{visible}}))
   const replies:unknown[]=[]
   let reads=0,stops=0
   const sequence:string[]=[]
@@ -432,7 +432,7 @@ test('persistent pipe accepts two writes or stops while waiting for the second',
 test('programmatic calls and Core share authorization, input, timeouts and close',async t=>{
   const {store,input,evidence,name}=sample(t)
   const id=store.prepare({...input,confirmTools:['request_input'],toolAccess:{request_input:'initial',clock_now:'off'}})
-  const folder=join(evidence,'初念-'+id)
+  const folder=join(evidence,'启蒙-'+id)
   const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
   const ack:unknown[]=[]
   const reply=(r:unknown)=>ack.push(r)
@@ -492,16 +492,16 @@ test('目录短暂占用只重试最后一步，已有目标和其他错误立�
   assert.ok(existsSync(stage))
 })
 
-test('暂停点与心思、原点、名单和轮次绑定，重复续发不会再启动',t=>{
+test('暂停点与脑海、原点、名单和轮次绑定，重复续发不会再启动',t=>{
   const {dir,store,evidence,input,act}=sample(t)
   for(const steps of [0,11,1.2,NaN])assert.throws(()=>store.prepare({...input,steps}),/推理次数/)
   const id=store.prepare({...input,steps:1})
-  const folder=join(evidence,'初念-'+id)
-  const heart=join(folder,'思维/初念/心思.json')
+  const folder=join(evidence,'启蒙-'+id)
+  const heart=join(folder,'思维/启蒙/脑海.json')
   writeFileSync(heart,'{"parts":[]}')
   writeFileSync(join(folder,'请求-01.json'),'{"input":[]}')
   writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
-  store.finish(id,'paused',undefined,false,{after:1,thought:'初念',reason:'budget'})
+  store.finish(id,'paused',undefined,false,{after:1,thought:'启蒙',reason:'budget'})
   const fresh=storage(dir,root)
   assert.throws(()=>fresh.resume(id,0,1),/失效/)
   assert.throws(()=>fresh.resume(id,1,11),/推理次数/)
@@ -528,12 +528,12 @@ test('暂停点与心思、原点、名单和轮次绑定，重复续发不会�
 
 test('续发启动期间接收的答复与追加文字在启动失败后仍可按序送达',t=>{
   const {store,evidence,input,name}=sample(t)
-  const id=store.prepare(input),folder=join(evidence,'初念-'+id)
-  const heart=join(folder,'思维/初念/心思.json')
+  const id=store.prepare(input),folder=join(evidence,'启蒙-'+id)
+  const heart=join(folder,'思维/启蒙/脑海.json')
   writeFileSync(heart,'{"parts":[]}')
   writeFileSync(join(folder,'请求-01.json'),'{"input":[]}')
   writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
-  store.finish(id,'paused',undefined,false,{after:1,thought:'初念',reason:'input'})
+  store.finish(id,'paused',undefined,false,{after:1,thought:'启蒙',reason:'input'})
   const broken=actions(store,root,()=>{throw Error('spawn failed')})
   assert.throws(()=>broken.act({op:'resume',id,after:1,steps:1}),/spawn failed/)
   assert.equal(store.detail(id).summary.status,'paused')
@@ -578,7 +578,7 @@ test('工作台计时只接受有效毫秒数，唤回只消费本次标识，�
 test('等待受声明、逐次确认、预算与进程生命周期管理',async t=>{
   const {store,input,evidence,name}=sample(t)
   const id=store.prepare({...input,toolAccess:{clock_wait:'initial'},confirmTools:['clock_wait']})
-  const folder=join(evidence,'初念-'+id)
+  const folder=join(evidence,'启蒙-'+id)
   const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
   const replies:unknown[]=[]
   const env=execution(store,live,()=>'',()=>{throw Error('no letters')},r=>replies.push(r),()=>{throw Error('no timeout')})
@@ -625,7 +625,7 @@ test('项目跟随行动授权，关掉写入或替换目录都不能落盘',t=>
   mkdirSync(directory)
   for(const enabled of [false,true]){
     const id=store.prepare({...input,directory,toolAccess:enabled?{}:{write_file:'off'},confirmTools:['write_file']})
-    const folder=join(evidence,'初念-'+id)
+    const folder=join(evidence,'启蒙-'+id)
     writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['write_file']},input:[],keys:[]}))
     const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
     const replies:unknown[]=[]
@@ -654,7 +654,7 @@ test('四类补丁统一服从写入开关，一次批准整份补丁，拒绝�
     const directory=tmp.path,confirm=mode==='allow'||mode==='deny'
     for(const key of ['a','b','c'])writeFileSync(join(directory,key),key+'\n')
     const id=store.prepare({...input,directory,toolAccess:{write_file:mode==='off'?'off':'initial'},confirmTools:confirm?['write_file']:[]})
-    const folder=join(evidence,'初念-'+id)
+    const folder=join(evidence,'启蒙-'+id)
     writeFileSync(join(folder,'请求-01.json'),JSON.stringify({tools:{visible:['apply_patch']},input:[],keys:[]}))
     const live:Live={id,name,mode:'trial',round:1,text:'',stopping:false}
     if(mode==='expired'){
@@ -707,11 +707,11 @@ test('工作目录看图共用读取权限，拒绝越界与伪图，截图与�
   const images=await accept(url)
   assert.equal(images[0].width,1)
   const id=store.prepare(input,undefined,images)
-  const folder=join(evidence,'初念-'+id)
-  writeFileSync(join(folder,'思维/初念/心思.json'),'{"parts":[]}')
+  const folder=join(evidence,'启蒙-'+id)
+  writeFileSync(join(folder,'思维/启蒙/脑海.json'),'{"parts":[]}')
   writeFileSync(join(folder,'请求-01.json'),'{"input":[]}')
   writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
-  store.finish(id,'paused',undefined,false,{after:1,thought:'初念',reason:'budget'})
+  store.finish(id,'paused',undefined,false,{after:1,thought:'启蒙',reason:'budget'})
   writeFileSync(join(folder,'图像.json'),'[]')
   assert.throws(()=>store.resume(id,1,1),/变动/)
 })
@@ -723,7 +723,7 @@ test('终端拒绝时不启动，切换灵并结束上一行动后仍可与网�
     const id=store.prepare({...input,name:who,origin:store.profile(who).origin,
       toolAccess:mode==='off'?{terminal:'off'}:{},confirmTools:mode==='confirm'?['terminal']:[]})
     const live:Live={id,name:who,round:1,mode:'trial',text:'',stopping:false}
-    writeFileSync(join(evidence,'初念-'+id,'请求-01.json'),JSON.stringify({tools:{visible:['terminal']},input:[]}))
+    writeFileSync(join(evidence,'启蒙-'+id,'请求-01.json'),JSON.stringify({tools:{visible:['terminal']},input:[]}))
     const ack=Promise.withResolvers<any>()
     const env=execution(store,live,()=>'',()=>{throw Error('unexpected mail')},ack.resolve,()=>{})
     env.request(JSON.stringify({call:'terminal-test',tool:'terminal',args}))
@@ -755,7 +755,7 @@ test('行动过期后不再投递或写入，先停止再返回唯一的失败�
   const {store,input,evidence,name}=sample(t)
   const to=store.create('收件人',{})
   const id=store.prepare({...input,directory:tmp.path,toolAccess:{clock_wait:'initial',clock_now:'initial'}})
-  const folder=join(evidence,'初念-'+id),spec=join(folder,'行动.json')
+  const folder=join(evidence,'启蒙-'+id),spec=join(folder,'行动.json')
   writeFileSync(spec,JSON.stringify({...JSON.parse(readFileSync(spec,'utf8')),started:Date.now()-91000}))
   const attempts=[
     {tool:'send_letter',args:{to,summary:'过期',body:'不应发送'}},
@@ -808,7 +808,7 @@ test('行动环境切换目录、终端继承与恢复，首次接入遵守显�
   writeFileSync(join(b.path,'marker.txt'),'second')
   const id=store.prepare({...input,toolAccess:{write_file:'off'}})
   const live:Live={id,name,round:1,mode:'trial',text:'',stopping:false}
-  const request=(visible:string[])=>writeFileSync(join(evidence,'初念-'+id,'请求-0'+live.round+'.json'),JSON.stringify({tools:{visible},input:[]}))
+  const request=(visible:string[])=>writeFileSync(join(evidence,'启蒙-'+id,'请求-0'+live.round+'.json'),JSON.stringify({tools:{visible},input:[]}))
   async function invoke(tool:string,args:unknown){
     const ack=Promise.withResolvers<any>()
     const env=execution(store,live,()=>'',()=>{throw Error('unexpected mail')},ack.resolve,()=>{})

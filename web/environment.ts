@@ -8,7 +8,7 @@ const row=(label:string,value:unknown)=>`<div class="env-row"><small>${esc(label
 const size=(bytes:number|null)=>bytes===null?'未知':(bytes/1073741824).toFixed(1)+' GiB'
 export function openEnvironment(target:Target,refresh:()=>Promise<void>){
   const writable=!!target.after
-  modal(target.preview?'执行环境 · 初念预览':target.id?'执行环境 · 行动':'本机环境',`<div id="envPanel">
+  modal(target.preview?'执行环境 · 启蒙预览':target.id?'执行环境 · 行动':'本机环境',`<div id="envPanel">
     <div><div id="envOverview">读取中…</div>
     <button type="button" class="plain" id="probeDevices">查询设备</button>
     <div id="envDevices"></div></div>
@@ -25,7 +25,7 @@ export function openEnvironment(target:Target,refresh:()=>Promise<void>){
     ${writable?`<label>后续终端变量<textarea rows="3" id="envEdits" placeholder="每行一个 名称=值，单写名称恢复继承"></textarea></label>
     ${help('修改当前暂停行动。填写新目录将切换文件工具和后续终端，已运行进程不变。不会自动续发。')}
     <button type="button" class="primary" id="envSave" disabled>应用到本次行动</button>`:
-    help(target.preview?'修改初念中的工作目录与工具设置可更新预览。':target.id?'显示当前机器与该行动保存的设置。在暂停点可以修改。':'在初念和行动记录中查看对应权限。')}
+    help(target.preview?'修改启蒙中的工作目录与工具设置可更新预览。':target.id?'显示当前机器与该行动保存的设置。在暂停点可以修改。':'在启蒙和行动记录中查看对应权限。')}
     <div id="envError" class="error" role="alert"></div>
     </div></div>`)
   const controller=new AbortController(),popup=el<HTMLDialogElement>('popup')

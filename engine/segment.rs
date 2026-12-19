@@ -53,14 +53,14 @@ impl Segment {
         let prior = read("请求")?;
         let receipt = read("回执")?;
         let thought = prev["thought"].as_str().ok_or("missing thought")?;
-        if !matches!(thought, "初念" | "梳理印象") && ThreadId::from_string(thought).is_err() {
+        if !matches!(thought, "启蒙" | "梳理印象") && ThreadId::from_string(thought).is_err() {
             return Err("invalid thought");
         }
         *dir = dir.with_file_name(thought);
         *thread = ThreadId::from_string(prior["thread_id"].as_str().ok_or("missing thread")?)
             .map_err(|_| "invalid thread")?;
         let heart: Value = serde_json::from_slice(
-            &fs::read(dir.join("心思.json")).map_err(|_| "missing continuation input")?,
+            &fs::read(dir.join("脑海.json")).map_err(|_| "missing continuation input")?,
         )
         .map_err(|_| "invalid continuation input")?;
         if ["model", "effort", "base"]
