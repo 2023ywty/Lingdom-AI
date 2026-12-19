@@ -1,11 +1,11 @@
 import {randomUUIDv7 as uuid} from 'node:crypto'
-import {existsSync,readFileSync} from 'node:fs'
+import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {actions,type WorkerFactory} from '../actions.ts'
 import {storage,presets,type Store,type Model} from '../store.ts'
 import {period} from '../heart.ts'
 import {allowed,integer,select,settings} from './config.ts'
-import {actor,address,branchRoot,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
+import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
 import {advance,define,guide,nextChange,nextWake} from './props.ts'
 import type {Cast,Performance,TheaterCommand} from './contract.ts'
 
@@ -43,8 +43,9 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       shared:!!services,
       tick:()=>s.tick,
       readLetter(path){
-        const letter=s.letters.find(l=>l.link===path&&l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id))
-        if(letter)return readFileSync(letter.link,'utf8')
+        const letter=s.letters.find(l=>l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id)
+          &&(l.link===path||letterPath(dir,l.id)===path))
+        if(letter)return letterBody(dir,letter.id)
       },
       acceptTarget:thought=>targets(c).includes(thought),
       branch(id,thought){
@@ -205,7 +206,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   function mail(tick:number){
     const groups=new Map<string,Job>()
     const deliveries=s.letters.filter(l=>l.due===tick).map(l=>({
-      l,text:l.to==='公开'?readFileSync(l.link,'utf8'):l.summary
+      l,text:l.to==='公开'?letterBody(dir,l.id):l.summary
     }))
     const events=changes()
     s.tick=tick
@@ -217,7 +218,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       for(const {actor,thought} of l.recipients){
         const key=actor+'/'+thought
         const group=groups.get(key)??{actor,thought,attempt:0,kind:'mail' as const,text:''}
-        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:l.link})+'\n'
+        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:letterPath(dir,l.id)})+'\n'
         groups.set(key,group)
       }
     }

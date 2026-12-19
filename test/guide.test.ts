@@ -19,6 +19,13 @@ test('使用说明中的请求路径与操作表覆盖本机服务',()=>{
   assert.deepEqual(ops,names(guide.split('### 操作与字段')[1],/^\| `([a-z_]+)` \|/gm))
 })
 
+test('小剧场操作表覆盖场次和剧场命令',()=>{
+  const table=guide.split('| do | 其余字段 | 结果 |')[1].split(/\r?\n\r?\n/)[0]
+  const commands=names(table,/^\| ([a-z、]+) \|/gm).flatMap(v=>v.split('、')).sort()
+  const impl=read('server/theater/index.ts')+read('server/theater/session.ts').split('switch(input.do)')[1]
+  assert.deepEqual(commands,names(impl,/(?:case |cmd\.do===)'([a-z]+)'/g))
+})
+
 test('说明里的模型工具与构思技能覆盖本机声明',()=>{
   const selector=read('engine/select_context.rs')
   const modules=names(read('engine/tools.rs'),/\b([a-z_]+)::TOOL\b/g)

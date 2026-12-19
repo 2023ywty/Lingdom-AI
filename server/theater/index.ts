@@ -6,10 +6,9 @@ import {publishDirectory} from '../publish.ts'
 import type {WorkerFactory} from '../actions.ts'
 import {script} from './config.ts'
 import type {Production,TheaterCommand,TheaterView} from './contract.ts'
-import {createShow,read,summary,type State} from './ensemble.ts'
+import {createShow,read,summary,uuidPattern,type State} from './ensemble.ts'
 import {session} from './session.ts'
 
-const uuidPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 function check(id:string){
   if(typeof id!=='string'||!uuidPattern.test(id))throw Error('剧场或场次编号无效')
   return id

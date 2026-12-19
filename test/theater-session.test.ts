@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,mkdtempDisposableSync,readFileSync} from 'node:fs'
+import {cpSync,mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomUUIDv7 as uuid} from 'node:crypto'
 import {root,runtime} from '../server/entry.ts'
@@ -61,6 +61,27 @@ test('同名分支定向投递，公开信含自己，重复调用幂等，后�
     assert.match(JSON.stringify(events),/公开原文/)
     assert.doesNotMatch(JSON.stringify(events),/私密/)
     assert.equal(stage.inspect().runs.length,0)
+  }finally{await stage.close()}
+})
+
+test('异目录恢复后，待投递的公开信只读副本，并为本次投递提供新地址',async t=>{
+  const {dir,id,state,stores}=fixture(t)
+  const letter=post(dir,state,state.cast[0],{to:'公开',summary:'摘要',body:'备份内容'},{web:true},1,stores)
+  state.opened=true;state.phase='paused'
+  const moved=dir+'副本'
+  cpSync(dir,moved,{recursive:true})
+  writeFileSync(letter.link,'备份后原库的变更')
+  // Neither recipient has a completed parent. The failure notice retains the delivered address.
+  const stage=session(moved,state,root,'',()=>{throw Error('不得调用')})
+  try{
+    stage.command({op:'theater',do:'step',id})
+    assert.equal(state.events.find(e=>e.kind==='letter')?.text,'备份内容')
+    assert.equal(state.notices.length,2)
+    for(const notice of state.notices){
+      const event=JSON.parse(JSON.parse(notice.text).原事件)
+      assert.equal(event.地址,join(moved,'往来','信件',letter.id,'正文.md'))
+    }
+    assert.equal(readFileSync(letter.link,'utf8'),'备份后原库的变更')
   }finally{await stage.close()}
 })
 

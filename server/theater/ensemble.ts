@@ -1,5 +1,5 @@
 import {randomUUIDv7 as uuid} from 'node:crypto'
-import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
+import {existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {storage,put,presets,type Store,type Model} from '../store.ts'
 import type {Envelope,Letter,Source} from '../letters.ts'
@@ -14,6 +14,7 @@ export type Notice={actor:string,thought:string,due:number,text:string,delivery:
 export type Post=Envelope&{recipients:{actor:string,thought:string}[],sentTick:number}
 export type Prior=Model&{id:string,round:number,tick:number,mode:string,ended:number}
 export type State=Omit<Performance,'runs'>&{runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],outbox?:Job[],opened:boolean,cursor:number}
+export const uuidPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 export const branchRoot=(dir:string,id:string)=>join(dir,'分支',id)
 export const read=<T>(file:string):T=>JSON.parse(readFileSync(file,'utf8'))
 export const save=(dir:string,s:State)=>put(join(dir,'场次.json'),JSON.stringify(s))
@@ -66,7 +67,7 @@ export function createShow(dir:string,id:string,script:Production,seats:Seat[],b
 }
 export function minds(store:Store,c:Cast,s:State){
   const temporary=new Set(s.runs.filter(r=>r.actor===c.id&&r.kind==='mail').flatMap(r=>[r.thought,...r.branches??[]]))
-  return readdirSync(join(store.root,'灵',c.name,'思维')).filter(t=>!temporary.has(t)&&(t==='启蒙'||/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t)))
+  return readdirSync(join(store.root,'灵',c.name,'思维')).filter(t=>!temporary.has(t)&&(t==='启蒙'||uuidPattern.test(t)))
 }
 // An append is only delivered when its token appears in the saved input.
 export function reconcileAppends(s:State,job:Job,requests:{keys:string[]}[]){
@@ -93,6 +94,21 @@ export function nextHeart(store:Store,c:Cast,s:State){
   return next
 }
 export const address=(c:Cast,t:string)=>t==='启蒙'?c.address:c.address+'/'+t
+// A saved link identifies the original delivery. Only the current show's tree supplies bytes.
+export function letterPath(dir:string,id:string){
+  if(!uuidPattern.test(id))throw Error('场内信件编号无效')
+  return join(dir,'往来','信件',id,'正文.md')
+}
+export function letterBody(dir:string,id:string){
+  const file=letterPath(dir,id)
+  let folder=dir
+  for(const part of ['往来','信件',id]){
+    folder=join(folder,part)
+    if(!lstatSync(folder).isDirectory())throw Error('场内信件目录无效')
+  }
+  if(!lstatSync(file).isFile())throw Error('场内信件正文不可用')
+  return readFileSync(file,'utf8')
+}
 export function post(dir:string,s:State,from:Cast,letter:Letter,source:Source,at:number,stores:Map<string,Store>){
   if('run' in source){
     const existing=s.letters.find(l=>'run' in l.source&&l.source.run===source.run&&l.source.call===source.call)
@@ -103,7 +119,7 @@ export function post(dir:string,s:State,from:Cast,letter:Letter,source:Source,at
   const recipients=s.cast.flatMap(c=>minds(stores.get(c.id)!,c,s)
     .filter(t=>to==='公开'?t==='启蒙':address(c,t)===to).map(thought=>({actor:c.id,thought})))
   if(!recipients.length)throw Error('收件对象不可用')
-  const id=uuid(),folder=join(dir,'往来','信件',id),link=join(folder,'正文.md')
+  const id=uuid(),folder=join(dir,'往来','信件',id),link=letterPath(dir,id)
   const envelope:Post={id,from:from.address,to,summary,link,source,recipients,sent:at,sentTick:s.tick,due:s.tick+1}
   mkdirSync(folder,{recursive:true})
   writeFileSync(link,body)

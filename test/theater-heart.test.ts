@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomUUIDv7 as uuid} from 'node:crypto'
 import {join} from 'node:path'
-import {mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
+import {cpSync,mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import test from 'node:test'
 import {setTimeout as wait} from 'node:timers/promises'
 import {initializeMind} from '../server/defaults.ts'
@@ -29,6 +29,7 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
   const [a,b]=s.cast
   const deliver=(to:string,body:string)=>post(dir,s,a,{to,summary:'短讯',body},{web:true},Date.now(),stores)
   const real=deliver(b.address,'已交付'),other=deliver(a.address,'另一收件人')
+  const archived=deliver(b.address,'副本正文')
   s.opened=true;s.phase='paused';s.tick=1
   const future=deliver(b.address,'未交付')
   future.due=3
@@ -36,16 +37,22 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
   initializeMind(join(store.root,'灵',b.name),temporary)
   s.runs.push({...model,actor:b.id,id:uuid(),thought:temporary,kind:'mail',tick:1,status:'done',attempt:0})
   s.notices.push({actor:b.id,thought:'启蒙',text:'测试',due:2,delivery:'wait'})
+  const moved=join(base.root,'恢复检查',id)
+  cpSync(dir,moved,{recursive:true})
+  writeFileSync(archived.link,'原库后来改过')
+  const local=join(moved,'往来','信件',archived.id,'正文.md')
   const input=[
     {op:'heart'},
     ...[real,other,future].map(l=>({op:'document',path:l.link})),
     {op:'document',path:real.link,text:'尝试改写'},
     {op:'remind',target:temporary,text:'无效'},
     {op:'remind',target:'启蒙',text:'下刻'},
-    {op:'status'}
+    {op:'status'},
+    {op:'document',path:archived.link},
+    {op:'document',path:local}
   ]
   const log=join(base.root,'回传.json')
-  const scene=session(dir,s,root,'',(_,args,home)=>{
+  const scene=session(moved,s,root,'',(_,args,home)=>{
     const folder=join(home!,'行动','唤醒-'+args[1])
     writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[],tools:{visible:['select_context','environment']}}))
     writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
@@ -70,16 +77,19 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
     for(let i=0;i<300&&scene.busy();i++)await wait(20)
     assert.equal(s.runs.length,2,s.reason??JSON.stringify(s.events))
     assert.equal(s.runs.at(-1)!.status,'done',s.runs.at(-1)!.error??s.reason??'未完成场内行动')
-    const [heart,read,foreign,early,write,rejected,accepted,env]=JSON.parse(readFileSync(log,'utf8'))
+    const [heart,read,foreign,early,write,rejected,accepted,env,oldLink,newLink]=JSON.parse(readFileSync(log,'utf8'))
     assert.deepEqual(heart.thoughts,['启蒙'])
     assert.equal(heart.tick,2)
     assert.ok(!('period' in heart)&&!('next' in heart))
     assert.equal(read.text,'已交付')
+    assert.equal(oldLink.text,'副本正文')
+    assert.equal(newLink.text,'副本正文')
     for(const result of [foreign,early,write,rejected])assert.ok(result.error)
-    assert.equal(readFileSync(real.link,'utf8'),'已交付')
+    assert.equal(readFileSync(join(moved,'往来','信件',real.id,'正文.md'),'utf8'),'已交付')
+    const restored=storage(branchRoot(moved,b.id),root,undefined,true,base)
     assert.equal(accepted.tick,3)
-    assert.deepEqual(store.space(b.name,temporary).inspect(2*period).pending,[])
-    const original=store.space(b.name,'启蒙').view(2*period)
+    assert.deepEqual(restored.space(b.name,temporary).inspect(2*period).pending,[])
+    const original=restored.space(b.name,'启蒙').view(2*period)
     assert.equal(original.next,3*period)
     assert.deepEqual(original.pending.map(m=>m.text),['下刻'])
     assert.equal(env.terminalDirectory,join(base.root,'终端','工作区'))
