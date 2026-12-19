@@ -204,8 +204,20 @@ impl Initial {
         telemetry: &SessionTelemetry,
         meta: &CodexResponsesMetadata,
     ) -> Result<()> {
-        let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, self.access)
+        let vision = info.input_modalities.contains(&codex_protocol::openai_models::InputModality::Image);
+        let mut access = self.access;
+        if !vision && access.is_object() {
+            access["view_image"] = json!("off");
+        }
+        let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, access)
             .map_err(|_| "open thought")?;
+        let images = self.path.join("图像.json");
+        if images.try_exists().map_err(|_| "check images")? {
+            if !vision { return Err("model does not support images"); }
+            let data = fs::read(images).map_err(|_| "read images")?;
+            mind.attach_images(serde_json::from_slice(&data).map_err(|_| "invalid images")?)
+                .map_err(|_| "attach images")?;
+        }
         let mut session = client.new_session();
         let mut seen = std::collections::HashSet::new();
         let start = Instant::now();

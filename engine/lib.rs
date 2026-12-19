@@ -11,5 +11,6 @@ mod wait;
 mod files;
 mod write_file;
 mod patch;
+mod view_image;
 mod input;
 mod dispatch;

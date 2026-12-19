@@ -29,7 +29,7 @@ const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
     TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch'][runs++]}
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -105,7 +105,7 @@ try{
   const last=first.requests[2].input.at(-1)!
   assert.equal(last.type,'function_call_output')
   const [answer]=store.pending()
-  assert.equal(JSON.parse(last.output!).id,answer.id)
+  assert.equal(JSON.parse(String(last.output!)).id,answer.id)
   assert.equal(answer.from,'乙')
   assert.equal(answer.due-at,180000)
   const second=await tick()
@@ -167,7 +167,10 @@ try{
   }
   console.log('额外两次回环请求已确认接收，手动停止和单次超时均保留请求记录。')
   const before=store.mail.list().length
-  const cut=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  const screen=await page.screenshot({clip:{x:0,y:0,width:60,height:48}})
+  const urlImage='data:image/png;base64,'+screen.toString('base64')
+  const images=[{url:urlImage,send:true},{url:urlImage,send:false}]
+  const cut=await control.act({op:'run',images,name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const interrupted=store.detail(cut)
   assert.equal(interrupted.summary.status,'failed')
@@ -179,6 +182,8 @@ try{
   const recovered=store.detail(resumed)
   assert.equal(recovered.summary.status,'done',recovered.summary.error)
   assert.equal(recovered.retryRound,2)
+  assert.deepEqual(recovered.images,interrupted.images)
+  assert.equal(recovered.images.length,2)
   assert.equal(recovered.summary.steps,9)
   assert.deepEqual(recovered.materials[0],{added:[],removed:[],content:[],source:[],order:null})
   assert.equal(recovered.measurements[0]?.identity?.thread,true)
@@ -188,7 +193,7 @@ try{
   assert.deepEqual(recovered.requests[0].input,interrupted.requests[1].input)
   assert.equal(store.mail.list().length,before+1)
   console.log('寄信后第二次推理断流，恢复输入一致，信箱只增加一封。')
-  const fork=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  const fork=await control.act({op:'run',images,name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const branch=store.detail(fork)
   assert.equal(branch.summary.status,'done',branch.summary.error)
@@ -196,7 +201,7 @@ try{
   assert.notEqual(a.thought,b.thought)
   assert.equal(b.thought,c.thought)
   assert.deepEqual(b.input.slice(0,a.input.length),a.input)
-  assert.equal(JSON.parse(b.input.at(-1)!.output!).branched,true)
+  assert.equal(JSON.parse(String(b.input.at(-1)!.output!)).branched,true)
   assert.deepEqual(c.keys,['tool','原点.md'])
   assert.deepEqual(b.parts!.slice(0,a.parts!.length),a.parts)
   assert.equal(b.parts!.at(-1)?.source,branch.receipts[0].response_id)
@@ -205,7 +210,7 @@ try{
   assert.equal(branch.history.find(h=>h.title===b.thought)?.thoughts.length,2)
   assert.ok(JSON.stringify(branch.events[0]).includes(b.thought))
   assert.deepEqual(branch.materials[1]?.added,['call/fork'])
-  assert.deepEqual(branch.materials[2],{added:['原点.md'],removed:['origin-link','call/fork'],content:[],source:[],order:null})
+  assert.deepEqual(branch.materials[2],{added:['原点.md'],removed:['origin-link','图像/1','call/fork'],content:[],source:[],order:null})
   assert.deepEqual(store.compare(fork+':2',fork+':3').materials,branch.materials[2])
   assert.equal(store.compare(fork+':1',fork+':2').after.comparison?.prefix,branch.measurements[0]?.items)
   assert.throws(()=>store.compare(fork+':1',fork+':../2'))
@@ -216,6 +221,7 @@ try{
   const varied=store.detail(variation)
   assert.equal(varied.summary.status,'done',varied.summary.error)
   assert.equal(varied.variantOf,fork)
+  assert.deepEqual(varied.images,branch.images)
   assert.deepEqual(varied.materials[0],recovered.materials[0])
   assert.equal(varied.requests[0].base,'compare')
   assert.deepEqual(varied.requests[0].input,a.input)
@@ -226,14 +232,14 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch'],visible:['select_context','send_letter'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image'],visible:['select_context','send_letter'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
   const outputs=batch.requests[1].input.filter(i=>i.type==='function_call_output')
   assert.deepEqual(outputs.map(i=>i.call_id),['select','bad','unknown','good','check','many'])
-  const results=outputs.map(i=>JSON.parse(i.output!))
+  const results=outputs.map(i=>JSON.parse(String(i.output!)))
   assert.equal(results[1].sent,false)
   assert.ok(results[2].error)
   assert.equal(results[3].sent,true)
@@ -253,7 +259,7 @@ try{
   assert.deepEqual(unloaded.tools?.visible,['select_context'])
   assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
   assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
-  const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(i.output!))
+  const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(String(i.output!)))
   assert.deepEqual(Object.keys(outputs2[0].available).sort(),['select_context','send_letter'])
   assert.ok(outputs2[1].error)
   assert.deepEqual(outputs2[2].loaded,['send_letter'])
@@ -293,7 +299,7 @@ try{
     else{
       const returns=d.requests[1].input.filter(i=>i.type==='function_call_output')
       assert.deepEqual(returns.map(i=>i.call_id),['at','read','write'])
-      assert.equal(JSON.parse(returns[2].output!).sent,decision==='allow')
+      assert.equal(JSON.parse(String(returns[2].output!)).sent,decision==='allow')
     }
   }
   console.log('独立时钟和心思对照并行分发，模型回执有序。寄信逐次确认、刷新后拒绝、停止及过期凭据检查通过。')
@@ -327,12 +333,12 @@ try{
     else{
       const item=d.requests[1].input.at(-1)!
       assert.equal(item.call_id,'question')
-      assert.deepEqual(JSON.parse(item.output!),decision==='answer'?{text}:{error:'已跳过本次问题'})
+      assert.deepEqual(JSON.parse(String(item.output!)),decision==='answer'?{text}:{error:'已跳过本次问题'})
     }
   }
   console.log('刷新后输入、多行原文、跳过、停止与过期标识通过。')
   for(const mode of ['post','branch','input']){
-    const id=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+    const id=await control.act({op:'run',images,name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
       steps:mode==='input'?5:1,toolAccess:{request_input:'initial'}})
     if(mode==='input'){
       for(let i=0;i<100&&!control.active()?.pending;i++)await pause(30)
@@ -355,7 +361,7 @@ try{
     const text=mode==='post'?'追加原文\n  第二行':''
     if(mode==='post'){
       assert.equal(sent().length,1)
-      assert.equal(JSON.parse(parts.at(-1)!.output!).id,sent()[0].id)
+      assert.equal(JSON.parse(String(parts.at(-1)!.output!)).id,sent()[0].id)
       await page.reload()
       await page.locator('#navigation [data-do=records]').click()
       await page.locator('.record[data-id="'+id+'"]').click()
@@ -365,7 +371,7 @@ try{
       await page.locator('#monitor .tag').filter({hasText:'已结束'}).waitFor()
     }else{
       if(mode==='branch')assert.notEqual(saved.pause!.thought,'初念')
-      if(mode==='input')assert.equal(JSON.parse(parts.at(-1)!.output!).text,'青色')
+      if(mode==='input')assert.equal(JSON.parse(String(parts.at(-1)!.output!)).text,'青色')
       assert.equal(control.act({op:'resume',id,after:1,steps:2}),id)
     }
     for(let i=0;i<150&&control.active();i++)await pause(30)
@@ -373,6 +379,7 @@ try{
     assert.equal(d.summary.status,'done',JSON.stringify(d.summary))
     assert.equal(d.requests.length,2)
     assert.equal(d.requests[1].thought,saved.pause!.thought)
+    assert.deepEqual(d.requests[1].keys.filter(k=>k.startsWith('图像/')),['图像/1'])
     assert.equal(d.measurements[1]?.identity?.thread,true)
     assert.deepEqual(d.requests[1].input.slice(0,parts.length),parts)
     assert.deepEqual(d.receipts[0],saved.receipts[0])
@@ -407,7 +414,7 @@ try{
     else{
       const item=d.requests[1].input.at(-1)!
       assert.equal(item.call_id,'timer')
-      const result=JSON.parse(item.output!)
+      const result=JSON.parse(String(item.output!))
       assert.deepEqual(log.find(e=>e[0]==='tool_end')?.[4],result)
       assert.equal(result.reason,end)
       assert.equal(result.elapsedMs>=result.ms,end==='elapsed')
@@ -429,12 +436,12 @@ try{
     assert.equal(d.summary.status,'done',d.summary.error)
     const replies=d.requests[1].input.filter(r=>r.type==='function_call_output')
     assert.deepEqual(replies.map(r=>r.call_id),['see','save'])
-    assert.equal(JSON.parse(replies[0].output!).text,'来自项目的文字')
+    assert.equal(JSON.parse(String(replies[0].output!)).text,'来自项目的文字')
     assert.equal(existsSync(target),allow)
     if(allow){
       assert.equal(readFileSync(target,'utf8'),'真实落盘')
-      assert.ok(JSON.parse(replies[1].output!).created)
-    }else assert.match(replies[1].output!,/未获允许/)
+      assert.ok(JSON.parse(String(replies[1].output!)).created)
+    }else assert.match(String(replies[1].output!),/未获允许/)
   }
   for(const stale of [true,false]){
     using sample=mkdtempDisposableSync(join(tmpdir(),'ly-approve-patch-'))
@@ -456,12 +463,39 @@ try{
     for(let i=0;i<150&&control.active();i++)await pause(30)
     const d=store.detail(id)
     assert.equal(d.summary.status,'done',d.summary.error)
-    const result=JSON.parse(d.requests[1].input.find(r=>r.call_id==='edit'&&r.type==='function_call_output')!.output!)
+    const result=JSON.parse(String(d.requests[1].input.find(r=>r.call_id==='edit'&&r.type==='function_call_output')!.output!))
     if(stale)assert.match(result.error,/变化/)
     else assert.equal(result.applied,true)
     assert.equal(readFileSync(target,'utf8'),stale?'外部修改':'新行\r\n')
     assert.ok(d.events[0].some(r=>(r as {event:unknown[]}).event[0]==='patch'))
   }
+  for(const allow of [false,true]){
+    using project=mkdtempDisposableSync(join(tmpdir(),'ly-image-'))
+    const directory=project.path
+    const png=await page.screenshot({clip:{x:0,y:0,width:140,height:56}})
+    writeFileSync(join(directory,'样本.png'),png)
+    const url='data:image/png;base64,'+png.toString('base64')
+    const id=await control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0],
+      directory,confirmTools:['files'],images:[{url,send:true},{url,send:false}]})
+    for(let i=0;i<180&&!control.active()?.pending;i++)await pause(30)
+    assert.equal(control.active()?.pending?.tool,'view_image',store.detail(id).summary.error)
+    await page.reload()
+    await page.locator(allow?'[data-do=allow]':'[data-do=deny]').click()
+    for(let i=0;i<150&&control.active();i++)await pause(30)
+    const d=store.detail(id)
+    assert.equal(d.summary.status,'done',d.summary.error)
+    assert.deepEqual(d.requests[0].keys,['tool','origin-link','图像/1'])
+    assert.equal(d.images.length,2)
+    assert.equal(d.requests[0].input.at(-1)?.content?.[0].image_url,d.images[0].url)
+    const output=d.requests[1].input.find(x=>x.type==='function_call_output'&&x.call_id==='see')!.output
+    if(allow){
+      assert.ok(Array.isArray(output))
+      assert.equal(output[0].type,'input_image')
+      assert.equal(output[0].detail,'original')
+      assert.match(output[0].image_url!,/^data:image\/png;base64,/)
+    }else assert.match(String(output),/未获允许/)
+  }
+  console.log('首轮附图、候选图片、项目看图逐次允许与拒绝、原生图片回执通过。')
   console.log('补丁差异、重载确认、版本冲突、成功回执与 CRLF 保留通过。')
   console.log('项目读写默认加载，刷新后拒绝或批准真实写入，回执顺序通过。')
   console.log('等待到时、重载后提前结束、完整回执续发及停止不续发通过。')

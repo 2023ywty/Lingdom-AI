@@ -43,6 +43,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     crate::files::TOOL,
     crate::write_file::TOOL,
     crate::patch::TOOL,
+    crate::view_image::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {
@@ -56,6 +57,7 @@ pub(crate) struct Call<'a, 'b> {
 pub(crate) enum Effect {
     Replace(Snapshot),
     Append(Value, Context, bool),
+    Media(Value, codex_protocol::models::FunctionCallOutputPayload),
     Failed(Value),
 }
 

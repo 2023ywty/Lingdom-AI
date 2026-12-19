@@ -1,5 +1,6 @@
 import type {State,Detail,Entry,Heart,Live,Usage,Profile,Request} from '../server/store.ts'
 import {btn,esc,help,json,modal,n,sep,time} from './ui'
+import {picture} from './pictures'
 import {groupMaterials} from '../server/materials.ts'
 import {comparison,describeMaterials,equality as change} from './compare'
 import {differences} from './patch'
@@ -18,7 +19,7 @@ const meta=(t:string)=>'<div class="hint">'+esc(t)+'</div>'
 const metrics=(values:Record<string,string>)=>`<div class="measure">${Object.entries(values).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`
 function message(entry:Entry){
   if(!entry.content?.length)return meta('无内容项')
-  return entry.content.map(c=>typeof c.text==='string'?prose(c.text):
+  return entry.content.map(c=>c.type==='input_image'&&c.image_url?picture(c.image_url,'输入图像 · '+(c.detail??'默认')):typeof c.text==='string'?prose(c.text):
     meta((c.type??'未知内容类型')+(c.detail?' · '+c.detail:''))).join('')
 }
 function tool(entry:Entry){
@@ -35,7 +36,7 @@ export function entries(items:Entry[]){
     switch(item.type){
       case 'message':return meta(item.role??'message')+message(item)
       case 'function_call':return `<div class="call">${icon('settings',15)} ${esc(tool(item))}</div>`+pre(item.arguments??'')
-      case 'function_call_output':return meta('工具回执')+(typeof item.output==='string'?pre(item.output):json(item.output??null))
+      case 'function_call_output':return meta('工具回执')+(typeof item.output==='string'?pre(item.output):Array.isArray(item.output)?message({...item,content:item.output}):json(item.output??null))
       case 'additional_tools':return fold('developer · 工具声明',json(item))
       case 'reasoning':return meta('推理项 · 详见原始记录')
       default:return json(item)
@@ -236,6 +237,7 @@ export function report(d:Detail,live?:Live){
   }).join('')
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
+    ${d.images?.length?fold('本次附图 · '+d.images.length,d.images.map((x,i)=>picture(x.url,'图像/'+(i+1)+' · '+(x.send?'随首轮发送':'仅供构思选取')+' · '+x.detail+' · '+x.width+' × '+x.height)).join('')):''}
     ${r.project?help('工作目录 · '+r.project.directory):''}
     ${d.projectMissing?help('原工作目录不可用或已被替换。历史记录仍可查阅，续发、重试和对照需要原目录。'):''}
     ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}

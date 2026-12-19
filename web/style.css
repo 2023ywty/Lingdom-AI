@@ -196,3 +196,11 @@ svg{flex-shrink:0;vertical-align:middle}
 .patch .plus{color:#96e9bd}
 .patch .minus{color:#ffacaa}
 .patch .range{color:#98caff}
+
+.picture{margin:10px 0;min-width:0}
+.picture img{display:block;max-width:100%;height:auto;border-radius:7px}
+.picture figcaption{font-size:12px;opacity:.72;line-height:1.7}
+.image-row{display:grid;grid-template-columns:84px 1fr auto;gap:10px;align-items:center}
+.image-row img{width:80px;height:64px;object-fit:contain}
+.image-row select{margin:3px 0}
+#images[hidden],#imageDetail[hidden]{display:none}

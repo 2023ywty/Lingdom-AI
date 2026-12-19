@@ -75,7 +75,7 @@ struct Composition {
 }
 
 impl Composition {
-    fn apply(&mut self, effect: Effect) -> (bool, Value) {
+    fn apply(&mut self, effect: Effect, media: &mut Option<FunctionCallOutputPayload>) -> (bool, Value) {
         match effect {
             Effect::Replace(snapshot) => {
                 self.next = snapshot.context().clone();
@@ -98,6 +98,10 @@ impl Composition {
                 }
                 self.next.parts.extend(chosen.parts);
                 self.branch |= fork;
+                (true, result)
+            }
+            Effect::Media(result, payload) => {
+                *media = Some(payload);
                 (true, result)
             }
             Effect::Failed(result) => (false, result),
@@ -277,7 +281,8 @@ pub(crate) fn dispatch(
             };
             let exact =
                 calls.len() == 1 && op.index.is_none() && matches!(effect, Effect::Replace(_));
-            let (ok, result) = plan.apply(effect);
+            let mut media = None;
+            let (ok, result) = plan.apply(effect, &mut media);
             success &= ok;
             let receipt = if let Some(index) = op.index {
                 observe(json!(["tool_step_end", id, name, index, ok]))?;
@@ -299,7 +304,7 @@ pub(crate) fn dispatch(
             round.push(
                 ResponseInputItem::FunctionCallOutput {
                     call_id: id.into(),
-                    output: FunctionCallOutputPayload::from_text(receipt.to_string()),
+                    output: media.unwrap_or_else(|| FunctionCallOutputPayload::from_text(receipt.to_string())),
                 }
                 .into(),
             );

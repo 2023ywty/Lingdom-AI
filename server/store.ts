@@ -1,3 +1,4 @@
+import type {Attachment} from './images.ts'
 import type {Preview} from './patch.ts'
 import {project,verifyProject,type Project} from './project.ts'
 import {workbenchClock,type Timing} from './clock.ts'
@@ -31,7 +32,7 @@ export type Scene='被唤醒'|'收信寄信'
 export type Model={model:string,effort:string}
 export type Mode = 'trial'|'first'|'letter'
 export type ToolMode='initial'|'deferred'|'off'
-export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch'] as const
+export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
 function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
@@ -41,20 +42,23 @@ function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):
   const files=input.files??mode,write_file=input.write_file??mode
   if(!workspace&&(files!=='off'||write_file!=='off'))throw Error('请先填写工作目录')
   if(input.apply_patch!==undefined&&input.apply_patch!==write_file)throw Error('补丁与写入共用加载设置')
-  return {files,write_file,apply_patch:write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
+  if(input.view_image!==undefined&&input.view_image!==files)throw Error('看图与读取共用加载设置')
+  return {files,view_image:files,write_file,apply_patch:write_file,clock_wait:input.clock_wait??'off',request_input:input.request_input??'off',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
 export type HostTool=keyof ToolAccess
 export type Approval={preview?:Preview,wait?:Timing,question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
+const permission=(tool:HostTool)=>tool==='apply_patch'?'write_file':tool==='view_image'?'files':tool
 function confirmations(names:HostTool[]=[]){
   if(!Array.isArray(names)||names.some(name=>!hostTools.includes(name)))throw Error('无效的确认设置')
-  return [...new Set(names.map(name=>name==='apply_patch'?'write_file' as const:name))]
+  return [...new Set(names.map(permission))]
 }
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
 type Spec = Model & {project?:Project,steps?:number,segments?:Segment[],pause?:Pause,seal?:string,confirmTools?:HostTool[],toolAccess?:ToolAccess,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
-export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:{type?:string,text?:string,detail?:string}[],output?:string}
+type Content={type?:string,text?:string,detail?:string,image_url?:string}
+export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
 export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
@@ -171,7 +175,7 @@ export function storage(root:string,assets:string){
     put(join(spirit(name),'原点.md'),text)
   }
 
-  function prepare(input:Run,baseline?:Baseline){
+  function prepare(input:Run,baseline?:Baseline,images:Attachment[]=[]){
     const {name,mode,system}=input
     if(manual().includes(name))throw Error("此灵只用于亲自收发信件")
     if(!['trial','first'].includes(mode)||typeof system!=='string')throw Error('请检查运行方式和系统上下文')
@@ -181,7 +185,7 @@ export function storage(root:string,assets:string){
     const timeout=input.timeout??90
     if(!Number.isInteger(timeout)||timeout<1||timeout>90)throw Error('单次推理超时须为 1 到 90 秒的整数')
     const workspace=input.directory===undefined||input.directory===''?undefined:project(input.directory)
-    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline,accessFor(name,input.toolAccess,workspace),confirmations(input.confirmTools),budget(input.steps),workspace)
+    return record(randomUUIDv7(),name,mode,modelFor(input),text,system,undefined,timeout,baseline,accessFor(name,input.toolAccess,workspace),confirmations(input.confirmTools),budget(input.steps),workspace,images)
   }
   function receive(letter:Envelope){
     if(manual().includes(letter.to))throw Error("此灵只用于亲自收发信件")
@@ -193,7 +197,7 @@ export function storage(root:string,assets:string){
     const id=record(letter.id,letter.to,'letter',model,origin(letter.to),system,inline)
     return {id,name:letter.to,...model,mode:'letter' as const}
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project){
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[]){
     const dir=mode==='letter'?receiptDir(id):join(evidence,'初念-'+id)
     if(mode==='letter'){
       if(existsSync(join(dir,'行动.json')))throw Error('这封信已有收信思维')
@@ -203,6 +207,7 @@ export function storage(root:string,assets:string){
     if(mode==='trial')mkdirSync(join(dir,'思维/初念/思考'),{recursive:true})
     writeFileSync(join(dir,'原点.md'),text)
     writeFileSync(join(dir,'系统提示词.txt'),system)
+    if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/初念/心思.json'),baseline.heart)
     const spec:Spec={project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:name==='默认'?[]:names(),started:Date.now(),status:'running'}
@@ -360,7 +365,9 @@ export function storage(root:string,assets:string){
     const compatible=includeEvents&&!projectMissing&&!!spec&&mode==='trial'&&text!==null&&system!=null
       &&(name==='默认'||names().includes(name))&&text===origin(name)
       &&isDeepStrictEqual(spec.people,name==='默认'?[]:names())
-    const canVary=compatible&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,['tool','origin-link'])
+    const images=includeEvents&&list.includes('图像.json')?json<Attachment[]>(join(dir,'图像.json')):[]
+    const opening=['tool','origin-link',...images.flatMap((x,i)=>x.send?['图像/'+(i+1)]:[])]
+    const canVary=compatible&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,opening)
       &&uuid.test(measurements[0]?.thread??'')
     const retryable=compatible&&['failed','stopped','interrupted'].includes(status)
       &&!!lastRequest&&requests.length===receipts.length+1
@@ -379,7 +386,7 @@ export function storage(root:string,assets:string){
     }
     const lastSegment=segments.at(-1)
     const retrySteps=retryable?Math.max(1,(lastSegment?.steps??spec?.steps??10)-(requests.length-1-(lastSegment?.after??0))):undefined
-    return {projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
+    return {images,projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
   function state(active?:Live){
@@ -396,31 +403,31 @@ export function storage(root:string,assets:string){
     return {timer:timer.snapshot(),people,records,presets,capabilities,active,manual:manual(),systems:{被唤醒:systemFor('被唤醒'),收信寄信:systemFor('收信寄信')},letters:mail.list(),receiveModel:receiveModel(),batchMinutes,skill:read(join(assets,'.agents/skills/select-context/SKILL.md')).split('---').slice(2).join('---').trim()}
   }
   function variant(id:string,system:string){
-    const {summary:r,origin,measurements,canVary}=detail(id)
+    const {summary:r,images,origin,measurements,canVary}=detail(id)
     const thread=measurements[0]?.thread
     if(!canVary||!thread||origin==null||!r.model||!r.effort)throw Error('需要来源明确、原点和名单未变的完整独立试跑')
     const {model,effort,name,timeout}=r
     const run={model,effort,name,timeout,steps:r.steps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:r.toolAccess,system,mode:'trial' as const,origin}
-    return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread})}
+    return {model,effort,name,mode:run.mode,id:prepare(run,{id,thread},images)}
   }
   function retry(id:string){
-    const {summary:r,origin,retryable,retrySteps,requests,measurements}=detail(id)
+    const {summary:r,images,origin,retryable,retrySteps,requests,measurements}=detail(id)
     if(!retryable||origin==null||r.system==null||!r.model||!r.effort)throw Error('无法恢复，请核对原点、名单、末次请求、心思与回执')
     const {model,effort,name,timeout,system}=r
     const heart=read(join(path(id),'思维',requests.at(-1)!.thought,'心思.json'))
     const thread=measurements.at(-1)?.thread
     const retry={id,round:requests.length,heart,thread:thread&&uuid.test(thread)?thread:undefined}
-    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:r.toolAccess},retry)}
+    return {model,effort,name,mode:'trial' as const,id:prepare({mode:'trial',origin,model,effort,name,timeout,system,steps:retrySteps,directory:r.project?.directory,confirmTools:r.confirmTools,toolAccess:r.toolAccess},retry,images)}
   }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
        ((tool==='request_input'||tool==='clock_wait')&&(spec.mode==='letter'||!spec.toolAccess?.[tool]))||
-       ((tool==='files'||tool==='write_file'||tool==='apply_patch')&&(!spec.project||spec.mode==='letter'||!spec.toolAccess?.[tool]))||
+       ((permission(tool)==='files'||permission(tool)==='write_file')&&(!spec.project||spec.mode==='letter'||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
-    const confirm=spec.confirmTools?.includes(tool==='apply_patch'?'write_file':tool)
+    const confirm=spec.confirmTools?.includes(permission(tool))
     return {workspace:spec.project,confirm:!!confirm,expires:(spec.segments?.at(-1)?.started??spec.started)+90_000}
   }
   return {timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,edit,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}

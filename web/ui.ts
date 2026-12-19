@@ -9,7 +9,8 @@ export const round=(op:string,title:string,glyph:Icon,id='')=>btn(op,'','round',
 export const blank=(glyph:Icon,title:string,text:string,action='')=>'<div class="empty">'+icon(glyph,30)+'<h3>'+esc(title)+'</h3><p>'+esc(text)+'</p>'+action+'</div>'
 export const area=(key:string,label:string,placeholder='',max=8000,required=true,value='',rows=4)=>'<label>'+esc(label)+'<textarea rows="'+rows+'" name="'+key+'" placeholder="'+esc(placeholder)+'" maxlength="'+max+'" '+(required?'required':'')+'>'+esc(value)+'</textarea></label>'
 export const help=(s:string)=>'<p class="help">'+esc(s)+'</p>'
-export const json=(val:unknown)=>'<pre>'+esc(JSON.stringify(val,null,2))+'</pre>'
+export const json=(val:unknown)=>'<pre>'+esc(JSON.stringify(val,(k,v)=>
+  k==='image_url'&&typeof v==='string'&&v.startsWith('data:image/')?('[图像数据 · '+v.length+' 字符，原文见行动文件]'):v,2))+'</pre>'
 export const sep='<div class="sep"></div>'
 export const item=(op:string,glyph:Icon,title:string,meta:string,id='')=>'<button type="button" class="item" data-do="'+op+'" data-id="'+esc(id)+'">'+icon(glyph,19)+'<div><strong>'+esc(title)+'</strong><small>'+esc(meta)+'</small></div>'+icon('chevron',16)+'</button>'
 export const problem=(e:unknown)=>e instanceof Error?e.message:String(e)

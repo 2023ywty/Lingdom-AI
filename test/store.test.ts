@@ -656,6 +656,34 @@ test('四类补丁统一服从写入开关，一次批准整份补丁，拒绝�
   }
 })
 
+test('工作目录看图共用读取权限，拒绝越界与伪图，截图与暂停现场一同核对',async t=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-images-'))
+  const {act,store,input,evidence}=sample(t)
+  const directory=tmp.path
+  const ask=(path:string)=>act({op:'view_image',directory,args:{path}})
+  writeFileSync(join(directory,'文字.png'),'只有文字')
+  await assert.rejects(ask('文字.png'),/解码失败/)
+  await assert.rejects(ask('../文件.png'))
+  await assert.rejects(ask('.'),/普通图片/)
+  assert.throws(()=>store.prepare({...input,directory,toolAccess:{files:'off',view_image:'initial'}}),/共用/)
+  const off=store.prepare({...input,directory,toolAccess:{files:'off'}})
+  assert.equal(store.detail(off).summary.toolAccess?.view_image,'off')
+  assert.throws(()=>store.authorize({id:off,mode:'trial',name:input.name,round:1,text:'',stopping:false},'view_image'),/无权/)
+  const url='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const {attachments}=await import('../server/images.ts')
+  const accept=(url:string)=>attachments([{url,send:false}],new AbortController().signal)
+  await assert.rejects(accept('https://example.invalid/image.png'),/请选择/)
+  const images=await accept(url)
+  assert.equal(images[0].width,1)
+  const id=store.prepare(input,undefined,images)
+  const folder=join(evidence,'初念-'+id)
+  writeFileSync(join(folder,'思维/初念/心思.json'),'{"parts":[]}')
+  writeFileSync(join(folder,'请求-01.json'),'{"input":[]}')
+  writeFileSync(join(folder,'回执-01.json'),'{"items":[]}')
+  store.finish(id,'paused',undefined,false,{after:1,thought:'初念',reason:'budget'})
+  writeFileSync(join(folder,'图像.json'),'[]')
+  assert.throws(()=>store.resume(id,1,1),/变动/)
+})
 test('行动过期后不再投递或写入，先停止再返回唯一的失败回执',t=>{
   using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-expiry-'))
   const {store,input,evidence,name}=sample(t)
@@ -667,6 +695,7 @@ test('行动过期后不再投递或写入，先停止再返回唯一的失败�
     {tool:'send_letter',args:{to,summary:'过期',body:'不应发送'}},
     {tool:'write_file',args:{path:'x',text:'不应写入'}},
     {tool:'files',args:{op:'list'}},
+    {tool:'view_image',args:{path:'x.png'}},
     {tool:'clock_now',args:{}},
     {tool:'clock_wait',args:{ms:1}},
   ]

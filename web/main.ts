@@ -1,5 +1,6 @@
 import './style.css'
 import {openPatch} from './patch'
+import {bindPictures} from './pictures'
 import {openFiles} from './files'
 import {timerView} from './clock'
 import {pin,showComparison} from './compare'
@@ -77,6 +78,7 @@ function show(view:Page){
     panel('初念',p.name+' · '+(p.birth.domain||(p.name==='默认'?'默认模板':'域未填写')),launch(p,state,a),
       state.active?btn('live','查看正在运行的思维','primary full','pulse'):
       '<span class="hint">使用本机订阅额度</span>'+btn('run','','primary','play'))
+    bindPictures(a)
     const system=el<HTMLTextAreaElement>('system')
     // Setting the value also preserves the first newline in a multiline prompt.
     system.value=a.system
@@ -161,13 +163,15 @@ function people(){
 async function run(){
   if(busy||state.active)return
   const a=draft()
+  if(a.loading)throw Error('图片读取中，请稍候')
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
     const toolAccess={...a.toolAccess}
-    delete toolAccess.apply_patch
+    delete toolAccess.apply_patch;delete toolAccess.view_image
     if(!a.directory){delete toolAccess.files;delete toolAccess.write_file}
-    const id=await act({op:'run',directory:a.directory,name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
+    const id=await act({op:'run',...(a.images?.length?{images:a.images}:{}),directory:a.directory,name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
+    a.images=undefined
     await inspect(id)
   }finally{busy=false}
 }
@@ -285,7 +289,7 @@ async function doAction(op:string,id:string){
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
       const toolAccess={...r.toolAccess}
-      delete toolAccess.apply_patch
+      delete toolAccess.apply_patch;delete toolAccess.view_image
       if(!r.project){delete toolAccess.files;delete toolAccess.write_file}
       drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')

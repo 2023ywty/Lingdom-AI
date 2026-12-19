@@ -126,6 +126,28 @@ impl Thinking {
             menu,
         })
     }
+    pub fn attach_images(&mut self, images: Vec<Value>) -> Result<(), String> {
+        use codex_protocol::models::{ContentItem, ResponseInputItem};
+        let opening = !self.archive.0.join("心思.json").try_exists().map_err(|e| e.to_string())?;
+        let mut ctx = self.current.context().clone();
+        for (i, mut image) in images.into_iter().enumerate() {
+            let key = format!("图像/{}", i + 1);
+            let (image_ref, detail) = crate::view_image::take_image(&mut image)?;
+            let item = ResponseInputItem::Message {
+                role: "user".into(),
+                content: vec![ContentItem::InputImage { image: image_ref, detail: Some(detail) }],
+                phase: None,
+            };
+            let part = Part::new(&key, [ResponseItem::from(item)]);
+            let label = format!("截图 {} × {}", image["width"], image["height"]);
+            self.menu.offer(&key, &label, part.clone())?;
+            if opening && image["send"] == true {
+                ctx.parts.insert(key, part);
+            }
+        }
+        self.current = ctx.snapshot();
+        Ok(())
+    }
     pub fn append_input(&mut self, round: i32, text: &str) {
         let mut ctx = self.current.context().clone();
         ctx.parts.insert(

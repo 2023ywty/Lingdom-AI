@@ -1,4 +1,5 @@
 import {planPatch,commitPatch,type PatchArgs,type Plan} from './patch.ts'
+import {viewImage,type ImageArgs} from './images.ts'
 import {files,type FileArgs} from './files.ts'
 import {writeText,type WriteArgs} from './project.ts'
 import {task,type Handler} from './task.ts'
@@ -7,7 +8,7 @@ import {clockWait,duration} from './clock.ts'
 import {hostTools,type Live,type Store} from './store.ts'
 import type {Letter,Source,Envelope} from './letters.ts'
 
-type Request={call:string}&({tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
+type Request={call:string}&({tool:'view_image',args:ImageArgs}|{tool:'apply_patch',args:PatchArgs}|{tool:'files',args:FileArgs}|{tool:'write_file',args:WriteArgs}|{tool:'clock_wait',args:{ms:number}}|{tool:'request_input',args:{question:string}}|{tool:'send_letter',args:Letter}|{tool:'clock_now',args:Record<string,never>})
 type Decision='allowed'|'denied'|'cancelled'|'expired'|'closed'
 
 // The worker waits for one matching reply. Bind each decision to that exact invocation.
@@ -86,8 +87,9 @@ export function execution(store:Store,live:Live,clock:()=>string,
           throw Error('补丁工作目录或授权已失效')
         return answer(commitPatch(plan,plan.preview.version))
       }
-      if(tool==='files'||tool==='write_file'){
+      if(tool==='files'||tool==='view_image'||tool==='write_file'){
         if(!workspace)throw Error('工作目录授权已失效')
+        if(tool==='view_image')return runTask(({signal})=>viewImage(workspace,args,signal),expires)
         if(tool==='write_file')return answer(writeText(workspace,args))
         return runTask(async({signal})=>{
           if(args.op==='watch')live.watch={path:args.path??'.',ms:args.ms??5000}

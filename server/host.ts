@@ -49,10 +49,12 @@ export async function serve(key:string){
         const parts:Buffer[]=[]
         for await(const part of req){
           size+=part.length
-          if(size>1024*1024)return reply(413,{error:'请求超过 1 MB'})
+          if(size>25*1024*1024)return reply(413,{error:'含图请求超过 25 MiB'})
           parts.push(part)
         }
         const action=JSON.parse(Buffer.concat(parts).toString('utf8'))
+        if(size>1024*1024&&(action?.op!=='run'||!Array.isArray(action.images)||
+          Buffer.byteLength(JSON.stringify({...action,images:undefined}))>1024*1024))return reply(413,{error:'请求超过 1 MB'})
         const abort=new AbortController()
         res.once('close',()=>abort.abort())
         return reply(200,{value:await control.act(action,abort.signal)})
