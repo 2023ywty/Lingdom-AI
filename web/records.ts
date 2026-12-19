@@ -244,8 +244,11 @@ export function report(d:Detail,live?:Live){
   return `<div id="monitor">
     <div class="line"><span class="meta">${esc(model(r.model))} · ${esc(r.effort)}　${time(r.started)}</span><span class="tag">${status[r.status]}</span></div>
     ${d.images?.length?fold('本次附图 · '+d.images.length,d.images.map((x,i)=>picture(x.url,'图像/'+(i+1)+' · '+(x.send?'随首轮发送':'仅供构思选取')+' · '+x.detail+' · '+x.width+' × '+x.height)).join('')):''}
+    ${r.toolAccess?btn('environment',d.pause?'查看与修改环境':'查看环境','under','box',r.id):''}
+    ${live||d.pause?btn('terminal','使用行动环境启动终端','under','terminal',r.id):''}
+    ${d.environmentChanges?.length?fold('环境变化 · '+d.environmentChanges.length,json(d.environmentChanges)):''}
     ${r.project?help('工作目录 · '+r.project.directory):''}
-    ${d.projectMissing?help('原工作目录不可用或已被替换。历史记录仍可查阅，续发、重试和对照需要原目录。'):''}
+    ${d.projectMissing?help('工作目录不可用或已被替换。暂停中的行动可以重新接入后续发。'):''}
     ${live?.communicating?help('正在等待 HTTP 响应'):''}
     ${live?.searching?help('正在等待网络搜索回执'):''}
     ${live?.watch?help('正在监听 '+live.watch.path+' · 最多 '+live.watch.ms+' ms') :''}

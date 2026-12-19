@@ -80,7 +80,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         "-Command".into(),
         script,
     ];
-    let env = std::env::vars().collect();
+    let mut env = std::env::vars().collect::<std::collections::HashMap<_, _>>();
+    if let Some(values) = init["variables"].as_object() {
+        for (key, value) in values {
+            env.retain(|k, _| k.to_uppercase() != key.to_uppercase());
+            env.insert(key.clone(), value.as_str().ok_or("invalid environment value")?.into());
+        }
+    }
     let mut p = if init["tty"] == true {
         spawn_pty_process(
             shell,

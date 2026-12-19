@@ -95,6 +95,7 @@ function show(view:Page){
     directory.oninput=()=>{
       a.directory=directory.value.trim()
       el('projectControls').hidden=!a.directory
+      if(a.directory)el<HTMLDetailsElement>('filePolicy').open=true
     }
     const preset=el<HTMLSelectElement>('preset')
     const steps=el<HTMLSelectElement>('steps')
@@ -168,6 +169,15 @@ function people(){
     item('select',x.name===p.name?'tick':'lotus',x.name,state.manual.includes(x.name)?'亲自收发信件':x.domain||'域未填写',x.name)).join('')+
     item('select','box','默认','初始模板 · 仅供查看与试跑','默认')+'</div>'+sep+btn('create','新建灵','primary full','add'))
 }
+function launchScope(){
+  const a=draft(),toolAccess={...a.toolAccess}
+  delete toolAccess.apply_patch;delete toolAccess.view_image
+  if(!a.directory){
+    if(toolAccess.files==='initial')delete toolAccess.files
+    if(toolAccess.write_file==='initial')delete toolAccess.write_file
+  }
+  return {name:p.name,directory:a.directory,toolAccess,confirmTools:a.confirmTools}
+}
 async function run(){
   if(busy||state.active)return
   const a=draft()
@@ -175,10 +185,7 @@ async function run(){
   if(a.timeout!==undefined&&(!Number.isInteger(a.timeout)||a.timeout<1||a.timeout>90))throw Error('请输入 1 到 90 秒的整数')
   busy=true
   try{
-    const toolAccess={...a.toolAccess}
-    delete toolAccess.apply_patch;delete toolAccess.view_image
-    if(!a.directory){delete toolAccess.files;delete toolAccess.write_file}
-    const id=await act({op:'run',...(a.images?.length?{images:a.images}:{}),directory:a.directory,name:p.name,origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,toolAccess,confirmTools:a.confirmTools,mode:a.mode,...state.presets[a.preset]})
+    const id=await act({op:'run',...(a.images?.length?{images:a.images}:{}),...launchScope(),origin:p.origin,system:a.system,steps:a.steps,timeout:a.timeout,mode:a.mode,...state.presets[a.preset]})
     a.images=undefined
     await inspect(id)
   }finally{busy=false}
@@ -192,9 +199,13 @@ async function doAction(op:string,id:string){
     case 'far':map?.zoom(1.4);return
     case 'reset':map?.all();return
     case 'people':people();return
+    case 'environment':{
+      const target=id&&d?.summary.id===id?{id,after:d.pause?.after}:page==='launch'?{preview:launchScope()}:{}
+      return (await import('./environment')).openEnvironment(target,()=>inspect(id))
+    }
     case 'http_request':return openHttp(id)
     case 'web_search':return openSearch([...new Set(state.presets.map(p=>p.model))])
-    case 'terminal':return (await import('./terminal')).openTerminal(page==='launch'?draft().directory:undefined)
+    case 'terminal':return (await import('./terminal')).openTerminal(id?d?.summary.project?.directory:page==='launch'?draft().directory:undefined,id||undefined)
     case 'patch':return openPatch(draft().directory!)
     case 'project':return openFiles(draft().directory!)
     case 'timer':
@@ -299,16 +310,19 @@ async function doAction(op:string,id:string){
       const r=d.summary
       const preset=state.presets.findIndex(x=>x.model===r.model&&x.effort===r.effort)
       if(preset===-1||r.system==null)throw Error('这条记录缺少可复用的设置')
-      const toolAccess={http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
+      const toolAccess={environment:'off' as const,http_request:'off' as const,web_search:'off' as const,terminal:'off' as const,...r.toolAccess}
       delete toolAccess.apply_patch;delete toolAccess.view_image
-      if(!r.project){delete toolAccess.files;delete toolAccess.write_file}
+      if(!r.project){
+        delete toolAccess.files;delete toolAccess.write_file
+        if(r.onAttach){toolAccess.files=r.onAttach.files;toolAccess.write_file=r.onAttach.write_file}
+      }
       drafts.set(p.name,{preset,directory:d.projectMissing?undefined:r.project?.directory,steps:r.steps,timeout:r.timeout,toolAccess,confirmTools:r.confirmTools,mode:'trial',system:r.system})
       show('launch')
       notify(d.projectMissing?'原目录已失效，复用时已清空工作目录。':d.origin===p.origin?'已载入模型与系统上下文':'已载入设置。原点以当前版本为准。')
       return
     }
     case 'status':modal('本机服务',help(location.origin+' · Codex Core')+help('网页已连接本机服务。初念和自动收信会使用本机订阅。')+
-      help('拖动旋转，滚轮缩放。可用左上角的灵域标记回到全景。')+btn('refresh','重新读取文件','plain','cycle'));return
+      help('拖动旋转，滚轮缩放。可用左上角的灵域标记回到全景。')+btn('environment','本机环境','plain','box')+btn('refresh','重新读取文件','plain','cycle'));return
     case 'refresh':popup.close();return select(p.name)
   }
 }

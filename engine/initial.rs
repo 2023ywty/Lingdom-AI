@@ -50,6 +50,7 @@ pub struct Initial {
     prompt: String,
     people: Vec<String>,
     access: Value,
+    attached: Option<Value>,
     letter: Option<Incoming>,
 }
 
@@ -85,6 +86,7 @@ impl Initial {
         let mut timeout_secs = 90;
         let mut people = vec![];
         let mut access = Value::Null;
+        let mut attached = None;
         let mut letter = None;
         let mut segment = Segment::default();
         let (path, dir, prompt) = if args[0] == "--workbench" {
@@ -103,6 +105,10 @@ impl Initial {
             )
             .map_err(|_| "invalid action")?;
             access = spec["toolAccess"].clone();
+            if spec["pause"]["after"].is_number()
+                && spec["environment"]["attachedAfter"] == spec["pause"]["after"] {
+                attached = Some(access.clone());
+            }
             timeout_secs = spec["timeout"].as_u64().unwrap_or(90);
             if !(1..=90).contains(&timeout_secs) {
                 return Err("invalid timeout");
@@ -192,6 +198,7 @@ impl Initial {
             prompt,
             people,
             access,
+            attached,
             letter,
         })
     }
@@ -211,6 +218,9 @@ impl Initial {
         }
         let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, access)
             .map_err(|_| "open thought")?;
+        if let Some(modes) = self.attached {
+            mind.attach_project(&modes, vision).map_err(|_| "resume project tools")?;
+        }
         let images = self.path.join("图像.json");
         if images.try_exists().map_err(|_| "check images")? {
             if !vision { return Err("model does not support images"); }
@@ -341,7 +351,12 @@ impl Initial {
                 return Err("incomplete response");
             }
             if stop.exists() { return Err("stopped before tools"); }
+            let mut activation = None;
             let result = mind.dispatch(&reply, Some(&mut host_tool), &mut |event| {
+                if event[0] == "tool_end" && event[2] == "environment" && event[3] == true
+                    && event[4]["activated"].is_object() {
+                    activation = Some(event[4]["activated"].clone());
+                }
                 if (event[0] == "tool_begin" || event[0] == "tool_step") && stop.exists() {
                     record(json!(["tool_rejected",event[1],"stopped",event[2]]));
                     return Err("stopped before tool".into());
@@ -354,10 +369,13 @@ impl Initial {
                 record(json!(["branch", mind.path().file_name().unwrap().to_string_lossy(), next.path().file_name().unwrap().to_string_lossy()]));
             }
             if failed.get() { return Err("incomplete event log"); }
-            let Some(next) = result.map_err(|e| {
+            let Some(mut next) = result.map_err(|e| {
                 eprintln!("{e}");
                 "compose failed"
             })? else { return Ok(()); };
+            if let Some(modes) = activation {
+                next.attach_project(&modes, vision).map_err(|_| "activate project tools")?;
+            }
             if let Some(reason) = segment.pause(&self.path, n) {
                 let thought = next.path().file_name().unwrap().to_string_lossy();
                 Action::new(&next, &self.prompt).persist(info, &effort)

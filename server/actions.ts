@@ -21,10 +21,11 @@ export type PatchCommand={op:'apply_patch',directory:string,args:PatchArgs,versi
 export type ImageCommand={op:'view_image',directory:string,args:ImageArgs}
 type RunCommand={op:'run',system?:string}&Omit<Run,'system'>
 type ImageRun=RunCommand&{images:Upload[]}
-export type TerminalCommand={op:'terminal',directory?:string,args:TerminalArgs}
+export type TerminalCommand={op:'terminal',id?:string,directory?:string,args:TerminalArgs}
 export type SearchCommand={op:'web_search',model?:string,session?:string,args:SearchArgs}
 export type HttpCommand={op:'http_request',args:HttpArgs}
-export type Command=HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type EnvironmentCommand={op:'environment',args:Parameters<Store['environmentFor']>[0]}&Parameters<Store['environmentFor']>[2]
+export type Command=EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'create',name:string,fields:Record<string,string>}
   | {op:'edit',name:string,previous:string,origin:string}
@@ -134,6 +135,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:EnvironmentCommand,signal?:AbortSignal):ReturnType<Store['environmentFor']>
   function act(input:HttpCommand,signal?:AbortSignal):ReturnType<Store['http']['execute']>
   function act(input:SearchCommand,signal?:AbortSignal):ReturnType<Store['search']['execute']>
   function act(input:TerminalCommand,signal?:AbortSignal):ReturnType<Store['terminal']['execute']>
@@ -147,14 +149,19 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     const abort=signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal
     abort.throwIfAborted()
     switch(input.op){
+      case 'environment':return store.environmentFor(input.args,abort,input)
       case 'http_request':return store.http.execute(input.args,abort)
       case 'web_search':{
         const model=input.model??presets[0].model
         if(!presets.some(p=>p.model===model))throw Error('请检查搜索使用的模型')
         return store.search.execute(input.args,model,abort,input.session)
       }
-      case 'terminal':return store.terminal.execute(input.args,abort,
-        input.directory&&input.args?.op==='start'?project(input.directory):undefined)
+      case 'terminal':{
+        if(input.id&&input.directory)throw Error('请选择行动或独立启动目录')
+        const scope=input.id&&input.args?.op==='start'?store.terminalScope(input.id):undefined
+        const workspace=input.directory&&input.args?.op==='start'?project(input.directory):scope?.project
+        return store.terminal.execute(input.args,abort,workspace,undefined,scope?.variables)
+      }
       case 'view_image':return viewImage(project(input.directory),input.args,abort)
       case 'apply_patch':return patch(input,abort)
       case 'files':return files(project(input.directory),input.args,abort)

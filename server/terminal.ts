@@ -1,3 +1,4 @@
+import {defaultDirectory} from './environment.ts'
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {appendFileSync,mkdirSync} from 'node:fs'
@@ -27,11 +28,11 @@ function validate(a:TerminalArgs){
   if(a.op==='write'&&(typeof a.text!=='string'||!a.text))throw Error('请提供输入原文')
 }
 
-function open(folder:string,directory:string,command:string,tty:boolean,source?:Source){
+function open(folder:string,directory:string,command:string,tty:boolean,source?:Source,variables?:Record<string,string>){
   const id=randomUUID(),started=Date.now(),log=join(folder,id+'.jsonl')
   const meta={id,started,directory,command,tty,source}
   const record=(event:unknown)=>appendFileSync(log,JSON.stringify({at:Date.now(),event})+'\n')
-  record(['start',meta])
+  record(['start',meta,variables])
   const child=spawn(join(core,binary),['--terminal'],{cwd:core,windowsHide:true,stdio:'pipe'})
   const stream={stdout:new StringDecoder(),stderr:new StringDecoder()}
   const chunks:Chunk[]=[]
@@ -86,7 +87,7 @@ function open(folder:string,directory:string,command:string,tty:boolean,source?:
     for(const finish of ack.values())finish(false)
     for(const wake of notify)wake(true)
   })
-  send({directory,command,tty})
+  send({directory,command,tty,variables})
   function stop(){
     if(!ended&&!stopping){
       stopping=true
@@ -158,15 +159,15 @@ export function terminals(root:string){
   const sessions=new Map<string,ReturnType<typeof open>>()
   let closing=false
   const list=()=>Array.from(sessions.values(),p=>p.status()).reverse()
-  async function execute(a:TerminalArgs,signal:AbortSignal,workspace?:Project,source?:Source){
+  async function execute(a:TerminalArgs,signal:AbortSignal,workspace?:Project,source?:Source,variables?:Record<string,string>){
     validate(a)
     signal.throwIfAborted()
     if(closing)throw Error('服务正在退出')
     if(a.op==='list')return {sessions:list()}
     if(a.op==='start'){
-      const directory=workspace?verifyProject(workspace).directory:join(folder,'工作区')
+      const directory=workspace?verifyProject(workspace).directory:defaultDirectory(root)
       mkdirSync(workspace?folder:directory,{recursive:true})
-      const p=open(folder,directory,a.command,a.tty??false,source)
+      const p=open(folder,directory,a.command,a.tty??false,source,variables)
       sessions.set(p.status().id,p)
       for(const old of list().filter(x=>!x.running).slice(32))sessions.delete(old.id)
       return p.run(a,signal,source)

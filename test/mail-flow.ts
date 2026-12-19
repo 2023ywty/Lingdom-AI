@@ -2,6 +2,7 @@
 // No writable request from this test reaches the user's service. No extra application port.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
+import {realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {existsSync,mkdirSync,mkdtempDisposableSync,writeFileSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -29,13 +30,15 @@ const store=storage(dir,root,async({id,model,args},_signal,submit)=>{
 })
 const intro="灵域，AI-native world，L'灵 est condamné à être libre。——To 灵"
 store.saveSystem('收信寄信','',intro+'\n信件地址：\n对方留言：')
+using envProject=mkdtempDisposableSync(join(tmpdir(),'ly-env-test-'))
+writeFileSync(join(envProject.path,'marker.txt'),'ATTACHED_FILE')
 let at=Date.now(),runs=0
 const control=actions(store,cwd,(_core,args)=>spawn(exe,['--ignored','--exact','mail_worker::run','--nocapture','--quiet'],{
   cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:12000,
   env:{...process.env,CODEX_HOME:join(temp,'home'),CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
     OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-    TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
-      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image','search','search','search','http','http'][runs++]}
+    TEST_PROJECT:envProject.path,TEST_ACTION:JSON.stringify(args),TEST_REPLY:['1','0','stall','stall','fail_after_mail','resume','branch','resume','batch','discover','confirm','confirm','confirm','input','input','input',
+      'pause_post','continue','pause_branch','continue','pause_input','continue','elapsed','wait','wait','files','files','patch','patch','image','image','search','search','search','http','http','environment'][runs++]}
 }),()=>at)
 const browser=await chromium.launch({channel:'msedge',headless:true})
 try{
@@ -89,6 +92,7 @@ try{
   assert.equal(first.summary.name,'乙')
   assert.equal(first.requests.length,3)
   assert.ok(first.requests.every(r=>r.tools?.visible.includes('terminal')))
+  assert.equal(first.requests[0].tools?.access?.environment,'deferred')
   assert.equal(first.requests[0].tools?.access?.http_request,'deferred')
   assert.equal(first.requests[0].tools?.access?.web_search,'deferred')
   assert.equal(first.events.length,3)
@@ -241,8 +245,8 @@ try{
   for(let i=0;i<150&&control.active();i++)await pause(50)
   const batch=store.detail(batchId)
   assert.equal(batch.summary.status,'done',batch.summary.error)
-  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request'],visible:['select_context','send_letter','terminal'],
-    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial',web_search:'deferred',http_request:'deferred'}})
+  assert.deepEqual(batch.requests[0].tools,{registered:['select_context','send_letter','clock_now','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment'],visible:['select_context','send_letter','terminal'],
+    access:{select_context:'initial',send_letter:'initial',clock_now:'deferred',request_input:'off',clock_wait:'off',files:'off',write_file:'off',apply_patch:'off',view_image:'off',terminal:'initial',web_search:'deferred',http_request:'deferred',environment:'deferred'}})
   const events=batch.events[0].map(r=>(r as {event:unknown[]}).event)
   assert.deepEqual(events.filter(e=>e[0]==='tool_end').map(e=>[e[1],e[3]]),[['select',true],['bad',false],['good',true],['check',true],['many',false]])
   assert.deepEqual(events.filter(e=>e[0]==='tool_rejected').map(e=>e[1]),['unknown'])
@@ -269,7 +273,7 @@ try{
   assert.deepEqual(after.tools?.visible,['select_context','send_letter'])
   assert.deepEqual(after.input.slice(0,unloaded.input.length),unloaded.input)
   const outputs2=after.input.filter(i=>i.type==='function_call_output').map(i=>JSON.parse(String(i.output!)))
-  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['http_request','select_context','send_letter','web_search'])
+  assert.deepEqual(Object.keys(outputs2[0].available).sort(),['environment','http_request','select_context','send_letter','web_search'])
   assert.ok(outputs2[1].error)
   assert.deepEqual(outputs2[2].loaded,['send_letter'])
   assert.match(outputs2[3].error,/not loaded/)
@@ -374,6 +378,20 @@ try{
       await page.reload()
       await page.locator('#navigation [data-do=records]').click()
       await page.locator('.record[data-id="'+id+'"]').click()
+      await page.locator('#monitor [data-do=environment]').click()
+      await page.locator('#envOverview').getByText(/Windows/).first().waitFor()
+      await page.locator('#envPath').fill(envProject.path)
+      await page.locator('#envEdits').fill('LY_RESUMED=kept')
+      await page.locator('#envSave').click()
+      await page.locator('#monitor').getByText('环境变化 · 1',{exact:true}).waitFor()
+      const revision=store.detail(id).environmentChanges!
+      assert.equal(revision.length,1)
+      assert.equal(revision[0].directory,realpathSync.native(envProject.path))
+      await assert.rejects(control.act({op:'environment',id,after:1,revision:0,args:{op:'change',directory:envProject.path}}),/暂停点/)
+      const newStore=storage(dir,root)
+      assert.equal(newStore.terminalScope(id).variables?.LY_RESUMED,'kept')
+      const term=await control.act({op:'terminal',id,args:{op:'start',command:'Write-Output $env:LY_RESUMED; Get-Content marker.txt',waitMs:5000}})
+      assert.ok('output' in term&&/kept[\s\S]*ATTACHED_FILE/.test(term.output.map(x=>x.text).join('')))
       await page.locator('[data-do=resume]').click()
       await page.locator('#popup textarea[name=text]').fill(text)
       await page.locator('#popup button[type=submit]').click()
@@ -392,7 +410,11 @@ try{
     assert.equal(d.measurements[1]?.identity?.thread,true)
     assert.deepEqual(d.requests[1].input.slice(0,parts.length),parts)
     assert.deepEqual(d.receipts[0],saved.receipts[0])
-    assert.equal(d.requests[1].input.length,parts.length+(text?1:0))
+    if(mode==='post'){
+      assert.ok(d.requests[1].tools?.visible.includes('files'))
+      assert.ok(d.requests[1].tools?.visible.includes('apply_patch'))
+      assert.equal(d.requests[1].input.filter(i=>i.type==='additional_tools').length>1,true)
+    }else assert.equal(d.requests[1].input.length,parts.length+(text?1:0))
     if(text)assert.equal(d.requests[1].input.at(-1)?.content?.[0].text,text)
     assert.throws(()=>control.act({op:'resume',id,after:1,steps:1}),/失效/)
     assert.equal(sent().length,mode==='post'?1:0)
@@ -559,6 +581,21 @@ try{
       assert.deepEqual(store.http.recent()[0].source,{run:id,call:'get',round:2})
     }
   }
+  const envId=control.act({op:'run',name:'甲',mode:'trial',system:intro,origin:store.profile('甲').origin,...presets[0]})
+  for(let i=0;i<250&&control.active();i++)await pause(30)
+  const envRun=store.detail(envId)
+  assert.equal(envRun.summary.status,'done',envRun.summary.error)
+  assert.equal(envRun.summary.project?.directory,realpathSync.native(envProject.path))
+  assert.ok(!envRun.requests[0].tools?.visible.includes('environment'))
+  assert.ok(envRun.requests[1].tools?.visible.includes('environment'))
+  assert.ok(!envRun.requests[1].tools?.visible.includes('files'))
+  assert.ok(envRun.requests[2].tools?.visible.includes('files'))
+  assert.ok(envRun.requests[2].tools?.visible.includes('apply_patch'))
+  assert.match(String(envRun.requests[3].input.find(i=>i.type==='function_call_output'&&i.call_id==='read_env')!.output),/ATTACHED_FILE/)
+  const envVariant=store.variant(envId,'control')
+  assert.equal(store.detail(envVariant.id).summary.project,undefined)
+  store.finish(envVariant.id,'stopped')
+  console.log('环境按需加载、首次接入新增文件工具、实际读取与续发通过。')
   console.log('HTTP 按需加载、拒绝未发送、默认直连固定端口与续发通过。')
   console.log('搜索按需加载、逐次拒绝与允许、指定文字、结构化来源和正文分离通过。')
   console.log('首轮附图、候选图片、项目看图逐次允许与拒绝、原生图片回执通过。')

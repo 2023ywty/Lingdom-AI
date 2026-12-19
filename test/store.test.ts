@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {mkdtempDisposableSync,mkdirSync,readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync,readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
@@ -767,4 +768,78 @@ test('工作台计入在途搜索，关闭等取消回执落盘，退出期间�
   const row=store.search.recent()[0]
   assert.equal(row.error,'搜索已取消')
   assert.equal(row.key,(await work).key)
+})
+
+test('行动环境切换目录、终端继承与恢复，首次接入遵守显式关闭',async t=>{
+  const {store,name,evidence,input,act}=sample(t)
+  using a=mkdtempDisposableSync(join(tmpdir(),'ly-env-a-'))
+  using b=mkdtempDisposableSync(join(tmpdir(),'ly-env-b-'))
+  writeFileSync(join(a.path,'marker.txt'),'first')
+  writeFileSync(join(b.path,'marker.txt'),'second')
+  const id=store.prepare({...input,toolAccess:{write_file:'off'}})
+  const live:Live={id,name,round:1,mode:'trial',text:'',stopping:false}
+  const request=(visible:string[])=>writeFileSync(join(evidence,'初念-'+id,'请求-0'+live.round+'.json'),JSON.stringify({tools:{visible},input:[]}))
+  async function invoke(tool:string,args:unknown){
+    const ack=Promise.withResolvers<any>()
+    const env=execution(store,live,()=>'',()=>{throw Error('unexpected mail')},ack.resolve,()=>{})
+    env.request(JSON.stringify({call:'unit-'+crypto.randomUUID(),tool,args}))
+    const {result}=await ack.promise
+    env.close()
+    return result
+  }
+  request(['environment','terminal'])
+  const variable='LY_LOCAL_'+crypto.randomUUID().slice(0,8)
+  const start=async(tty=false)=>invoke('terminal',{op:'start',tty,waitMs:4500,
+    command:'Get-Content marker.txt; Write-Output ("VAL="+$env:'+variable+')'})
+  const text=(r:any)=>r.output.map((x:any)=>x.text).join('')
+  try{
+    const first=await invoke('environment',{op:'change',directory:a.path,variables:[{name:variable,value:'本次'}]})
+    assert.equal(first.activated.files,'initial')
+    assert.equal(first.activated.apply_patch,'off')
+    assert.match((await invoke('files',{op:'read',path:'marker.txt'})).error,/声明/)
+    live.round=2
+    request(['environment','terminal','files','write_file'])
+    assert.equal((await invoke('files',{op:'read',path:'marker.txt'})).text,'first')
+    assert.match((await invoke('write_file',{path:'marker.txt',text:'no'})).error,/无权/)
+    assert.match(text(await start()),/first[\s\S]*VAL=本次/)
+    const broken=await invoke('environment',{op:'change',directory:b.path,variables:[{name:'bad=name',value:'x'}]})
+    assert.ok(broken.error)
+    assert.equal((await invoke('environment',{op:'status'})).project,realpathSync.native(a.path))
+    await invoke('environment',{op:'change',directory:b.path})
+    assert.equal((await invoke('files',{op:'read',path:'marker.txt'})).text,'second')
+    assert.match(text(await start(true)),/second[\s\S]*VAL=本次/)
+    assert.equal(process.env[variable],undefined)
+    const manual=await act({op:'environment',args:{op:'variables',names:[variable]}})
+    assert.ok('variables' in manual&&'missing' in manual.variables![0])
+    await invoke('environment',{op:'change',variables:[{name:variable.toLowerCase()}]})
+    assert.equal((await invoke('environment',{op:'variables',names:[variable]})).variables[0].missing,true)
+    assert.doesNotMatch(text(await start()),/VAL=本次/)
+    await assert.rejects(act({op:'environment',id,args:{op:'change',directory:a.path}}),/暂停点/)
+  }finally{store.finish(id,'done');await store.terminal.close()}
+})
+
+test('自动收信按需接入项目，文件按下一轮声明开放，延迟读取不提前加载',async t=>{
+  const {store,evidence,name,input}=sample(t)
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'ly-receive-'))
+  writeFileSync(join(tmp.path,'marker.txt'),'letter')
+  const letter=store.mail.send(name,{to:name,summary:'test',body:'fixture'},{web:true},Date.now())
+  const {id}=store.receive(letter)
+  const live:Live={name,id,round:1,mode:'letter',text:'',stopping:false}
+  for(const [round,visible] of [[1,['environment']],[2,['files']]] as const){
+    live.round=round
+    writeFileSync(join(evidence,'收信-'+id,'请求-0'+round+'.json'),JSON.stringify({tools:{visible},input:[]}))
+    if(round===1){
+      assert.equal(store.detail(id).summary.toolAccess?.environment,'deferred')
+      store.authorize(live,'environment')
+      const r=await store.environmentFor({op:'change',directory:tmp.path},new AbortController().signal,{id},{live,call:'change'})
+      assert.ok(r.op==='change'&&r.activated?.write_file==='initial')
+      assert.throws(()=>store.authorize(live,'files'),/声明/)
+    }else assert.equal(store.authorize(live,'files').workspace?.directory,realpathSync.native(tmp.path))
+  }
+  store.finish(id,'done')
+  const trial=store.prepare({...input,toolAccess:{files:'deferred'}})
+  const s=store.detail(trial).summary
+  assert.equal(s.toolAccess?.files,'off')
+  assert.equal(s.onAttach?.view_image,'deferred')
+  assert.equal(s.onAttach?.apply_patch,'initial')
 })

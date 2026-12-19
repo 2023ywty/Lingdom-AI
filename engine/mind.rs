@@ -148,6 +148,23 @@ impl Thinking {
         self.current = ctx.snapshot();
         Ok(())
     }
+    // Extend the existing snapshot only on first attachment. Preserve all earlier declarations.
+    pub fn attach_project(&mut self, modes: &Value, vision: bool) -> Result<(), String> {
+        let mut keys = Vec::new();
+        for name in ["files", "view_image", "write_file", "apply_patch"] {
+            if !vision && name == "view_image" { continue; }
+            self.menu.access[name] = modes[name].clone();
+            if modes[name] == "initial" { keys.push(name); }
+        }
+        let mut ctx = self.current.context().clone();
+        if let crate::tools::Effect::Append(_, added, _) =
+            crate::tools::discover(&self.menu, &ctx, Some(keys))? {
+            ctx.parts.extend(added.parts);
+            self.current = ctx.snapshot();
+        }
+        Ok(())
+    }
+
     pub fn append_input(&mut self, round: i32, text: &str) {
         let mut ctx = self.current.context().clone();
         ctx.parts.insert(

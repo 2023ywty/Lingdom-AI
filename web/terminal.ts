@@ -4,10 +4,10 @@ import {terminalAction} from './client'
 import {el,esc,help,modal,notify,opt,problem,time} from './ui'
 import type {TerminalArgs} from '../server/terminal.ts'
 
-export function openTerminal(directory=''){
-  modal('终端 · Windows PowerShell',`<div id="console">
+export function openTerminal(directory='',run?:string){
+  modal(run?'终端 · 使用本次行动的环境':'终端 · Windows PowerShell',`<div id="console">
     <div>
-      <label>启动目录<input id="cwd" value="${esc(directory)}" placeholder="留空使用灵域终端工作区"></label>
+      <label>启动目录<input id="cwd" ${run?'readonly':''} value="${esc(directory)}" placeholder="留空使用灵域终端工作区"></label>
       <label>启动命令<textarea id="cmd" rows="5" spellcheck="false" placeholder="输入 PowerShell 命令"></textarea></label>
       <label>执行方式<select id="tty">${opt('pipe','管道 · 分开读回输出与错误')}${opt('tty','交互终端 · ConPTY')}</select></label>
       <button type="button" class="primary full" id="spawn">启动进程</button>
@@ -30,7 +30,7 @@ export function openTerminal(directory=''){
   term.open(screen)
   const controller=new AbortController()
   let selected='',offset=0,timer=0,revision=0,typing=false,lost=0
-  const call=(args:TerminalArgs,directory?:string)=>terminalAction({op:'terminal',directory,args},controller.signal)
+  const call=(args:TerminalArgs,directory?:string)=>terminalAction({op:'terminal',...(run?{id:run}:{directory}),args},controller.signal)
   popup.addEventListener('close',()=>{controller.abort();clearTimeout(timer);term.dispose()},{once:true})
   const showError=(e:unknown)=>{if(screen.isConnected)notify(problem(e))}
   function select(id:string){

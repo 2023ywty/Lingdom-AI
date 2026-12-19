@@ -72,16 +72,19 @@ export function launch(p:Profile,state:State,draft:Draft){
     ${stepBudget(draft.steps)}${help('本段最多运行 90 秒。用完次数且仍需续发时，保存心思并暂停。超时不自动重试。')}
     ${modes}<div class="hint" id="modeHint"></div>
     ${pictureFields}
+    <div class="line"><strong>执行环境</strong>${btn('environment','查看环境','under','box')}</div>
     <label>工作目录（可选）<input id="directory" autocomplete="off" placeholder="本机项目的绝对路径" value="${esc(draft.directory)}"></label>
-    <div id="projectControls" ${draft.directory?'':'hidden'}>
-      <div class="line"><strong>项目文件</strong>${btn('patch','文件补丁','under')}${btn('project','操作文件','under','open')}</div>
-      ${help('填入目录即允许本次行动读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。补丁可新增、修改、移动或删除文件，共用下方写入设置。')}
-      ${choice('files','读取、看图、搜索与监听','initial')+choice('write_file','写入与补丁','initial')}
+    <div>
+      <div class="line" id="projectControls" ${draft.directory?'':'hidden'}><strong>项目文件</strong>${btn('patch','文件补丁','under')}${btn('project','操作文件','under','open')}</div>
+      <details id="filePolicy" ${draft.directory?'open':''}><summary>项目接入后的文件权限</summary>
+      ${help('初始或中途接入后默认读写。独立试跑也会改动真实文件，读取的内容可能发送给模型。补丁含新增、修改、移动和删除。')}
+      ${choice('files','读取、看图、搜索与监听','initial')+choice('write_file','写入与补丁','initial')}</details>
     </div>
     <div class="line"><strong>本机终端</strong>${btn('terminal','管理进程','under','terminal')}</div>
     ${choice('terminal','命令与交互','initial')}
     ${help('按当前 Windows 用户权限执行，可访问目录外文件、网络和其他终端，独立于文件工具开关。进程跨行动保留，关闭面板不会停止。')}
     ${fold('本次工具设置',help('构思始终可用。按需加载时，模型可通过构思查看目录、加载工具。关闭后本次行动不能使用。')+
+      choice('environment','执行环境','deferred')+help('可查询本机设备和环境变量（含密钥），接入或切换项目，修改后续终端环境。接入后默认读写。')+
       choice('http_request','网络通信','deferred')+help('直接请求公网、本机和局域网。请求与响应含凭据明文保存在本机。')+
       choice('web_search','网络搜索','deferred')+help('使用本机订阅。仅附带调用时主动填写的文字。')+
       choice('request_input','请求输入','off')+help('在当前记录中回答或跳过问题。答复将保存并交给模型。等待计入本段的 90 秒。')+
