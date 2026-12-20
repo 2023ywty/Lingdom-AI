@@ -127,6 +127,7 @@ impl Initial {
                 }
                 stage = Some(stage::Stage::open(&base, key, &spec)?);
                 access["stage_action"] = json!("initial");
+                if spec["stage"]["office"] == true { access["office"] = json!(true); }
             } else if let Some(modes) = access.as_object_mut() {
                 modes.remove("stage_action");
             }
@@ -173,13 +174,28 @@ impl Initial {
             variant = spec["variantOf"].is_string();
             if segment.after == 0 && let Some(previous) = spec["variantOf"].as_str().or(spec["retryOf"].as_str()) {
                 let round = if variant { 1 } else { spec["retryRound"].as_u64().ok_or("missing retry round")? };
-                if spec["mode"] != "trial" || !(1..=i32::MAX as u64).contains(&round)
+                let stage_retry = stage.is_some() && !variant;
+                if (!stage_retry && spec["mode"] != "trial") || !(1..=i32::MAX as u64).contains(&round)
                     || previous.len() != 36 || !previous.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                     return Err("invalid retry source");
                 }
-                let source = base.join(format!("启蒙-{previous}/请求-{round:02}.json"));
+                let prefix = if stage_retry { "唤醒" } else { "启蒙" };
+                let folder = base.join(format!("{prefix}-{previous}"));
+                let source = folder.join(format!("请求-{round:02}.json"));
                 let prior: Value = serde_json::from_slice(&fs::read(source)
                     .map_err(|_| "missing retry request")?).map_err(|_| "invalid retry request")?;
+                if stage_retry {
+                    let old: Value = serde_json::from_slice(&fs::read(folder.join("行动.json"))
+                        .map_err(|_| "missing retry action")?).map_err(|_| "invalid retry action")?;
+                    if old["mode"] != "wake" || !old["stage"].is_object() || old["name"] != spec["name"]
+                        || old["status"] != "failed" || old["stage"]["parent"] != spec["stage"]["parent"]
+                        || !prior["thread_id"].is_string() || prior["thought"] != spec["thought"]
+                        || folder.join(format!("回执-{round:02}.json")).exists()
+                        || folder.join(format!("请求-{:02}.json", round+1)).exists()
+                    {
+                        return Err("unsafe scene retry");
+                    }
+                }
                 // Older requests only expose the originating thread in the wire trace.
                 let recorded = prior["thread_id"].as_str();
                 let observed = spec["retryThread"].as_str();
@@ -256,7 +272,7 @@ impl Initial {
         }
         let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, access)
             .map_err(|_| "open thought")?;
-        if self.planned && self.segment.after == 0 {
+        if self.planned && self.segment.after == 0 && self.baseline.is_none() {
             mind.reopen().map_err(|_| "open wake context")?;
         }
         if let Some(modes) = self.attached {
@@ -292,6 +308,9 @@ impl Initial {
                 if frame["active"] == true {
                     mind.weave(&frame).map_err(|_| "invalid heart materials")?;
                 }
+                if n > 1 && let Some(update) = frame["scene_update"].as_str() {
+                    mind.stage_context(&format!("现场/{}/{n}",self.path.file_name().unwrap().to_string_lossy()),update);
+                }
             }
             if !self.weave {
                 let root = mind.path().join("../..");
@@ -313,7 +332,14 @@ impl Initial {
             if n == segment.after + 1 && !segment.text.is_empty() {
                 mind.append_input(n, &segment.text);
             }
-            if n == 1 && let Some(scene) = &mut stage { scene.prepare(&mut mind)?; }
+            if n == 1 && let Some(scene) = &mut stage {
+                // The saved input already includes the parent, scene, and all earlier tool results.
+                if let Some(prior) = &self.baseline {
+                    tick = prior["tick"].as_u64();
+                } else {
+                    scene.prepare(&mut mind)?;
+                }
+            }
             let action = Action::new(&mind, &self.prompt).output_schema(schema.as_ref());
             if !action.input().context().parts.iter().any(|(k,p)| k.starts_with("心中/a01/") && p.source == "自我.md") {
                 return Err("missing required self");
@@ -345,6 +371,15 @@ impl Initial {
                 request["corrections_left"] = json!(stage.as_ref().unwrap().remaining());
             }
             if n == 1 && let Some(previous) = &self.baseline {
+                if stage.is_some() {
+                    for key in ["thread_id","session_id","parent_thread_id","thought","parts","tools",
+                                "output_schema","corrections_left","tick"] {
+                        if request.get(key) != previous.get(key) {
+                            eprintln!("场内重发与原请求不一致：{key}");
+                            return Err("scene retry mismatch");
+                        }
+                    }
+                }
                 for key in ["model","effort","summary","service_tier","lite","base","keys","input"] {
                     if self.variant && key == "base" { continue; }
                     if request.get(key) != previous.get(key) {

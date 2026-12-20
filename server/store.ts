@@ -67,7 +67,8 @@ function confirmations(names:HostTool[]=[]){
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type SceneInput={context:string,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
+type SceneInput={context:string,office?:boolean,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
+type StageStart={thought:string,stage:SceneInput,people:string[],retryOf?:string,retryRound?:number,retryThread?:string,inbox?:Message[]}
 type Spec = Model & Scope & {stage?:SceneInput,weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {thought?:string,waitingTick?:number,next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
@@ -326,7 +327,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const current=new Set(names())
     return spec.people.includes(spec.name)&&spec.people.every(name=>current.has(name))
   }
-  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}|{thought:string,stage:SceneInput,people:string[]}){
+  function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}|StageStart){
     if(text!==original(name))throw Error('原点与系统封存的原文不符，请等待刻度校正')
     const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
     mkdirSync(dir,{recursive:mode==='letter'})
@@ -519,7 +520,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(includeEvents&&spec?.project){
       try{verifyProject(spec.project)}catch{projectMissing=true}
     }
-    const compatible=includeEvents&&!!spec&&mode==='trial'&&text!==null&&system!=null
+    const compatible=includeEvents&&!!spec&&(mode==='trial'||branch&&mode==='wake'&&!!spec.stage)&&text!==null&&system!=null
       &&(name==='默认'||names().includes(name))&&text===origin(name)
       &&rosterAvailable(spec)
     const images=includeEvents&&list.includes('图像.json')?json<Attachment[]>(join(dir,'图像.json')):[]
@@ -528,9 +529,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(includeEvents&&spec?.environment?.opening?.project){
       try{verifyProject(spec.environment.opening.project)}catch{openingAvailable=false}
     }
-    const canVary=compatible&&openingAvailable&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,opening)
+    const canVary=mode==='trial'&&compatible&&openingAvailable&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,opening)
       &&uuid.test(measurements[0]?.thread??'')
-    const retryable=compatible&&!projectMissing&&['failed','stopped','interrupted'].includes(status)
+    const recoverable=compatible&&!projectMissing&&['failed','stopped','interrupted'].includes(status)
       &&!!lastRequest&&requests.length===receipts.length+1
       &&requests.every((_,i)=>list.includes('请求-'+String(i+1).padStart(2,'0')+'.json'))
       &&receipts.every((_,i)=>list.includes('回执-'+String(i+1).padStart(2,'0')+'.json'))
@@ -546,7 +547,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       events[Math.max(after,when.round-1)]?.push({at:when.at,event:['pause_requested']})
     }
     const lastSegment=segments.at(-1)
-    const retrySteps=retryable?Math.max(1,(lastSegment?.steps??spec?.steps??10)-(requests.length-1-(lastSegment?.after??0))):undefined
+    const retryable=mode==='trial'&&recoverable
+    const retrySteps=recoverable?Math.max(1,(lastSegment?.steps??spec?.steps??10)-(requests.length-1-(lastSegment?.after??0))):undefined
     return {inbox,images,environmentChanges:spec?.environment?.changes,projectMissing,pause,segments,retrySteps,materials,measurements,canVary,variantOf:spec?.variantOf,retryable,retryOf:spec?.retryOf,retryRound:spec?.retryRound,stop,forced:spec?.forced,summary,origin:text,receipts,requests,history,events}
   }
   const summaries=new Map<string,ReturnType<typeof detail>['summary']>()
@@ -736,6 +738,34 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const id=record(randomUUIDv7(),name,'wake',modelFor(model),origin(name),system,undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,stage,people})
     return {id,name,thought,...model,mode:'wake' as const}
   }
+  // Keep the failed action and its evidence intact. A retry starts with the exact
+  // unsatisfied request, using the old thread and only the remaining segment.
+  function stageRetry(name:string,source:string,round:number){
+    const old=json<Spec>(join(path(source),'行动.json'))
+    const d=detail(source),req=d.requests.at(-1) as (Request&{corrections_left?:number})|undefined
+    const events=(d.events.at(-1)??[]).map(row=>(row as {event?:string[]}).event?.[0]??'')
+    if(!branch||old.mode!=='wake'||!old.stage||old.name!==name||old.status!=='failed'||
+      !d.retrySteps||d.requests.length!==round||!req||!uuid.test(req.thread_id??'')||!req.thought||
+      d.origin==null||d.summary.system==null||d.images.length||
+      !events.includes('failed')||events.some(e=>['completed','receipt_saved','tool_begin','tool_end'].includes(e)))
+      throw Error('失败请求与当前思维或记录不符，未重发')
+    if(old.project)verifyProject(old.project)
+    const model=modelFor(old),thought=req.thought
+    const stage=old.stage
+    if(stage.judge){
+      if(!Number.isInteger(req.corrections_left))throw Error('缺少收信判断剩余次数')
+      stage.judge.retries=req.corrections_left!
+    }
+    const inbox=old.inbox?.filter(m=>m.kind==='question'&&!m.answer||m.kind==='input'&&m.target>round)
+      .map(m=>m.kind==='input'?{...m,target:2}:m)
+    const retry:StageStart={thought,stage,people:old.people,retryOf:source,retryRound:round,retryThread:req.thread_id,inbox}
+    const write=()=>{
+      const id=record(randomUUIDv7(),name,'wake',model,d.origin!,d.summary.system!,undefined,old.timeout,undefined,
+        old.toolAccess,old.confirmTools,d.retrySteps,old.project,[],old.environment,retry)
+      return {id,name,thought,...model,mode:'wake' as const}
+    }
+    return {thought,write}
+  }
   function scope(live:Live){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
     if(live.stopping||spec.status!=='running'||spec.name!==live.name)throw Error('行动已结束')
@@ -785,7 +815,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {root,assets,names,stageRun,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {root,assets,names,stageRun,stageRetry,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

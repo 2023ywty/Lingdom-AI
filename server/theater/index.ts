@@ -6,8 +6,10 @@ import {publishDirectory} from '../publish.ts'
 import type {WorkerFactory} from '../actions.ts'
 import {script} from './config.ts'
 import type {Production,TheaterCommand,TheaterView} from './contract.ts'
-import {createShow,read,summary,uuidPattern,type State} from './ensemble.ts'
+import {branchRoot,createShow,read,save,summary,uuidPattern,type State} from './ensemble.ts'
 import {session} from './session.ts'
+import {office} from './office.ts'
+import {people} from './office-data.ts'
 
 function check(id:string){
   if(typeof id!=='string'||!uuidPattern.test(id))throw Error('剧场或场次编号无效')
@@ -69,10 +71,25 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
       put(join(scripts,id+'.json'),JSON.stringify({...script(cmd.script),id}))
       return id
     }
-    if(cmd.do==='prepare'){
-      const id=uuid(),p={...script(production(cmd.script)),id:cmd.script},stage=mkdtempSync(join(shows,'.prepare-'))
+    const first=cmd.do==='office'
+    if(cmd.do==='prepare'||first){
+      const id=uuid()
+      const p:Production=first?{
+        id:uuid(),title:'第一场 · 灵域科技',system:'',model:presets[0],retries:2,seconds:10,skipIdle:true,
+        scene:'23:40，写字楼十六楼。员工已经下班，十二台电脑全部关机。北侧长窗映着邻楼的光，南侧门厅亮着夜灯。四处座位同时有了动静。'
+      }:{...script(production(cmd.script)),id:cmd.script}
+      const seats=first?people.map(({name,entry})=>({name,entry,fields:{domain:'格林童话'}})):cmd.seats
+      const stage=mkdtempSync(join(shows,'.prepare-'))
       try{
-        const state=createShow(stage,id,p,cmd.seats,base,now())
+        const state=createShow(stage,id,p,seats,base,now())
+        if(first){
+          state.office=office()
+          state.cast.forEach((c,i)=>{
+            c.address='甲乙丙丁'[i]
+            put(join(branchRoot(stage,c.id),'灵',c.name,'自我.md'),people[i].self)
+          })
+          save(stage,state)
+        }
         publishDirectory(stage,join(shows,id))
         states.set(id,state)
       }finally{if(existsSync(stage))rmSync(stage,{force:true,recursive:true})}

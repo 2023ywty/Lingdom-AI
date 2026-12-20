@@ -111,7 +111,7 @@ impl Selector {
         if self.access[crate::stage_action::NAME] == "initial" {
             description = body.lines().map(|line| {
                 if line.starts_with("- `heart` ") {
-                    "- `heart` 查看心中、文档目录、可提醒的常规思维 thoughts 和剧场当前时点 tick。时点由剧场推进，可跳过空闲时点。"
+                    "- `heart` 查看心中、文档目录、可提醒的常规思维 thoughts 和当前时点 tick。可跳过空闲时点。"
                 } else { line }
             }).collect::<Vec<_>>().join("\n");
             description.push_str("\n- `document` 的 path 也可填本场已交付给自己的信件地址原文，按需读取正文。信件只读。");

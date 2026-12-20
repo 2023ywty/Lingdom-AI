@@ -1,22 +1,35 @@
 import {randomUUIDv7 as uuid} from 'node:crypto'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 import {actions,type WorkerFactory} from '../actions.ts'
 import {storage,presets,type Store,type Model} from '../store.ts'
 import {period} from '../heart.ts'
 import {allowed,integer,select,settings} from './config.ts'
 import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
 import {advance,define,guide,nextChange,nextWake} from './props.ts'
+import {officeView,officeAct,officeGuide,officeNext,officeTick} from './office.ts'
+import {readDesk} from './office-data.ts'
+import {counts,recovery} from './recovery.ts'
+import {usage} from './usage.ts'
 import type {Cast,Performance,TheaterCommand} from './contract.ts'
 
 const running=(s:State)=>s.phase==='opening'||s.phase==='running'
 export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'|'root'>){
   const stores=new Map<string,Store>(),controls=new Map<string,ReturnType<typeof actions>>()
   const tasks=new Map(Object.entries(s.jobs))
+  for(const r of s.runs)if(r.received===undefined){
+    if(r.total!=null&&r.round!=null)Object.assign(r,{received:r.round,unknown:0})
+    else try{Object.assign(r,counts(dir,r))}catch{/* Missing evidence must not break archived playback. */}
+  }
   const outbox=s.outbox??=[]
+  const office=s.office
+  const sight=(c:Cast)=>officeView(office!,s.cast.indexOf(c),s.tick)
+  const linkFor=(id:string)=>office?'信件/'+id+'/正文.md':letterPath(dir,id)
   let timer:NodeJS.Timeout|undefined,closing=false
   const event=(kind:string,text:string,visible=false,actor?:string,run?:string)=>
-    s.events.push({kind,text,public:visible,at:now(),tick:s.tick,actor,run})
+    s.events.push({kind,text,public:visible,at:now(),tick:s.tick,actor,run,
+      ...(visible&&office?{positions:[...office.positions]}:{})})
   const changes=()=>s.events.slice(s.cursor).filter(e=>e.public).map(e=>e.text)
   function flush(){
     s.jobs=Object.fromEntries(tasks)
@@ -42,6 +55,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const control=actions(store,core,worker,now,{
       shared:!!services,
       tick:()=>s.tick,
+      perception:office?()=>sight(c):undefined,
       readLetter(path){
         if(typeof path!=='string'||!path)return
         const letter=s.letters.find(l=>l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id)
@@ -59,7 +73,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         const item=post(dir,s,c,letter,source,now(),stores)
         event('sent',c.address+' → '+letter.to+' · '+letter.summary,false,c.id,'run' in source?source.run:undefined)
         flush()
-        return item
+        return office?{...item,link:linkFor(item.id)}:item
       },
       tool(live,input){
         if(live.stopping)throw Error('行动已停止')
@@ -75,9 +89,21 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     if(closing||s.phase==='ended')throw Error('行动已结束')
     const a=raw as Record<string,any>,p=s.prefs[c.id]
     switch(a?.op){
-      case 'observe':return {tick:s.tick,scene:s.script.scene,address:c.address,
-        events:s.events.filter(e=>e.public),props:s.props.map(p=>p.owner===c.address?p:{name:p.name,owner:p.owner,state:p.state}),format:guide,models:presets,settings:p}
+      case 'observe':return {tick:s.tick,scene:office?sight(c):s.script.scene,address:c.address,
+        events:s.events.filter(e=>e.public&&(!office||e.kind==='letter'||e.kind==='prop'))
+          .map(e=>office?{tick:e.tick,kind:e.kind,from:s.cast.find(a=>a.id===e.actor)?.address,text:e.text}:e),
+        props:s.props.map(p=>p.owner===c.address?p:{name:p.name,owner:p.owner,state:p.state}),format:guide,
+        operations:office?officeGuide(s.cast.indexOf(c)):undefined,models:office?[s.script.model]:presets,settings:p}
+      case 'act':{
+        if(!office||typeof a.text!=='string')throw Error('没有此现场操作')
+        const effect=officeAct(office,s.cast.indexOf(c),s.tick,a.text,readDesk)
+        if(effect.public)event('act',effect.public,true,c.id,run)
+        flush()
+        return effect.result
+      }
       case 'settings':
+        if(office&&(a.model!=null&&a.model!==s.script.model.model||a.effort!=null&&a.effort!==s.script.model.effort))
+          throw Error('本场统一使用 Luna low')
         settings(p,title,a,spec)
         event('settings',JSON.stringify(p),false,c.id,run)
         flush()
@@ -113,6 +139,14 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   }
   function dispatch(job:Job){
     const c=actor(s,job.actor),store=stores.get(c.id)!,p=s.prefs[c.id]
+    if(job.retry){
+      const {actor:owner,run,round}=job.retry
+      const source=s.runs.find(r=>r.id===run&&r.actor===c.id&&r.status==='failed')
+      if(!source||owner!==c.id||source.kind!==job.kind||source.thought!==job.thought)
+        throw Error('不能重发其他行动的请求')
+      const input=store.stageRetry(c.name,run,round).write()
+      return launch(job,input,{retryOf:run,retryRound:round,branches:source.branches?.slice()},'重发第 '+round+' 次请求')
+    }
     const temporary=job.kind==='mail'
     const mother=job.thought,thought=temporary?uuid():mother
     const parent=s.runs.findLast(r=>r.actor===c.id&&r.kind!=='mail'&&r.status==='done'&&(r.thought===mother||r.branches?.includes(mother))&&r.round)??s.prior[c.id+'/'+mother]
@@ -131,16 +165,21 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     }
     job.choice=choice
     const people=['公开',...s.cast.flatMap(a=>targets(a).map(t=>address(a,t)))]
-    const context=JSON.stringify({场景:s.script.scene,时点:s.tick,本灵:c.address,思维:thought,
+    const context=JSON.stringify({场景:office?sight(c):s.script.scene,时点:s.tick,本灵:c.address,思维:thought,
+      操作:office?officeGuide(s.cast.indexOf(c))+' 每个时点为现场一分钟。send_letter 发往公开为公开发言，发往单个地址为私信，下一时点送达。':undefined,
       入场:job.kind==='opening'?c.entry:undefined,事项:job.text,收件地址:people,
       公开变化:s.events.filter(e=>e.public&&e.kind==='prop'&&(!parent||e.tick>=parent.tick)).map(e=>[e.tick,e.text])})
     const input=store.stageRun(c.name,thought,choice,s.script.system,people,{
-      context,parent:parent?{id:parent.id,round:parent.round!,mode:'mode' in parent?parent.mode:undefined}:undefined,
+      context,office:office?true:undefined,parent:parent?{id:parent.id,round:parent.round!,mode:'mode' in parent?parent.mode:undefined}:undefined,
       judge:temporary?{targets:targets(c),retries:p.retries??s.script.retries}:undefined})
-    const run:Run={actor:c.id,thought,id:input.id,kind:job.kind,tick:s.tick,status:'running',attempt:job.attempt,model:choice.model,effort:choice.effort}
+    launch(job,input,{},({opening:'入场唤醒',mail:'临时判断',wake:'唤醒'})[job.kind])
+  }
+  function launch(job:Job,input:ReturnType<Store['stageRun']>,retry:Pick<Run,'retryOf'|'retryRound'|'branches'>,label:string){
+    const c=actor(s,job.actor)
+    const run:Run={actor:c.id,thought:job.retry?job.thought:input.thought,id:input.id,kind:job.kind,tick:s.tick,status:'running',attempt:job.attempt,model:input.model,effort:input.effort,...retry}
     s.runs.push(run)
     tasks.set(run.id,job)
-    event('start',c.address+' · '+({opening:'入场唤醒',mail:'临时判断',wake:'唤醒'})[job.kind],false,c.id,run.id)
+    event('start',c.address+' · '+label,false,c.id,run.id)
     flush()
     try{controls.get(c.id)!.start(input)}catch{finished(run.id)}
   }
@@ -148,7 +187,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const run=s.runs.find(r=>r.id===id)!,job=tasks.get(id)!
     const c=actor(s,run.actor),store=stores.get(c.id)!
     const d=store.detail(id),{summary:m}=d
-    Object.assign(run,{total:m.total??undefined,final:m.final,error:m.error,status:m.status,round:m.rounds})
+    Object.assign(run,usage(d.requests.length,d.receipts),{final:m.final,error:m.error,status:m.status})
     if(!d.pause||closing)reconcileAppends(s,job,d.requests)
     if(s.phase==='ended'||closing||m.status==='interrupted'){
       if(s.phase!=='ended'){
@@ -180,7 +219,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     if(run.status!=='done'&&!(run.status==='stopped'&&job.interrupt)){
       const retries=s.prefs[c.id].retries??s.script.retries
       // Never replay completed tools or spend a fresh retry budget on a rejected judgment.
-      if(run.status==='failed'&&!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
+      if(!job.retry&&run.status==='failed'&&!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
         dispatch({...job,attempt:job.attempt+1})
         return
       }
@@ -214,7 +253,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     event('tick','第 '+s.tick+' 时点')
     s.cursor=s.events.length
     for(const {l,text} of deliveries){
-      const publicLetter=l.to==='公开',link=letterPath(dir,l.id)
+      const publicLetter=l.to==='公开',link=linkFor(l.id)
       // The recipient may still hold this address after another relocation.
       if(link!==l.link)l.deliveryLink=link
       event('letter',text,publicLetter,s.cast.find(c=>c.address===l.from)?.id)
@@ -261,6 +300,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const next=nextTick()
     const tick=s.skipIdle&&active().length===0&&Number.isFinite(next)?next:s.tick+1
     const {groups,events}=mail(tick)
+    if(office){
+      const change=officeTick(office,tick)
+      if(change.public)event('act',change.public,true)
+      for(const i of change.wake)s.notices.push({actor:s.cast[i].id,thought:'启蒙',due:tick,
+        delivery:'append',text:change.public??JSON.stringify(sight(s.cast[i]))})
+    }
     for(const change of advance(s.props,s.tick,events)){
       event('prop',change.text,true)
       if(change.wake){
@@ -286,7 +331,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     if(running(s))settle()
   }
   function nextTick(){
-    let next=Infinity
+    let next=office?officeNext(office,s.tick)??Infinity:Infinity
     for(const l of s.letters)if(l.due>s.tick)next=Math.min(next,l.due)
     for(const n of s.notices)next=Math.min(next,Math.max(s.tick+1,n.due))
     for(const c of s.cast)next=Math.min(next,nextHeart(stores.get(c.id)!,c,s))
@@ -382,6 +427,9 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       case 'pause':
         if(!running(s))throw Error('当前未运行')
         suspend('手动暂停推进')
+        // Pause Core at the next request boundary too. In-flight work can still settle.
+        if(office)for(const control of controls.values())for(const live of control.running())
+          if(!live.stopping&&!live.pausing)control.act({op:'pause',id:live.id})
         break
       case 'idle':
         if(typeof input.skip!=='boolean')throw Error('无效的空闲设置')
@@ -393,28 +441,38 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         s.opened=true
         guard(step)
         break
-      case 'resume':
+      case 'resume':{
         if(s.phase!=='paused'||s.runs.some(r=>r.pending))throw Error('请先处理待答复的问题或核对场次状态')
+        if(office&&active().length)throw Error('请等在途行动停稳')
         if(s.blocked.length&&input.retryInterrupted!==true)throw Error('请核对已发生的操作，再明确重试未完成行动')
+        const {retryRequests,retryBlocked}=recovery(s)
+        if(retryBlocked)throw Error(retryBlocked)
+        if(!isDeepStrictEqual(input.retryRequests,retryRequests))throw Error('请刷新观演页，核对本次需要重发的请求')
+        for(const {actor:owner,run,round} of retryRequests??[])
+          stores.get(owner)!.stageRetry(actor(s,owner).name,run,round)
         delete s.reason
         s.phase=s.opened?'running':'opening'
         guard(()=>{
           for(const run of s.runs)if(run.status==='paused')resumeRun(run)
-          for(const job of s.blocked.splice(0))outbox.push({...job,attempt:0})
+          for(const [i,job] of s.blocked.splice(0).entries())outbox.push({...job,attempt:0,retry:retryRequests?.[i]})
           launchBatch()
           settle()
         })
         break
+      }
       default:throw Error('未知场次操作')
     }
     flush()
     return s.id
   }
   function inspect():Performance{
-    const {prefs,letters,notices,props,cursor,blocked,outbox,opened,jobs,prior,...view}=s
-    return {...view,retryRequired:blocked.length>0,runs:view.runs.map(run=>{
+    const {prefs,letters,notices,props,cursor,blocked,outbox,opened,jobs,prior,office,...view}=s
+    return {...view,...(office?{office:{seats:office.seats,positions:office.positions}}:{}),...recovery(s),retryRequired:blocked.length>0,runs:view.runs.map(stored=>{
+      const live=controls.get(stored.actor)?.active(stored.id)
+      let run=stored
+      if(live?.round)try{run={...stored,...counts(dir,stored)}}catch{run={...stored,round:live.round}}
       if(s.phase==='ended')return {...run,pending:undefined}
-      const pending=controls.get(run.actor)?.active(run.id)?.pending
+      const pending=live?.pending
       return pending?.question?{...run,pending:{token:pending.token,question:pending.question}}:run
     })}
   }

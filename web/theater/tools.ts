@@ -4,7 +4,10 @@ import {el,esc,opt,modal,notify} from '../ui'
 import {optionList} from './prepare'
 
 export function tools(s:Performance,models:Model[],run:(actor:string,args:Record<string,unknown>)=>Promise<string>){
+  if(s.office)models=[s.script.model]
   const forms={
+    act:`<label>场内行动 · JSON<textarea name="text" rows="4" spellcheck="false" required placeholder='{"动作":"移动","目标":5}'></textarea></label>
+      <p class="hint">例如 {"动作":"观察"}、{"动作":"开机"}、{"动作":"移动","目标":"茶水间"}。操作以所选分支的身份执行。</p>`,
     observe:'<p class="hint">读取这位灵的设置、可见道具与公开事件。道具的编写方法见回执里的 format。</p>',
     settings:`<div class="two">
       <label>模型生效范围<select name="scope"><option value="default">灵的默认配置</option><option value="thought">启蒙思维</option><option value="mail">收信</option><option value="next">下一次行动</option></select></label>
@@ -17,23 +20,23 @@ export function tools(s:Performance,models:Model[],run:(actor:string,args:Record
     prop:`<label>道具定义 · JSON<textarea name="text" rows="6" required spellcheck="false" placeholder='{"name":"钟","rules":[{"at":${s.tick+1},"text":"钟响"}]}'></textarea></label>
       <p class="hint">每条规则用 at、event 或 state 之一作为触发条件，用 set、text 或 wake 定义行为。同名道具仅创建者可重写。</p>`
   }
-  const labels={observe:'观察',settings:'保存参数',plan:'安排唤醒',prop:'提交道具'}
+  const labels={observe:'观察',settings:'保存参数',plan:'安排唤醒',prop:'提交道具',act:'场内行动'}
   const args=(data:FormData)=>{
     const op=String(data.get('op'))
     if(op==='observe')return {op}
-    if(op==='prop'||op==='plan')return {op,text:data.get('text'),at:op==='plan'?Number(data.get('at')):undefined}
+    if(op==='prop'||op==='plan'||op==='act')return {op,text:data.get('text'),at:op==='plan'?Number(data.get('at')):undefined}
     const optional=(name:string)=>data.get(name)||undefined
     return {op,scope:data.get('scope'),...models[Number(optional('model'))],
       inherit:optional('inherit')&&optional('inherit')==='true',disturb:optional('disturb'),retries:optional('retries')?Number(data.get('retries')):undefined}
   }
   modal('场内操作 · 第 '+s.tick+' 时点',`<div id="toolbox">
-    <div class="two"><label>入场分支<select name="actor">${s.cast.map(c=>opt(c.id,c.address)).join('')}</select></label>
-      <label>操作<select name="op">${Object.entries(labels).map(([k,v])=>opt(k,v+' · '+k)).join('')}</select></label></div>
+    <div class="two"><label>入场分支<select name="actor">${s.cast.map(c=>opt(c.id,s.office?c.address+' · '+c.name:c.address)).join('')}</select></label>
+      <label>操作<select name="op">${Object.entries(labels).filter(([k])=>s.office||k!=='act').map(([k,v])=>opt(k,v+' · '+k)).join('')}</select></label></div>
     <div id="tool-form"></div><details><summary>查看 stage_action 参数</summary><pre id="preview"></pre></details>
     <p class="notice" hidden>提交将改变本场。后续自动唤醒会使用订阅额度。</p>
     <div id="result" role="status"></div></div>`,labels.observe,async (data,form)=>{
       const payload=args(data)
-      if(payload.op==='prop')try{JSON.parse(String(data.get('text')))}catch{throw Error('道具定义需要有效的 JSON')}
+      if(payload.op==='prop'||payload.op==='act')try{JSON.parse(String(data.get('text')))}catch{throw Error(labels[payload.op]+'需要有效的 JSON')}
       const box=el('toolbox')
       box.inert=true
       try{

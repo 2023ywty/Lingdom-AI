@@ -103,9 +103,9 @@ export function seatEditor(v:TheaterView,seat:Seat|undefined,apply:(seat:Seat)=>
   update()
 }
 
-export function description(s:Script){
+export function description(s:Script,fixed=false){
   return `<div class="caption">${icon('settings')}剧场设置</div>
-    <dl><dt>默认模型</dt><dd>${esc(modelName(s.model))}</dd><dt>时点间隔</dt><dd>${s.seconds} 秒</dd>
+    <dl><dt>${fixed?'全员固定模型':'默认模型'}</dt><dd>${esc(modelName(s.model))}</dd><dt>时点间隔</dt><dd>${s.seconds} 秒</dd>
     ${s.phases?.map(p=>`<dt>第 ${p.from} 时点起</dt><dd>${p.seconds} 秒</dd>`).join('')??''}
     <dt>额外重试</dt><dd>${s.retries} 次</dd>
     <dt>空闲时</dt><dd>${s.skipIdle?'跳到下一事件':'正常等待'}</dd>

@@ -17,13 +17,14 @@ using local=mkdtempDisposableSync(join(runtime,'mail-fixture-theater-'))
 const cwd=join(local.path,'codex-core'),home=join(local.path,'home'),data=join(local.path,'灵域·AI-数据')
 mkdirSync(cwd);mkdirSync(home)
 const store=storage(data,root)
+let officeProbe:'theater'|'theater_pause'|'theater_resume'|'theater_cut'|'theater_retry'='theater'
 const worker:WorkerFactory=(_,args,branch)=>{
   return spawn(exe,['--ignored','--exact','mail_worker::run','--nocapture','--quiet'],{
     cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:30000,
     env:{...process.env,TEMP:home,TMP:home,CODEX_HOME:home,CODEX_TEST_ENVIRONMENT:'local',
       NO_PROXY:'localhost,127.0.0.1,::1',OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',
       CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',TEST_ACTION:JSON.stringify(args),
-      TEST_REPLY:branch?'theater':'0',LINGYU_STAGE_ROOT:branch}
+      TEST_REPLY:branch?officeProbe:'0',LINGYU_STAGE_ROOT:branch}
   })
 }
 const stage=theater(store,cwd,worker),original=actions(store,cwd,worker)
@@ -140,4 +141,100 @@ try{
   assert.ok(ended.events.some(e=>e.kind==='prop'&&e.public&&e.tick===1&&e.text==='报时'))
   assert.match(ended.reason!,/集体沉默/)
   console.log('道具报时、临时观察、传递判断及装饰计时下的自然落幕通过')
+
+  const office=stage.act({op:'theater',do:'office'})
+  const view=()=>stage.view(office).show!
+  const ready=view()
+  assert.equal(ready.phase,'ready')
+  assert.equal(ready.runs.length,0)
+  ready.script.seconds=1 // speed up only the disposable fixture
+  officeProbe='theater_pause'
+  stage.act({op:'theater',do:'open',id:office})
+  assert.equal(view().runs.length,4)
+  stage.act({op:'theater',do:'pause',id:office})
+  assert.throws(()=>stage.act({op:'theater',do:'resume',id:office}),/在途/)
+  for(let i=0;i<300&&stage.busy();i++)await wait(100)
+  const held=view()
+  assert.equal(held.phase,'paused')
+  assert.equal(held.tick,0)
+  for(const r of held.runs){
+    assert.equal(r.status,'paused',r.error)
+    assert.equal(r.round,1)
+    const req=stage.detail(office,r.id).requests[0]
+    const text=JSON.stringify(req.input)
+    assert.match(text,/23:40/)
+    assert.match(text,/terminal/)
+    assert.doesNotMatch(text,/小剧场|唤醒祈愿/)
+    for(const c of held.cast)assert.equal(text.includes(c.entry!),r.actor===c.id)
+  }
+  assert.deepEqual(held.office!.positions,Array(4).fill('茶水间'))
+  assert.deepEqual(held.events.find(e=>e.kind==='open')!.positions,held.office!.seats)
+  officeProbe='theater_resume'
+  stage.act({op:'theater',do:'resume',id:office})
+  officeProbe='theater'
+  for(let i=0;i<300&&stage.busy();i++)await wait(100)
+  const final=view()
+  assert.equal(final.phase,'ended',final.reason)
+  assert.equal(final.tick,20)
+  assert.equal(final.runs.length,13)
+  assert.equal(final.runs.reduce((n,r)=>n+r.round!,0),25)
+  assert.equal(final.events.filter(e=>e.public&&e.kind==='letter').length,4)
+  assert.doesNotMatch(JSON.stringify(final.events.filter(e=>e.public)),/私下/)
+  assert.equal(final.runs.at(-1)!.actor,final.cast[1].id)
+  for(const r of final.runs){
+    assert.equal(r.status,'done',r.error)
+    assert.equal(r.model,'gpt-6-luna')
+    assert.equal(r.effort,'low')
+    if(r.kind!=='mail')continue
+    const req=stage.detail(office,r.id).requests[0]
+    const text=JSON.stringify(req.input.at(-1))
+    assert.equal(text.includes('私下留言'),r.actor===final.cast[1].id)
+    assert.match(text,/信件\//)
+    assert.doesNotMatch(text,/小剧场|开场正文/)
+  }
+  console.log('首场四位分支、独立视野、全员暂停与续发、移动回放、公开及私信、午夜唤醒通过')
+
+  // A tool and a letter have already been committed when the stream breaks.
+  // Neither the first manual retry nor a second failure may replay them.
+  const cut=stage.act({op:'theater',do:'prepare',script,seats:[{name:'重发',fields:{}}]})
+  const here=()=>stage.view(cut).show!
+  const settle=async()=>{for(let i=0;i<300&&here().runs.some(r=>r.status==='running');i++)await wait(50)}
+  officeProbe='theater_cut'
+  stage.act({op:'theater',do:'open',id:cut})
+  await settle()
+  const first=here().runs[0]
+  assert.equal(first.status,'failed')
+  assert.equal(first.round,2)
+  assert.equal(first.received,1)
+  assert.equal(first.unknown,1)
+  const confirm={op:'theater',do:'resume',id:cut,retryInterrupted:true} as const
+  const selected=here().retryRequests!
+  assert.deepEqual(selected,[{actor:first.actor,run:first.id,round:2}])
+  assert.throws(()=>stage.act(confirm),/刷新/)
+  assert.throws(()=>stage.act({...confirm,retryRequests:[{...selected[0],round:1}]}),/刷新/)
+  assert.equal(here().runs.length,1)
+  stage.act({...confirm,retryRequests:selected})
+  await settle()
+  assert.equal(here().phase,'paused')
+  assert.equal(here().runs.length,2)
+  assert.equal(here().runs[1].retryOf,first.id)
+  assert.equal(here().runs[1].round,1)
+  assert.throws(()=>stage.act({...confirm,retryRequests:selected}),/刷新/)
+  officeProbe='theater_retry'
+  stage.act({...confirm,retryRequests:here().retryRequests})
+  await settle()
+  const complete=here()
+  assert.equal(complete.phase,'running',complete.reason)
+  assert.equal(complete.runs.length,3)
+  assert.equal(complete.events.filter(e=>e.kind==='sent').length,1)
+  assert.equal(complete.queued,1)
+  const request=stage.detail(cut,first.id).requests[1]
+  for(const r of complete.runs.slice(1)){
+    const next=stage.detail(cut,r.id).requests[0]
+    assert.equal(next.thread_id,request.thread_id)
+    assert.deepEqual(next.input,request.input)
+    assert.deepEqual(next.tools,request.tools)
+  }
+  stage.act({op:'theater',do:'end',id:cut})
+  console.log('断流前的工具和信件只执行一次、旧确认无效、二次断流无自动重开、恢复同一请求通过')
 }finally{await stage.close();await original.close()}

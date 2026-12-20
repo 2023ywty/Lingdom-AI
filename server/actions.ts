@@ -51,6 +51,7 @@ type NormalCommand=
 export type StageHooks=StageHeart&{
   branch?:(id:string,thought:string)=>void
   shared?:boolean
+  perception?:()=>object
   send:(name:string,args:Letter,source:Source)=>import('./letters.ts').Envelope
   tool:(live:Live,args:unknown)=>unknown
   tick:()=>number
@@ -109,6 +110,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
       branch(live,thought)
       if(live.thought!==thought)stage?.branch?.(id,thought)
     }
+    let lastScene:string|undefined
     const prepareHeart=stage?(line:string)=>{
       try{
         const {thought,round}=JSON.parse(line)
@@ -116,7 +118,11 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         follow(thought)
         live.thought=thought
         const {heart}=store.scope(live),tick=stage.tick()
-        answer({...heart.frame(tick*period,undefined,undefined,round===1,round===1&&heart.needsOrigin()),tick})
+        // The office opens mid-life. A fresh branch has no previous brain yet.
+        const frame=heart.frame(tick*period,undefined,undefined,round===1,!stage.perception&&round===1&&heart.needsOrigin())
+        const scene=stage.perception&&JSON.stringify(stage.perception())
+        answer({...frame,tick,scene_update:round>1&&scene!==lastScene?scene:undefined})
+        lastScene=scene
       }catch(e){answer({error:String(e)})}
     }:gate(live,answer)
     const lines=createInterface({input:worker.stdout})

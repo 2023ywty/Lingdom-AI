@@ -65,10 +65,11 @@
 .seat .hint,.run .hint{margin-top:4px}
 .column .empty{padding-top:10vh;border-top:1px solid var(--line)}
 .column .empty p{margin:5px 0 25px}
-#tabs{flex:none;gap:8px;height:54px;padding:0 var(--section);border-bottom:1px solid var(--edge);background:#0b1922}
-#tabs .quiet{border-radius:7px;padding:.5em 1em;min-height:32px}
+#tabs{flex:none;gap:8px;min-height:54px;padding:6px var(--section);border-bottom:1px solid var(--edge);background:#0b1922}
+#tabs .quiet{flex:none;border-radius:7px;padding:.5em 1em;min-height:32px}
 #tabs [aria-pressed=true]{background:#153538;color:var(--mint)}
 #tabs span{margin-left:auto}
+#tabs .retry{color:var(--gold);text-align:right;overflow-wrap:anywhere;max-height:6.64em;overflow:auto}
 #content{min-height:0;overflow:auto;flex:1;display:flex;flex-direction:column}
 #content .split{overflow:visible}
 .logs .event{border-top:1px solid var(--line);padding:10px 0 0}

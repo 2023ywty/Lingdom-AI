@@ -4,16 +4,17 @@ import {join} from 'node:path'
 import {storage,put,presets,type Store,type Model} from '../store.ts'
 import type {Envelope,Letter,Source} from '../letters.ts'
 import {period} from '../heart.ts'
-import type {Cast,Performance,Production,Seat} from './contract.ts'
+import type {Cast,Performance,Production,Seat,RetryRequest} from './contract.ts'
 import {seat,type Disturb,type Preferences} from './config.ts'
 import type {Prop} from './props.ts'
+import type {Office} from './office.ts'
 
-export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model,interrupt?:boolean,appended?:Record<string,Notice[]>}
-export type Run=Performance['runs'][number]&{attempt:number,round?:number,branches?:string[]}
+export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model,interrupt?:boolean,appended?:Record<string,Notice[]>,retry?:RetryRequest}
+export type Run=Performance['runs'][number]&{attempt:number,branches?:string[]}
 export type Notice={actor:string,thought:string,due:number,text:string,delivery:Disturb}
 export type Post=Envelope&{recipients:{actor:string,thought:string}[],sentTick:number,deliveryLink?:string}
 export type Prior=Model&{id:string,round:number,tick:number,mode:string,ended:number}
-export type State=Omit<Performance,'runs'>&{runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],outbox?:Job[],opened:boolean,cursor:number}
+export type State=Omit<Performance,'runs'|'office'>&{office?:Office,runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],outbox?:Job[],opened:boolean,cursor:number}
 export const uuidPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 export const branchRoot=(dir:string,id:string)=>join(dir,'分支',id)
 export const read=<T>(file:string):T=>JSON.parse(readFileSync(file,'utf8'))

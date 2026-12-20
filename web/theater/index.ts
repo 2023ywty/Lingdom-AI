@@ -5,8 +5,8 @@ import {actions,pairing} from '../session'
 import {el,area,btn,modal,notify,problem,esc} from '../ui'
 import type {Performance,Seat,Production,TheaterCommand,TheaterView} from '../../server/theater/contract.ts'
 import type {Detail} from '../../server/store.ts'
-import {editScript,scriptData,addPhase,seatEditor,prepare,cost} from './prepare'
-import {library,roomHeader,backstage,overview,showRun} from './room'
+import {editScript,scriptData,addPhase,seatEditor,prepare,cost,modelName} from './prepare'
+import {library,roomHeader,backstage,overview,showRun,retryNotice} from './room'
 import {reader,type Position} from './reader'
 import {tools} from './tools'
 
@@ -24,6 +24,7 @@ function patch(node:HTMLElement,text:string){
 }
 
 function sidebar(){
+  desk.classList.toggle('office',!!show?.office)
   patch(el('library'),library(view,show?.id??script?.id??''))
   if(show)link.searchParams.set('id',show.id)
   else link.searchParams.delete('id')
@@ -52,16 +53,18 @@ function cast(s:Production,items:Seat[]=[]){
 function room(s:Performance,reset=false){
   const fresh=s.id!==show?.id
   if(fresh||s.phase!=='ready'&&show?.phase==='ready'){
-    tab=s.phase==='ready'?'setup':'public';position=undefined;reset=true
+    tab=s.phase==='ready'&&!s.office?'setup':'public';position=undefined;reset=true;book=undefined
     desk.innerHTML='<div id="title"></div><nav id="tabs" aria-label="场次"></nav><div id="content"></div>'
   }
   script=undefined;show=s;dirty=false
   sidebar()
   patch(el('title'),roomHeader(s))
   const pending=s.phase==='ended'?0:s.runs.filter(r=>r.pending).length
+  const notice=s.phase==='paused'?retryNotice(s):''
   patch(el('tabs'),Object.entries(tabs).map(([key,label])=>btn('tab',label+(key==='logs'&&pending?' · '+pending+' 待答':''),'quiet',undefined,key,
-    'aria-pressed="'+(tab===key)+'"'+(key==='public'&&!s.events.some(e=>e.public)?' disabled':''))).join('')+
-    (s.phase==='paused'?'<span class="hint">暂停时点推进，已发起的行动仍可返回。</span>':''))
+    'aria-pressed="'+(tab===key)+'"'+(key==='public'&&!s.office&&!s.events.some(e=>e.public)?' disabled':''))).join('')+
+    (notice?'<span class="hint retry">'+esc(notice)+'</span>':
+      s.phase==='paused'?'<span class="hint">'+(s.office?'时点暂停，在途请求和工具仍会返回，等行动停稳后可继续。':'暂停时点推进，已发起的行动仍可返回。')+'</span>':''))
   if(tab==='public'){
     if(reset||!book){html.delete(el('content'));book=reader(s,position)}
     else book.update(s)
@@ -120,10 +123,11 @@ actions(async(op,id)=>{
   committed=undefined
   if(op==='refresh')return load(show?.id,'',!!view)
   if(!view)return
-  if(['new','script','show','copy'].includes(op)&&dirty&&!confirm('离开将放弃尚未保存的设置，继续吗？'))return
+  if(['new','script','show','copy','office'].includes(op)&&dirty&&!confirm('离开将放弃尚未保存的设置，继续吗？'))return
   const s=show
   switch(op){
     case 'new':return edit()
+    case 'office':return submit({op:'theater',do:'office'})
     case 'copy':return edit(view.scripts.find(x=>x.id===id))
     case 'phase':dirty=true;return addPhase()
     case 'script':return cast(view.scripts.find(x=>x.id===id)!)
@@ -148,10 +152,13 @@ actions(async(op,id)=>{
     case 'pause':return submit({...cmd,do:'pause'})
     case 'open':case 'resume':case 'step':case 'end':{
       const title={open:'同时唤醒',resume:'继续演出',step:'推进一个时点',end:'结束演出'}[op]
-      const retry=op==='resume'&&s.retryRequired
-      const warning=retry?'核对后台操作后再重试。失败或中断的行动将重新发起，已产生的文件、网络等外部效果可能重复。':''
-      return modal(title+' · '+s.title,'<p>'+esc(s.cast.map(c=>c.address).join('、'))+'</p><p class="notice">'+
-        (op==='end'?'落幕会停止本场未完成的行动，保留已经发生的记录。':warning+cost)+'</p>',retry?'确认重试':title,()=>submit({...cmd,do:op,retryInterrupted:retry}),op==='end')
+      if(op==='resume'&&s.retryBlocked)return notify(s.retryBlocked)
+      const retryRequests=op==='resume'&&s.retryRequests?.length?s.retryRequests:undefined
+      const retry=op==='resume'&&(s.retryRequired||!!retryRequests)
+      const warning=retry?retryNotice(s):''
+      const who=s.office&&op==='open'?'四位同时行动，全员固定使用 '+modelName(s.script.model)+'。本场未设请求次数上限，可手动暂停或落幕。':s.cast.map(c=>c.address).join('、')
+      return modal(title+' · '+s.title,'<p>'+esc(warning||who)+'</p><p class="notice">'+
+        (op==='end'?'落幕会停止本场未完成的行动，保留已经发生的记录。':cost)+'</p>',retry?'确认重试':title,()=>submit({...cmd,do:op,retryInterrupted:retry,retryRequests}),op==='end')
     }
     case 'run':{
       const d=await request<Detail>('theater?'+new URLSearchParams({id:s.id,run:id}))
