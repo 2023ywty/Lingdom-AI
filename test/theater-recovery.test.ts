@@ -10,7 +10,7 @@ import {initializeMind} from '../server/defaults.ts'
 import {storage,presets} from '../server/store.ts'
 import {theater} from '../server/theater/index.ts'
 import {session} from '../server/theater/session.ts'
-import {address,branchRoot,createShow,post,save} from '../server/theater/ensemble.ts'
+import {address,branchRoot,createShow,post,read,save} from '../server/theater/ensemble.ts'
 
 function fixture(t:test.TestContext,names=['甲']){
   mkdirSync(runtime,{recursive:true})
@@ -242,12 +242,15 @@ test('a stopped temporary action still transfers its failure to the persistent m
   }finally{await stage.close()}
 })
 
-test('busy target finishes before its next request, so the clock wakes it exactly once on the following tick',async t=>{
+for(const delivery of ['append','interrupt'] as const)test('busy target wakes once with the original mailbox links · '+delivery,async t=>{
   const {state,dir,c,id,branch}=fixture(t)
   t.mock.timers.enable({apis:['setTimeout']})
   state.phase='paused';state.opened=true
+  const letter=post(dir,state,c,{to:c.address,summary:'留言',body:'私信正文'},{web:true},1,new Map([[c.id,branch]]))
+  letter.due=0 // Already delivered before the first notice in this fixture.
+  const judgment={判断:'判断',脉络:{本批来信:[{来自:c.address,留言:letter.summary,地址:letter.link}]}}
   for(const due of [1,2,2])state.notices.push({
-    actor:c.id,thought:'启蒙',due,text:due===1?'开始':'判断',delivery:'append'
+    actor:c.id,thought:'启蒙',due,text:due===1?'开始':'判断',delivery,batch:due===1?undefined:[letter.id]
   })
   let count=0
   const scene=session(dir,state,root,'',(_,args,home)=>{
@@ -258,10 +261,11 @@ test('busy target finishes before its next request, so the clock wakes it exactl
     if(count>1)return spawn(process.execPath,['-e',''],{windowsHide:true})
     return spawn(process.execPath,['-e',`
       console.log('request=1')
-      console.log('tool='+JSON.stringify({call:'ready',tool:'stage_action',args:{op:'settings',disturb:'append'}}))
+      console.log('tool='+JSON.stringify({call:'ready',tool:'stage_action',args:{op:'settings',disturb:'interrupt'}}))
       const lines=require('node:readline').createInterface({input:process.stdin})
       lines.once('line',()=>{
         const timer=setInterval(()=>{
+          if(require('node:fs').existsSync(process.argv[2]))process.exit(0)
           const spec=JSON.parse(require('node:fs').readFileSync(process.argv[1],'utf8'))
           if(!spec.inbox?.length)return
           clearInterval(timer)
@@ -269,7 +273,7 @@ test('busy target finishes before its next request, so the clock wakes it exactl
           console.log('boundary={"round":1,"closing":true}')
         },10)
       })
-    `,join(folder,'行动.json')],{windowsHide:true,timeout:5000})
+    `,join(folder,'行动.json'),join(folder,'停止.json')],{windowsHide:true,timeout:5000})
   })
   const expect=async(check:()=>boolean)=>{
     for(let i=0;i<150&&!check();i++)await wait(20)
@@ -280,15 +284,22 @@ test('busy target finishes before its next request, so the clock wakes it exactl
     t.mock.timers.tick(60000)
     await expect(()=>state.events.some(e=>e.kind==='settings'))
     t.mock.timers.tick(60000)
-    await expect(()=>state.runs[0].status==='done')
+    await expect(()=>state.runs[0].status===(delivery==='interrupt'?'stopped':'done'))
     assert.equal(state.tick,2)
     assert.equal(count,1)
-    assert.equal(branch.detail(state.runs[0].id).inbox.length,1)
-    assert.deepEqual(state.notices.map(n=>[n.due,n.text]),[[3,'判断'],[3,'判断']])
+    const inbox=branch.detail(state.runs[0].id).inbox
+    if(delivery==='append'){
+      assert.equal(inbox.length,1)
+      assert.equal(inbox[0].text,[judgment,judgment].map(j=>JSON.stringify(j)).join('\n'))
+    }else assert.equal(inbox.length,0)
+    const due=delivery==='interrupt'?2:3
+    assert.deepEqual(state.notices.map(n=>[n.due,n.text]),[[due,'判断'],[due,'判断']])
     t.mock.timers.tick(60000)
     await expect(()=>state.phase==='ended')
     assert.equal(count,2)
     assert.equal(state.queued,0)
     assert.deepEqual(state.runs.map(r=>r.tick),[1,3])
+    const spec=read<{stage:{context:string}}>(join(branch.root,'行动','唤醒-'+state.runs[1].id,'行动.json'))
+    assert.deepEqual(JSON.parse(JSON.parse(spec.stage.context).事项).消息,[judgment,judgment])
   }finally{await scene.close()}
 })

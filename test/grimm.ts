@@ -20,12 +20,13 @@ let at=start*period+1000
 const c=actions(s,cwd,(_,args)=>{
   const id=args[1],d=s.detail(id,id),{mode,name}=d.summary
   const scenario=d.segments.length?'continue':mode==='letter'?'grimm_open':
-    mode==='first'?({'甲':'pause_post','乙':'branch'}[name]??'0'):name==='丙'?'grimm_note':'0'
+    mode==='first'?({'甲':'grimm_post','乙':'grimm_branch'}[name]??'0'):name==='丙'?'grimm_note':'0'
   return spawn(exe,['--ignored','--exact','mail_worker::run','--nocapture','--quiet'],{
     cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:30000,
     env:{...process.env,CODEX_HOME:home,CODEX_TEST_ENVIRONMENT:'local',NO_PROXY:'localhost,127.0.0.1,::1',
       OPENAI_API_KEY:'',CODEX_API_KEY:'',OPENAI_BASE_URL:'',CODEX_ACCESS_TOKEN:'',RUST_MIN_STACK:'8388608',
-      TEST_ACTION:JSON.stringify(args),TEST_REPLY:scenario}
+      TEST_ACTION:JSON.stringify(args),TEST_REPLY:scenario,
+      TEST_REVISION:scenario==='grimm_note'?s.space(name,reviewer).inspect(at).revision:undefined}
   })
 },()=>at)
 const people=['甲','乙','丙','丁']
@@ -71,6 +72,16 @@ try{
   assert.equal(reviews.length,4)
   const combined=s.detail(reviews.find(r=>r.name==='乙')!.id).summary.delivery!.actions!
   assert.deepEqual(combined.map(a=>a.trail.id).sort(),[ids[1],letter.id].sort())
+  const branch=s.detail(ids[1]).requests
+  assert.notEqual(branch[0].thought,branch[1].thought)
+  assert.equal(branch[1].thought,branch[2].thought)
+  assert.ok(branch[2].keys.includes('原点.md'))
+  const review=s.detail(reviews.find(r=>r.name==='丙')!.id).requests
+  const reply=(round:number,call:string)=>JSON.parse(String(review[round-1].input.find(i=>i.call_id===call&&i.type==='function_call_output')?.output))
+  const arrange=review[2].input.find(i=>i.call_id==='arrange'&&i.type==='function_call')!
+  assert.equal(JSON.parse(arrange.arguments!).版本,reply(2,'heart').版本)
+  assert.deepEqual(reply(3,'arrange').plan.refs,[{slot:'c02',path:'印象/验收.md'}])
+  assert.ok(review[2].keys.some(k=>k.startsWith('心中/c02/')&&k.endsWith('/印象/验收.md')))
   const seen=new Set<string>()
   let requests=0
   for(const r of records()){
@@ -89,10 +100,14 @@ try{
       const users=wires[0].event[3].input.filter((x:{role:string})=>x.role==='user').map((x:{content:{text:string}[]})=>x.content[0].text)
       assert.equal(users.filter((t:string)=>t==='SELF-'+r.name).length,1)
       if(r.mode==='first'&&!i)assert.deepEqual(users,[s.profile(r.name).origin,'SELF-'+r.name])
-      if(r.mode==='letter')assert.equal(users.includes('只投递一次'),i===1)
+      if(r.mode==='letter'){
+        const output=req.input.find(item=>item.type==='function_call_output'&&item.call_id==='read')
+        if(!i)assert.doesNotMatch(JSON.stringify(req.input),/只投递一次/)
+        else assert.equal(JSON.parse(String(output?.output)).结果[0].正文,'只投递一次')
+      }
       if('thought' in r&&r.thought===reviewer&&!i)assert.ok(JSON.parse(users[1]).actions.length)
     }
   }
-  assert.equal(requests,14)
+  assert.equal(requests,15)
   console.log('四灵同刻、暂停续发、分支与来信并行、合并梳理、经历和编码输入通过，共',requests,'次离线请求')
 }finally{await c.close()}

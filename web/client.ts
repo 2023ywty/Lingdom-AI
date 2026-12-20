@@ -1,6 +1,6 @@
 import type {Envelope} from '../server/letters.ts'
 import type {Preview} from '../server/patch.ts'
-import type {HeartCommand,Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand,EnvironmentCommand} from '../server/actions.ts'
+import type {HeartCommand,Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand,EnvironmentCommand,MindToolCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
 
 const storageKey='lingyu.core.access'
@@ -36,7 +36,8 @@ export const impressions=(name:string)=>request<ReturnType<Store['impressions']>
 export const trail=(id:string)=>request<ReturnType<Store['trail']>>('trail?id='+encodeURIComponent(id))
 export const linkedFile=(link:string)=>request<string>('trail?id='+encodeURIComponent(link))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,HeartCommand|FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,HeartCommand|FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand|MindToolCommand>)=>request<string>('action',action)
+export const mindTool=<T>(input:MindToolCommand)=>request<{version:string,result:T}>('action',input)
 export const heartAction=(input:HeartCommand)=>request<ReturnType<ReturnType<Store['space']>['apply']>>('action',input)
 export const inspectEnvironment=(input:EnvironmentCommand,signal:AbortSignal)=>request<Awaited<ReturnType<Store['environmentFor']>>>('action',input,access,signal)
 export const communicate=(args:HttpCommand['args'],signal?:AbortSignal)=>request<import('../server/http.ts').Receipt>('action',{op:'http_request',args},access,signal)

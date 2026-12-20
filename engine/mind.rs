@@ -171,9 +171,14 @@ impl Thinking {
             items = tail;
             // A tool loaded later in the parent may now be unavailable (e.g.
             // a project directory) or already present in the new declaration.
-            if let Some(name) = key.strip_prefix("tool/")
-                && !crate::tools::TOOLS.iter().any(|t| t.name == name && t.mode(&self.menu) == "deferred")
-            {
+            if let Some(name)=key.strip_prefix("tool/"){
+                // Bind inherited capabilities to this action's namespace, recipients and settings.
+                if let Some(t)=crate::tools::TOOLS.iter().find(|t|t.name==name&&t.mode(&self.menu)=="deferred"){
+                    let member=crate::tools::member(&self.menu,t)?;
+                    if prior.parts.insert(key.into(),Part::new(name,[member])).is_some(){
+                        return Err("duplicate inherited tool".into())
+                    }
+                }
                 continue;
             }
             let mut material = Part::new(source, restore_items(slice)?);
@@ -322,6 +327,24 @@ impl Thinking {
     pub fn current(&self) -> &Snapshot {
         &self.current
     }
+    /// A manual edit acts on the paused snapshot, without inventing a model call.
+    pub fn edit_pause(&self, name:&str, args:&Value) -> Result<Value,String>{
+        use crate::{abilities,tools::{Call,Effect,visible}};
+        let current=self.current.context();
+        if !matches!(name,"inspect_context"|"trace_back"|"revise_context"|"discover"|"examine"|"load")
+            || !visible(current).contains(&name) {return Err("当前暂停点没有此操作".into())}
+        let (ctx,result)=match abilities::run(&self.menu,name,Call{id:"web",args,current,archive:None,host:None})?{
+            Effect::Revised(ctx,result)=>(ctx,result),
+            Effect::Append(result,added,false) if name=="load"=>{
+                let mut ctx=current.clone();
+                ctx.parts.extend(added.parts);
+                (ctx,result)
+            }
+            Effect::Append(result,_,false)=>return Ok(json!({"result":result})),
+            _=>return Err("此操作无法应用到暂停点".into())
+        };
+        Ok(json!({"result":result,"parts":parts(&ctx)}))
+    }
     pub fn path(&self) -> &Path {
         &self.archive.0
     }
@@ -401,11 +424,7 @@ impl<'a> Action<'a> {
 
     pub fn persist(&self, model: &ModelInfo, effort: &ReasoningEffort) -> Result<(), String> {
         let ctx = self.input.context();
-        let parts = ctx
-            .parts
-            .iter()
-            .map(|(key, part)| json!({"key":key,"source":part.source,"items":part.items.as_ref()}))
-            .collect::<Vec<_>>();
+        let parts = parts(ctx);
         let mut saved = json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts});
         if let Some(schema) = self.schema { saved["output_schema"] = schema.clone(); }
         self.mind.archive
@@ -441,4 +460,8 @@ impl<'a> Action<'a> {
             .map_err(|e| format!("模型已返回，思考保存失败：{e}"))?;
         Ok(reply)
     }
+}
+
+fn parts(ctx:&Context)->Vec<Value>{
+    ctx.parts.iter().map(|(key,part)|json!({"key":key,"source":part.source,"items":part.items.as_ref()})).collect()
 }

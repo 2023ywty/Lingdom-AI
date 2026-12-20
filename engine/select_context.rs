@@ -30,10 +30,10 @@ const SKILL: &str = include_str!("../.agents/skills/select-context/SKILL.md");
 
 #[derive(Clone)]
 pub struct Selector {
-    available: Context,
+    pub(crate) available: Context,
     pub(crate) people: Vec<String>,
     pub(crate) access: Value,
-    labels: serde_json::Map<String, Value>,
+    pub(crate) labels: serde_json::Map<String, Value>,
 }
 
 impl Default for Selector {
@@ -152,7 +152,7 @@ impl Selector {
         tools::dispatch(self, fixed, reply, None, None, &mut |_| Ok(())).map(|v| v.map(|(s, _)| s))
     }
 
-    fn select(&self, call: Call<'_, '_>) -> Result<Effect, String> {
+    pub(crate) fn select(&self, call: Call<'_, '_>) -> Result<Effect, String> {
         if matches!(call.args["op"].as_str(), Some("heart" | "compose" | "document" | "remind")) {
             let result = call.host.ok_or("missing heart service")?(NAME, call.id, call.args)?;
             return Ok(if result.get("error").is_some() { Effect::Failed(result) }

@@ -35,6 +35,14 @@ test('说明里的模型工具与构思技能覆盖本机声明',()=>{
     return name
   }).sort()
   assert.deepEqual(tools,names(guide.split('## 运行')[0],/^\| `([a-z_]+)` \|/gm))
+  const {native,groups,ops}=JSON.parse(read('engine/abilities.json'))
+  assert.deepEqual(Object.values(native).flat().sort(),tools)
+  const all=[...tools,...Object.keys(ops)]
+  assert.equal(new Set(all).size,all.length)
+  for(const [name,op] of Object.entries<any>(ops)){
+    assert.ok(groups[op.group]&&op.title&&op.description&&op.parameters,name)
+    assert.ok(guide.split('## 运行')[0].includes('`'+op.group+'.'+name+'`'),name+' 缺少操作说明')
+  }
   const values=selector.match(/"enum"\s*:\s*(\[[^\]]+\])/)?.[1]
   assert.ok(values)
   const skill=read('.agents/skills/select-context/SKILL.md')

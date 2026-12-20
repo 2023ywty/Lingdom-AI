@@ -1,0 +1,96 @@
+{
+  "groups": {
+    "mind": "构思 · 此刻的脑海与持续维护的心中。",
+    "correspondence": "往来 · 信件与消息。",
+    "ability": "能力 · 查看、了解和加载本次可用工具。",
+    "workspace": "造物 · 文件、终端、工作环境。",
+    "network": "见闻 · 搜索与网络请求。",
+    "interaction": "交互 · 提问、通知、时钟与等待。",
+    "scene": "现场 · 场内动作与安排。"
+  },
+  "native": {
+    "mind": ["select_context"],
+    "workspace": ["files","write_file","apply_patch","view_image","terminal","environment"],
+    "interaction": ["clock_now","clock_wait","request_input","notify"],
+    "network": ["web_search","http_request"],
+    "correspondence": ["send_letter"],
+    "scene": ["stage_action"]
+  },
+  "ops": {
+    "inspect_context": {
+      "group": "mind", "title": "审视脑海",
+      "description": "查看本次输入的材料编号、来源、固定项与可纳入的目录。起点从 1 开始，默认 12 项。",
+      "parameters": {"type":"object","properties":{"起点":{"type":"integer","minimum":1},"数量":{"type":"integer","minimum":1,"maximum":50},"类别":{"type":"string","enum":["工具","自我","心中","场景","行动","来信","历史","输入","材料"]}},"required":[],"additionalProperties":false}
+    },
+    "trace_back": {
+      "group": "mind", "title": "追溯脉络",
+      "description": "按脑海中的材料编号追溯来源、关联操作与来信地址。",
+      "parameters": {"type":"object","properties":{"材料":{"type":"array","items":{"type":"string"}}},"required":["材料"],"additionalProperties":false}
+    },
+    "revise_context": {
+      "group": "mind", "title": "调整脑海",
+      "description": "将目录材料或已收信件正文作为独立材料纳入脑海，改变后续输入。移出填材料编号。重组按给定顺序替换所有可选组，须单独使用。固定项和思绪不变，后续分支可继承。",
+      "parameters": {"type":"object","properties":{"移出脑海":{"type":"array","items":{"type":"string"}},"纳入脑海":{"type":"array","description":"目录编号或本批来信里的地址原文，每份正文成为独立一组。","items":{"type":"string"}},"重组脑海":{"type":"array","items":{"type":"string"}}},"required":[],"additionalProperties":false}
+    },
+    "inspect_heart": {
+      "group": "mind", "title": "查看心中",
+      "description": "查看本思维的思绪、版本、引用序号、事项、可读文档及可提醒思维。",
+      "parameters": {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    },
+    "arrange_thoughts": {
+      "group": "mind", "title": "编排思绪",
+      "description": "放在心上使文档自下一次思考起按位置（a00 到 z99）持续载入，每次重读原件，保留其他引用。仅新增可省版本。移动、放下、改变事件位置需 inspect_heart 的版本，序号取 index。放下事项影响唤醒。",
+      "parameters": {"type":"object","properties":{"版本":{"type":"string"},"放在心上":{"type":"array","items":{"type":"object","properties":{"位置":{"type":"string"},"文档":{"type":"string"}},"required":["位置","文档"],"additionalProperties":false}},"放下":{"type":"array","items":{"type":"integer","minimum":0}},"调整位置":{"type":"array","items":{"type":"object","properties":{"序号":{"type":"integer","minimum":0},"位置":{"type":"string"}},"required":["序号","位置"],"additionalProperties":false}},"新事件位置":{"type":"string"}},"required":[],"additionalProperties":false}
+    },
+    "read_documents": {
+      "group": "mind", "title": "查阅文档",
+      "description": "按灵目录相对路径或行动脉络读取原文和版本。只返回本次读取结果，不把文件放在心上。",
+      "parameters": {"type":"object","properties":{"文档":{"type":"array","items":{"type":"string"}}},"required":["文档"],"additionalProperties":false}
+    },
+    "write_document": {
+      "group": "mind", "title": "写入文档",
+      "description": "写入本灵的文档，可校验旧版本。原点与经历只读。写入事项/名称.json 后需放在心上才参与调度。",
+      "parameters": {"type":"object","properties":{"文档":{"type":"string"},"正文":{"type":"string"},"版本":{"type":"string"}},"required":["文档","正文"],"additionalProperties":false}
+    },
+    "remind": {
+      "group": "mind", "title": "提醒思维",
+      "description": "向本灵的常规思维传递提醒，下一时点送达。",
+      "parameters": {"type":"object","properties":{"思维":{"type":"string"},"提醒":{"type":"string"}},"required":["思维","提醒"],"additionalProperties":false}
+    },
+    "branch": {
+      "group": "mind", "title": "分出思维",
+      "description": "从此处衍生子思维，当前执行转入子思维继续，保留原思维。",
+      "parameters": {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    },
+    "compare_context": {
+      "group": "mind", "title": "对照脑海",
+      "description": "比较当前材料与本思维最近保存的脑海，prefix 是共同输入项数。",
+      "parameters": {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    },
+    "restore_context": {
+      "group": "mind", "title": "恢复脑海",
+      "description": "取回最近保存的输入材料，保留本次操作回执。文件与外部动作不回滚。",
+      "parameters": {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    },
+    "read_letters": {
+      "group": "correspondence", "title": "读信",
+      "description": "按本批来信或其他已收信件地址读信。正文只出现在读信回执中。将正文作为独立材料纳入脑海可用 mind.revise_context。",
+      "parameters": {"type":"object","properties":{"来信":{"type":"array","items":{"type":"string"}}},"required":["来信"],"additionalProperties":false}
+    },
+    "discover": {
+      "group": "ability", "title": "查看能力",
+      "description": "列出本次可用、已加载的能力与简介。",
+      "parameters": {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    },
+    "examine": {
+      "group": "ability", "title": "了解能力",
+      "description": "按函数名查阅操作说明和参数，未加载也可查询。",
+      "parameters": {"type":"object","properties":{"能力":{"type":"array","items":{"type":"string"}}},"required":["能力"],"additionalProperties":false}
+    },
+    "load": {
+      "group": "ability", "title": "加载能力",
+      "description": "按函数名加载可用工具，从下一次思考起可调用。",
+      "parameters": {"type":"object","properties":{"能力":{"type":"array","items":{"type":"string"}}},"required":["能力"],"additionalProperties":false}
+    }
+  }
+}

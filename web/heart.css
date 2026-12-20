@@ -14,3 +14,5 @@
 .heart-ref>.under{text-align:left}
 #heartPanel textarea,.heart-ref input{font-family:Consolas,"Microsoft YaHei UI",monospace}
 #heartPanel .error{color:#ffb1a5}
+#heartReview:not(:empty){padding:8px 12px;margin:10px 0;border-left:2px solid #68c8b7;background:#68c8b710;color:#a5e6d8;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+#heartReview .heart-loss{color:#ffd296}

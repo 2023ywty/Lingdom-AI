@@ -500,6 +500,14 @@ try{
   await click('systems')
   await page.getByText('系统上下文 · 被唤醒',{exact:true}).waitFor()
   await click('close')
+  await click('system','#navigation')
+  await click('skill','#sheet')
+  for(const method of ['mind.arrange_thoughts','ability.load','correspondence.read_letters','workspace.terminal']){
+    assert.ok((await page.locator('#popup').innerText()).includes(method),method)
+  }
+  await page.locator('#popup summary').filter({hasText:'mind.revise_context'}).click()
+  assert.match(await page.locator('#popup').innerText(),/纳入脑海/)
+  await click('close','#popup')
   for(const [width,height] of [[960,600],[1280,720],[1920,1080],[2560,1330]]){
     await page.setViewportSize({width,height})
     for(const view of ['overview','resources','system','origin','records','mail','launch']){

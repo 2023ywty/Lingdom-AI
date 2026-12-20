@@ -18,6 +18,7 @@ import type {Live, Mode, Model, Run, Scene, Status, Store} from './store.ts'
 import {nextBatch,type Letter,type Source} from './letters.ts'
 
 import {binary} from './entry.ts'
+export type MindToolCommand={op:'mind_tool'}&import('./mind-tool.ts').PausedEdit
 export type FileCommand={directory:string}&({op:'files',args:FileArgs}|{op:'write_file',args:WriteArgs})
 export type PatchCommand={op:'apply_patch',directory:string,args:PatchArgs,version?:string}
 export type ImageCommand={op:'view_image',directory:string,args:ImageArgs}
@@ -28,7 +29,7 @@ export type SearchCommand={op:'web_search',model?:string,session?:string,args:Se
 export type HttpCommand={op:'http_request',args:HttpArgs}
 export type EnvironmentCommand={op:'environment',args:Parameters<Store['environmentFor']>[0]}&Parameters<Store['environmentFor']>[2]
 export type HeartCommand={op:'select_context',name:string,thought:string,args:HeartInput}
-export type Command=HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type Command=MindToolCommand|HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'experiment',name:string,thought:string,on:boolean}
   | {op:'create',name:string,fields:Record<string,string>}
@@ -214,6 +215,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:MindToolCommand):ReturnType<Store['mindTool']>
   function act(input:HeartCommand):ReturnType<ReturnType<Store['space']>['apply']>
   function act(input:EnvironmentCommand,signal?:AbortSignal):ReturnType<Store['environmentFor']>
   function act(input:HttpCommand,signal?:AbortSignal):ReturnType<Store['http']['execute']>
@@ -230,6 +232,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     abort.throwIfAborted()
     const job='id' in input&&input.id?jobs.get(input.id):undefined
     switch(input.op){
+      case 'mind_tool':return store.mindTool(input)
       case 'select_context':return store.space(input.name,input.thought).apply(input.args,now())
       case 'experiment':
         if(occupied(input.name,input.thought))throw Error('请在思维空闲时切换时序')

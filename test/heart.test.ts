@@ -229,6 +229,96 @@ test('文件按位置及同位放入顺序读取，共享原件，修改不改�
   assert.equal(heart().view(0).rows.length,2)
 })
 
+test('增量放入保留原有引用、事项和新事件位置，返回新版本，下一次按原件重读',t=>{
+  const {write,run,heart}=setup(t)
+  const task={slot:'a03',path:'事项/午夜.json'},old={slot:'c20',path:'印象/旧.md'},rain={slot:'b01',path:'印象/雨.md'}
+  write(task.path,JSON.stringify({text:'午夜',at:11}))
+  write(old.path,'旧稿')
+  write(rain.path,'雨')
+  run({op:'compose',refs:[task,old],events:'b04'})
+  const before=run({op:'heart'})
+  assert.ok('rows' in before&&before.rows)
+  assert.deepEqual(before.rows.map(r=>r.index),[0,1])
+  run({op:'remind',target:'启蒙',text:'新提醒'})
+  const res=run({op:'arrange',revision:before.revision,add:[rain]})
+  assert.ok('changes' in res&&res.changes)
+  assert.deepEqual(res.plan,{refs:[task,rain,old],events:'b04'})
+  assert.deepEqual(res.changes.added,[rain])
+  assert.deepEqual(res.changes.matters,{included:[],excluded:[]})
+  assert.equal(res.revision,heart().view(0).revision)
+  assert.notEqual(res.revision,before.revision)
+  write(rain.path,'雨停了')
+  assert.equal(heart().frame(0).rows.find(r=>r.path===rain.path)?.text,'雨停了')
+  const hit=heart().triggers(11*period)!.delivery
+  assert.equal(hit.events[0].text,'午夜')
+  assert.equal(hit.messages[0].text,'新提醒')
+  assert.throws(()=>run({op:'arrange',revision:before.revision,remove:[1]}),/重新查看/)
+  assert.deepEqual(heart().view(0).plan,res.plan)
+})
+
+test('只有纯新增可以不传版本，同位追加保留已有引用',t=>{
+  const {write,run,heart}=setup(t)
+  const old={slot:'b01',path:'印象/旧.md'},fresh={slot:'b01',path:'印象/新.md'}
+  for(const ref of [old,fresh])write(ref.path,ref.path)
+  run({op:'compose',refs:[old],events:'c20'})
+  run({op:'arrange',add:[fresh]})
+  for(const patch of [{},{add:[]},{remove:[1]},{events:'z99'},{move:[{index:0,slot:'a01'}]},
+    {add:[fresh],remove:[0]},{add:[fresh],events:'a02'}]){
+    assert.throws(()=>run({op:'arrange',...patch}),/重新查看/)
+  }
+  assert.deepEqual(heart().view(0).plan,{refs:[old,fresh],events:'c20'})
+})
+
+test('移动与放下共用旧索引，目标位置先保留原有引用，移动、新增按各自提交顺序追加',t=>{
+  const {write,run,heart}=setup(t)
+  const paths=['甲','乙','丙','丁','戊','己'].map(name=>'印象/'+name+'.md')
+  paths.forEach(p=>write(p,p))
+  const slot='d00'
+  const refs=paths.slice(0,4).map((path,i)=>({slot:'a0'+i,path}))
+  refs[3].slot=slot
+  run({op:'compose',refs})
+  const res=run({op:'arrange',revision:heart().view(0).revision,remove:[0],
+    move:[{index:2,slot},{index:1,slot}],add:paths.slice(4).map(path=>({path,slot})),events:'z90'})
+  assert.ok('changes' in res&&res.changes)
+  assert.deepEqual(res.changes.events,{from:'z99',to:'z90'})
+  assert.deepEqual(res.changes.moved.map(r=>r.from),['a02','a01'])
+  assert.deepEqual(res.changes.removed,[{...refs[0],index:0}])
+  assert.deepEqual(heart().view(0).plan,{events:'z90',refs:[3,2,1,4,5].map(i=>({path:paths[i],slot}))})
+})
+
+test('重复引用同一事项时仅最后一次放下会失去触发资格，原文件仍在',t=>{
+  const {write,run,heart}=setup(t)
+  const path='事项/提醒.json',text=JSON.stringify({text:'提醒',at:11})
+  write(path,text)
+  const edit=(patch:Partial<Extract<HeartInput,{op:'arrange'}>>)=>{
+    const result=run({op:'arrange',revision:heart().view(0).revision,...patch})
+    assert.ok('changes' in result&&result.changes)
+    return result.changes.matters
+  }
+  assert.deepEqual(edit({add:[{path,slot:'b01'},{path,slot:'b02'}]}),{included:[path],excluded:[]})
+  assert.deepEqual(edit({remove:[0]}),{included:[],excluded:[]})
+  assert.equal(heart().triggers(11*period)?.delivery.events.length,1)
+  assert.deepEqual(edit({remove:[0]}),{included:[],excluded:[path]})
+  assert.equal(heart().triggers(11*period),undefined)
+  const original=run({op:'document',path})
+  assert.ok('text' in original&&original.text===text)
+})
+
+test('增量编排拒绝缺少版本、错误索引、冲突及无效文件，整次操作无部分写入',t=>{
+  const {write,run,heart,dir,name}=setup(t)
+  const ref={slot:'b00',path:'印象/原文.md'}
+  write(ref.path,'保持原样')
+  run({op:'compose',refs:[ref]})
+  const {revision}=heart().view(0)
+  const file=join(dir,'灵',name,'思维','启蒙','心中.json'),raw=readFileSync(file,'utf8')
+  for(const patch of [{revision:undefined},{remove:[-1]},{remove:[1]},{move:[{index:'0',slot:'b01'}]},
+    {remove:[0,0]},{remove:[0],move:[{index:0,slot:'b01'}]},{add:[{slot:'b00',path:'自我.md'}]},
+    {remove:[0],add:[{slot:'b01',path:'印象/缺失.md'}]},{events:'z100'},{add:null},{remove:[0],refs:[ref]}]){
+    assert.throws(()=>run({op:'arrange',revision,...patch} as HeartInput))
+    assert.equal(readFileSync(file,'utf8'),raw)
+  }
+})
+
 test('定时过期、时段含边界、周期不漂移，错误格式不调度',()=>{
   for(const [rule,expected] of [
     [{at:11},[11]],[{from:11,until:13},[11,12,13]],[{from:11,every:2},[11,13,15]]

@@ -14,7 +14,7 @@ import type {Preview} from '../server/patch.ts'
 import {messages,choices} from './interactions'
 import {waitView} from './clock'
 import {icon} from './marks'
-import {model,fold,pre,prose,entries,tool,meta,heart,runType} from './mind'
+import {model,fold,pre,prose,entries,tool,toolTitle,meta,heart,runType} from './mind'
 export {model,fold,pre,prose,showMinds} from './mind'
 
 export const status={running:'运行中',paused:'已暂停 · 待续发',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
@@ -72,8 +72,9 @@ function approval(live:Live){
 }
 function callStatus(call:Entry,matches:unknown[][]){
   const reject=matches.find(e=>e[0]==='tool_rejected'),end=matches.find(e=>e[0]==='tool_end')
-  const result=end?.[4] as {results?:{ok:boolean}[]}|undefined
+  const result=end?.[4] as {results?:{ok:boolean}[],结果?:{正文?:string}[]}|undefined
   const partial=call.name==='select_context'&&Array.isArray(result?.results)&&result.results.some(s=>s?.ok)
+    ||(call.name==='read_letters'||call.name==='read_documents')&&Array.isArray(result?.结果)&&result.结果.some(s=>typeof s?.正文==='string')
   const decision=matches.filter(e=>e[0]==='approval').at(-1)?.[3]
   const state=decision&&decision!=='allowed'?decisions[String(decision)]??'授权状态未知':reject?'未执行':end?end[3]?'成功':partial?'部分成功':'失败':matches.some(e=>e[0]==='tool_begin')?'未见结束记录':'未见执行记录'
   return {state,reject,end}
@@ -92,6 +93,8 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
     (req.tools?meta('已注册 · '+list(registered))+modes.map(meta).join('')+meta('调用前声明 · '+list(visible)):meta('缺少工具声明记录'))+
     (calls?.length?calls.map(call=>{
       const id=call.call_id
+      const qualified=[call.namespace,call.name].filter(Boolean).join('.')
+      const label=tool(call)||qualified
       const matches=id?events.filter(e=>e[1]===id):[]
       const {state,reject,end}=callStatus(call,matches)
       const http=call.name==='http_request'?end?.[4] as Receipt|undefined:undefined
@@ -111,10 +114,10 @@ function toolActivity(req:Request,items:Entry[]|undefined,rows:Row[],next:Reques
       const sample=stream||result?.error||reject?.[2]||(!http&&!search&&!preview&&result!=null?JSON.stringify(result,null,2):'')
       const text=String(sample||'')
       const excerpt=text.split('\n',5).slice(0,4).join('\n').slice(0,400)
-      briefs.push('<div class="outcome"><div class="line"><strong>工具执行 · '+esc(call.name)+'</strong><span>'+esc(state+code)+'</span></div>'+
+      briefs.push('<div class="outcome"><div class="line"><strong>工具执行 · '+esc(label)+'</strong><span>'+esc(state+code)+'</span></div>'+
         (preview?differences(preview):excerpt?pre(excerpt)+(excerpt.length<text.length?fold('展开完整结果',pre(text)):''):'')+
         '<div class="line"><strong>回执去向</strong>'+(encoded?'<button class="under" data-step="1">下一次编码请求含回执 →</button>':meta(delivery))+'</div></div>')
-      return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+meta('模型已请求 · '+(end?'已记录处理结果 · ':'')+delivery)+
+      return '<h3>'+esc(call.name)+' · '+state+'</h3>'+meta('调用编号 · '+id)+meta(qualified+' · 模型已请求 · '+(end?'已记录处理结果 · ':'')+delivery)+
         (preview?fold(end?.[3]?'已应用的差异':'预览差异 · 未确认应用',differences(preview)):'')+
         (reject?meta(String(reject[2])):http?.key?httpView(http)+btn('http_request','查看通信记录','under','network',http.key):search?.key?searchView(search):end?.[4]!=null?json(end[4]):'')
     }).join(''):meta(calls?'模型没有请求工具':'尚无完整模型回执')))
@@ -180,6 +183,11 @@ function timeline(events:unknown[]=[],req?:Request){
   const steps=rows.flatMap(({at,event})=>{
     if(!event)return []
     const key=String(event[0])
+    if(key==='mind_tool'){
+      const phase=event[2]==='applied'?'已应用':'准备写入'
+      return [{stamp:at,html:fold('暂停点 · '+toolTitle(String(event[1]))+' · '+phase+' · '+time(at),
+        json({操作:event[1],参数:event[3],结果:event[4],原版本:event[5]}))}]
+    }
     const label=key==='failed'&&event[1]==='手动停止'?'手动停止已记录':
       key==='failed'&&String(event[1]).startsWith('单次推理超时')?'推理超时已记录':labels[key]
     if(!label)return []
@@ -230,7 +238,9 @@ function roundLabel(items:Entry[]|undefined,rows:Row[],waiting:boolean){
   if(!calls.length)return items.some(x=>x.type==='message')?'文字输出':'模型回执'
   return calls.map(call=>{
     const events=rows.map(r=>r.event).filter(e=>e?.[1]===call.call_id)
-    const label=tool(call)||'工具',status=callStatus(call,events).state
+    let label=tool(call)||'工具'
+    if(call.name&&label!==call.name)label+=' · '+call.name
+    const status=callStatus(call,events).state
     return status==='成功'?label:label+' · '+status
   }).join(' / ')
 }

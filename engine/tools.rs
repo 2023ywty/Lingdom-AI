@@ -1,6 +1,7 @@
 //! One registry for Lite declarations and native function dispatch.
 pub(crate) use crate::dispatch::dispatch;
 use crate::{
+    abilities,
     clock,
     context::{Context, Part, Snapshot},
     letter,
@@ -61,6 +62,7 @@ pub(crate) struct Call<'a, 'b> {
 }
 
 pub(crate) enum Effect {
+    Revised(Context, Value),
     Replace(Snapshot),
     Append(Value, Context, bool),
     Native(Value, codex_protocol::models::FunctionCallOutputPayload),
@@ -75,6 +77,9 @@ impl Tool {
     pub(crate) fn mode(&self, menu: &Selector) -> &'static str {
         if !(self.enabled)(menu) {
             return "off";
+        }
+        if self.name == "select_context" && abilities::active(menu) {
+            return "deferred";
         }
         match menu.access.get(self.name).and_then(Value::as_str) {
             Some("off") => "off",
@@ -91,10 +96,16 @@ pub fn inventory(menu: &Selector, input: &Snapshot) -> Value {
     let tools = TOOLS
         .iter()
         .filter(|t| t.name != crate::stage_action::NAME || (t.enabled)(menu));
-    let registered: Vec<_> = tools.clone().map(|t| t.name).collect();
-    let modes: serde_json::Map<String, Value> = tools
+    let mut registered: Vec<_> = tools.clone().map(|t| t.name).collect();
+    let mut modes: serde_json::Map<String, Value> = tools
         .map(|t| (t.name.into(), json!(t.mode(menu))))
         .collect();
+    if abilities::active(menu){
+        for name in abilities::operations(){
+            registered.push(name);
+            modes.insert(name.into(),json!("initial"));
+        }
+    }
     json!({"registered":registered,"visible":visible(input.context()),"access":modes})
 }
 
@@ -115,7 +126,7 @@ pub(crate) fn discover(
             if loaded.contains(&key) || added.contains(&key) {
                 continue;
             }
-            let item = encode(menu, std::iter::once(t)).map_err(|e| e.to_string())?;
+            let item = member(menu,t)?;
             additions
                 .parts
                 .insert(format!("tool/{key}"), Part::new(key, [item]));
@@ -133,8 +144,14 @@ pub(crate) fn discover(
     Ok(Effect::Append(receipt, additions, false))
 }
 
+pub(crate) fn member(menu:&Selector,t:&Tool)->Result<ResponseItem,String>{
+    if abilities::active(menu){abilities::encode(menu,std::iter::once(t),false)}
+        else {encode(menu, std::iter::once(t))}.map_err(|e| e.to_string())
+}
+
 pub(crate) fn declaration(menu: &Selector) -> serde_json::Result<ResponseItem> {
-    encode(menu, TOOLS.iter().filter(|t| t.mode(menu) == "initial"))
+    let initial=TOOLS.iter().filter(|t|t.mode(menu)=="initial");
+    if abilities::active(menu){abilities::encode(menu,initial,true)}else{encode(menu,initial)}
 }
 
 fn encode<'a>(
@@ -157,15 +174,21 @@ fn encode<'a>(
 
 // Read the actual snapshot, including restored declarations, independently of today's registry.
 pub(crate) fn visible(input: &Context) -> Vec<&str> {
+    declarations(input).into_iter().map(|(_,name)|name).collect()
+}
+pub(crate) fn declarations(input:&Context)->Vec<(&str,&str)>{
     let mut names = Vec::new();
     for entry in input.entries() {
         if let ResponseItem::AdditionalTools { tools, .. } = entry.item {
-            for group in tools
-                .iter()
-                .filter(|g| g["name"] == DEFAULT_FUNCTION_NAMESPACE)
-            {
+            for group in tools.iter() {
+                let Some(ns)=group["name"].as_str() else {continue};
                 if let Some(members) = group["tools"].as_array() {
-                    names.extend(members.iter().filter_map(|t| t["name"].as_str()));
+                    for t in members{
+                        if let Some(name)=t["name"].as_str() && t["type"]=="function"
+                            && (abilities::group(name)==Some(ns) || ns==DEFAULT_FUNCTION_NAMESPACE && !abilities::custom(name)){
+                            names.push((ns,name));
+                        }
+                    }
                 }
             }
         }
@@ -186,10 +209,10 @@ pub(crate) fn arguments(item: &ResponseItem, expected: &str) -> Result<Value, St
     };
     if name != expected
         || call_id.trim().is_empty()
-        || !matches!(
+        || !(matches!(
             namespace.as_deref(),
             None | Some("") | Some(DEFAULT_FUNCTION_NAMESPACE)
-        )
+        ) || namespace.as_deref()==abilities::group(name))
     {
         return Err("unexpected function, namespace or call ID".into());
     }

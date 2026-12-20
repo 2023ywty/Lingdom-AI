@@ -41,6 +41,25 @@ use std::{
 
 const ROOT: &str = "../灵域·AI-数据";
 
+#[cfg(context_skill)]
+pub fn manual() -> std::result::Result<Value,String> {
+    let req:Value=serde_json::from_reader(std::io::stdin()).map_err(|e|e.to_string())?;
+    let path=Path::new(req["thought"].as_str().ok_or("missing thought")?);
+    let letter=req["letter"].as_object().map(|l|Incoming{
+        in_system:req["inSystem"]==true,
+        key:l["link"].as_str().unwrap_or_default().into(),
+        from:l["from"].as_str().unwrap_or_default().into(),
+        summary:l["summary"].as_str().unwrap_or_default().into(),
+        body:l["body"].as_str().unwrap_or_default().into(),
+    });
+    let mut access=req["access"].clone();
+    access["lingyu"]=json!(true);
+    let people=serde_json::from_value(req["people"].clone()).map_err(|e|e.to_string())?;
+    let mut mind=Thinking::open_with_access(path,people,letter,access)?;
+    if let Some(images)=req["images"].as_array(){mind.attach_images(images.clone())?;}
+    mind.edit_pause(req["tool"].as_str().ok_or("missing operation")?,&req["args"])
+}
+
 pub struct Initial {
     pub thread: ThreadId,
     pub ancestry: Option<(ThreadId, ThreadId)>,
@@ -121,6 +140,9 @@ impl Initial {
             .map_err(|_| "invalid action")?;
             weave = spec["weave"] == true;
             access = spec["toolAccess"].clone();
+            if spec["toolEdition"] == "lingyu" && access.is_object() {
+                access["lingyu"] = json!(true);
+            }
             if stage_root.is_some() || spec.get("stage").is_some() {
                 if stage_root.is_none() || spec["mode"] != "wake" || !spec["stage"].is_object() || !access.is_object() {
                     return Err("wrong scene scope");

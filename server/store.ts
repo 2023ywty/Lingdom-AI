@@ -1,8 +1,9 @@
+import {editPause,letterIncluded,type PausedEdit} from './mind-tool.ts'
 import {versions} from './theater/versions.ts'
 import {defaults as spiritDefaults,initializeMind,restoreOrigin} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
 import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
-import {heartSpace,reviewer,period,tickAt,type Delivery,type HeartInput,type StageHeart} from './heart.ts'
+import {heartSpace,trialSnapshot,reviewer,period,tickAt,type Delivery,type HeartInput,type StageHeart} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
@@ -69,10 +70,10 @@ export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'f
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
 type SceneInput={context:string,office?:boolean,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
 type StageStart={thought:string,stage:SceneInput,people:string[],retryOf?:string,retryRound?:number,retryThread?:string,inbox?:Message[]}
-type Spec = Model & Scope & {stage?:SceneInput,weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
+type Spec = Model & Scope & {toolEdition?:'lingyu',stage?:SceneInput,weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {thought?:string,waitingTick?:number,next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
-export type Entry = {type:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
+export type Entry = {type:string,namespace?:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
 export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
@@ -125,7 +126,7 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
 }
 
 type Services={root:string,terminal:ReturnType<typeof terminals>,http:ReturnType<typeof communications>,search:ReturnType<typeof searches>}
-export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false,shared?:Services){
+export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false,shared?:Services,toolEdition:'lingyu'|'legacy'='lingyu'){
   const history=versions(root)
   const spirits=join(root,'灵'), evidence=join(root,'行动')
   const source=join(assets,'灵/默认')
@@ -330,10 +331,12 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function record(id:string,name:string,mode:Mode,model:Model,text:string,system:string,letterInSystem?:boolean,timeout=90,baseline?:Baseline,toolAccess=accessFor(name),confirmTools:HostTool[]=[],steps=10,workspace?:Project,images:Attachment[]=[],env?:Environment,wake?:{thought:string,delivery:Delivery}|StageStart){
     if(text!==original(name))throw Error('原点与系统封存的原文不符，请等待刻度校正')
     const dir=mode==='letter'?receiptDir(id):join(evidence,(mode==='wake'?'唤醒-':'启蒙-')+id)
+    const reference=mode==='trial'&&baseline?json<Request>(join(path(baseline.id),'请求-'+String(baseline.round??1).padStart(2,'0')+'.json')):undefined
+    const restore=reference&&baseline?.round?trialSnapshot(path(baseline.id),reference.thought,baseline.heart):undefined
     mkdirSync(dir,{recursive:mode==='letter'})
     if(mode==='trial'){
       initializeMind(dir,'启蒙')
-      const reference=baseline&&json<Request>(join(path(baseline.id),'请求-'+String(baseline.round??1).padStart(2,'0')+'.json'))
+      restore?.(dir,put)
       const self=reference&&requestParts(reference)?.find(p=>p.key.startsWith('心中/a01/')&&p.source==='自我.md')?.items[0]?.content?.[0]?.text
       applyDefaults(dir,{personal:file=>file==='自我.md'&&self!==undefined?self:part(name,file)})
     }
@@ -341,7 +344,9 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     writeFileSync(join(dir,'系统提示词.txt'),system)
     if(images.length)put(join(dir,'图像.json'),JSON.stringify(images))
     if(baseline?.heart)put(join(dir,'思维/启蒙/脑海.json'),baseline.heart)
-    const spec:Spec={weave:true,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
+    const source=baseline?.id??(wake&&'retryOf' in wake?wake.retryOf:undefined)
+    const edition=source?json<Spec>(join(path(source),'行动.json')).toolEdition:toolEdition==='lingyu'?'lingyu':undefined
+    const spec:Spec={toolEdition:edition,weave:true,interactive:true,environment:env,project:workspace,steps,confirmTools,toolAccess,variantOf:baseline?.round?undefined:baseline?.id,retryOf:baseline?.round?baseline.id:undefined,
       retryRound:baseline?.round,retryThread:baseline?.thread,name,timeout,mode,letterInSystem,...model,people:baseline?json<Spec>(join(path(baseline.id),'行动.json')).people:name==='默认'?[]:names(),started:Date.now(),status:'running',...wake}
     put(join(dir,'行动.json'),JSON.stringify(spec))
     return id
@@ -369,7 +374,26 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function stamp(id:string,s:Spec,p:Pause){
     const dir=path(id),base=s.mode==='trial'?dir:spirit(s.name)
     const letter=s.mode==='letter'?mail.open(id):undefined
-    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[]),...(s.inbox?[s.inbox]:[])])
+    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.toolEdition?[s.toolEdition]:[]),...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[]),...(s.inbox?[s.inbox]:[])])
+  }
+  function mindTool(command:PausedEdit){
+    const dir=path(command.id),file=join(dir,'行动.json')
+    const verify=()=>{
+      const spec=json<Spec>(file),p=spec.pause
+      if(!p||spec.status!=='paused'||p.after!==command.after||!spec.seal||stamp(command.id,spec,p)!==spec.seal)
+        throw Error('暂停点或现场已变化，请刷新')
+      if(spec.toolEdition!=='lingyu')throw Error('旧行动保留原工具与现场，只能沿原路径续发')
+      const base=spec.mode==='trial'?dir:spirit(spec.name)
+      return {spec,p,thought:join(base,'思维',p.thought),version:spec.seal}
+    }
+    const {spec,p,thought,version}=verify()
+    return editPause(command,dir,thought,version,spec,spec.mode==='letter'?mail.open(command.id):undefined,()=>{
+      if(verify().version!==version)throw Error('暂停点已变动，请刷新')
+    },()=>{
+      const next=stamp(command.id,spec,p)
+      put(file,JSON.stringify({...spec,seal:next}))
+      return next
+    },put)
   }
   function resume(id:string,after:number,steps:number,text=''){
     const dir=path(id),file=join(dir,'行动.json'),s=json<Spec>(file),p=s.pause
@@ -472,7 +496,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const last=receipts.at(-1)
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
-    const bodyAt=mode==='letter'?requests.findIndex(r=>r.keys?.includes(letterLink(id)))+1:0
+    const bodyAt=mode==='letter'?requests.findIndex(r=>letterIncluded(r,letterLink(id)))+1:0
     const inbox=spec?.inbox??[]
     const unread=inbox.filter(m=>m.kind==='notify'&&!m.read).length
     const questions=['running','paused'].includes(status)?inbox.filter(m=>m.kind==='question'&&!m.answer).length:0
@@ -481,7 +505,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       rounds:receipts.length,total:requestFiles.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
     const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
-    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl','补丁.jsonl']){
+    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl','补丁.jsonl','构思.jsonl']){
       if(!list.includes(file))continue
       for(const row of lines(join(dir,file)) as {round:number,event:unknown[]}[]){
         const group=events[row.round-1]
@@ -786,10 +810,35 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       return [value]
     })
   }
-  function compose(live:Live,args:HeartInput,now:number,stage?:StageHeart){
+  function compose(live:Live,args:HeartInput|{op:'letter',path:string},now:number,stage?:StageHeart){
     const {dir,heart}=scope(live)
     const req=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
-    if(req.thought!==live.thought||!req.tools?.visible.includes('select_context'))throw Error('当前思维没有构思工具')
+    const op=args.op,visible=req.tools?.visible??[]
+    const name=op==='letter'?'read_letters':op==='heart'?'inspect_heart':op==='arrange'?'arrange_thoughts':
+      op==='document'?(args.text===undefined?'read_documents':'write_document'):op==='remind'?'remind':null
+    if(req.thought!==live.thought||!(visible.includes('select_context')||name&&visible.includes(name)))throw Error('当前思维没有对应的构思工具')
+    if(op==='letter'){
+      let text=stage?.readLetter?.(args.path)
+      // Only a branch's own frozen correspondence can use the original-world
+      // address in a show. Its clock cannot be compared with the theater tick.
+      if(text===undefined&&Boolean(stage)===branch&&live.mode!=='trial'&&typeof args.path==='string'){
+        const id=args.path.split('/')[4]
+        if(uuid.test(id)&&args.path===letterLink(id)){
+          const receipt=join(receiptDir(id),'行动.json')
+          const history=join(root,'往来','信件',id,'历史')
+          if(lstatSync(receiptDir(id),{throwIfNoEntry:false})?.isDirectory()&&existsSync(receipt)
+             &&(!branch||lstatSync(history,{throwIfNoEntry:false})?.isFile())){
+            const received=json<Spec>(receipt)
+            if(received.mode==='letter'&&received.name===live.name){
+              const envelope=mail.envelope(id)
+              if(envelope.to===live.name&&(branch||envelope.due<=now))text=mail.open(id).body
+            }
+          }
+        }
+      }
+      if(text===undefined)throw Error('未找到已投递给本灵的来信')
+      return {text}
+    }
     return heart.apply(args,now,stage)
   }
   function pausedThoughts(){
@@ -815,7 +864,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {root,assets,names,stageRun,stageRetry,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {root,assets,names,mindTool,stageRun,stageRetry,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

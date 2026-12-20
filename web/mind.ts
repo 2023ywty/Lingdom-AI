@@ -2,6 +2,7 @@ import type {Entry,Heart,Profile,Live} from '../server/store.ts'
 import {esc,help,json,modal,sep} from './ui'
 import {picture} from './pictures'
 import {icon} from './marks'
+import {ops} from '../engine/abilities.json'
 
 type Action=Pick<Live,'mode'|'thought'>
 export const isLaunch=(r:Action)=>r.mode==='trial'||r.mode==='first'
@@ -23,14 +24,25 @@ function message(entry:Entry){
   return entry.content.map(c=>c.type==='input_image'&&c.image_url?picture(c.image_url,'输入图像 · '+(c.detail??'默认')):typeof c.text==='string'?prose(c.text):
     meta((c.type??'未知内容类型')+(c.detail?' · '+c.detail:''))).join('')
 }
+const nativeTitles:Record<string,string>={
+  select_context:'构思',send_letter:'寄信',stage_action:'场景操作',files:'浏览文件',write_file:'写入文件',
+  apply_patch:'应用补丁',view_image:'查看图像',terminal:'本机终端',environment:'工作环境',web_search:'网络搜索',
+  http_request:'网络通信',clock_now:'服务器时间',clock_wait:'计时等待',request_input:'请求输入',notify:'通知'
+}
+export function toolTitle(name:string,namespace?:string){
+  const op=Object.hasOwn(ops,name)?ops[name as keyof typeof ops]:undefined
+  if(op&&(!namespace||namespace===op.group))return op.title
+  return Object.hasOwn(nativeTitles,name)?nativeTitles[name]:name
+}
 export function tool(entry:Entry){
+  const title=toolTitle(entry.name??'',entry.namespace)
   try{
     const a=JSON.parse(entry.arguments??'{}')
     if(entry.name==='send_letter')return '寄信 · '+a.to
-    if(entry.name!=='select_context')return entry.name
+    if(entry.name!=='select_context')return title
     if(Array.isArray(a.batch))return '构思 · '+a.batch.map(s=>s?.op??'append').join(' → ')
     return ['构思',a.op??'append',...(a.keys??[])].join(' · ')
-  }catch{return entry.name}
+  }catch{return title}
 }
 function callPreview(item:Entry){
   const raw=item.arguments??''

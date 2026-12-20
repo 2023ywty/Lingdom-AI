@@ -27,7 +27,7 @@ const store=storage(dir,root,async({id,model,args},_signal,submit)=>{
   submit({id,model,input:context,commands})
   if(searchFails)return {error:'搜索服务 HTTP 429'}
   return {output:'离线搜索正文',results:[{url:'https://doc.rust-lang.org/',title:'Rust 文档'}]}
-})
+},false,undefined,'legacy') // Replay the original tool vocabulary and captured call shapes.
 const intro="灵域，AI-native world，L'灵 est condamné à être libre。——To 灵"
 store.saveSystem('收信寄信','',intro+'\n信件地址：\n对方留言：')
 using envProject=mkdtempDisposableSync(join(tmpdir(),'ly-env-test-'))

@@ -43,13 +43,22 @@ try{
   assert.deepEqual(store.names(),[])
   assert.deepEqual(store.mail.list(),[])
   type Run=Performance['runs'][number]
-  const folder=(r:Run)=>join(data,'小剧场','场次',id,'分支',r.actor,'行动','唤醒-'+r.id)
+  const folder=(r:Run,showId=id)=>join(data,'小剧场','场次',showId,'分支',r.actor,'行动','唤醒-'+r.id)
   const record=(r:Run,file:string)=>JSON.parse(readFileSync(join(folder(r),file+'.json'),'utf8'))
-  const wire=(r:Run,n:number)=>{
-    const events=readFileSync(join(folder(r),'事件-'+String(n).padStart(2,'0')+'.jsonl'),'utf8')
+  const wire=(r:Run,n:number,showId=id)=>{
+    const events=readFileSync(join(folder(r,showId),'事件-'+String(n).padStart(2,'0')+'.jsonl'),'utf8')
     const encoded=events.trimEnd().split('\n').map(line=>JSON.parse(line).event).filter(e=>e[0]==='wire')
     assert.equal(encoded.length,1)
     return encoded[0][3]
+  }
+  const checkRead=(input:any[],call:string,links:string[])=>{
+    const read=input.find(item=>item.type==='function_call'&&item.call_id===call)
+    assert.equal(read.namespace,'correspondence')
+    assert.equal(read.name,'read_letters')
+    assert.deepEqual(JSON.parse(read.arguments).来信,links)
+    const {结果}=JSON.parse(input.find(item=>item.type==='function_call_output'&&item.call_id===call).output)
+    assert.deepEqual(结果.map((row:any)=>row.地址),links)
+    return 结果.map((row:any)=>row.正文) as string[]
   }
   const sessions=new Set<string>()
   for(const c of show.cast){
@@ -64,6 +73,11 @@ try{
     assert.notEqual(mail.thought,wake.thought)
     const mother=record(open,'请求-02'),reply=record(open,'回执-02'),child=record(mail,'请求-01')
     assert.ok(mother.tools.visible.includes('stage_action'))
+    assert.ok(mother.tools.visible.includes('read_letters'))
+    assert.equal(record(open,'行动').toolEdition,'lingyu')
+    const tools=wire(open,1).input[0].tools
+    for(const [group,name] of [['scene','stage_action'],['correspondence','read_letters'],['correspondence','send_letter'],['mind','inspect_context']])
+      assert.ok(tools.find((g:any)=>g.name===group)?.tools.some((f:any)=>f.name===name),group+'.'+name)
     assert.notEqual(child.thread_id,mother.thread_id)
     assert.equal(child.session_id,mother.thread_id)
     const prefix=[...mother.input,...reply.items]
@@ -86,11 +100,17 @@ try{
     assert.equal(afterRead.corrections_left,2)
     assert.deepEqual(afterRead.input.slice(0,child.input.length),child.input)
     assert.deepEqual(wire(mail,2).input.slice(0,after.input.length),after.input)
-    const body=afterRead.input.find((item:any)=>item.type==='function_call_output'&&item.call_id==='letter-read')
-    assert.match(JSON.stringify(body?.output)??'',/开场正文/)
+    const links=JSON.parse(after.input.at(-1).content[0].text).事项.trimEnd().split('\n').map((line:string)=>JSON.parse(line).地址)
+    assert.equal(links.length,2)
+    assert.deepEqual(checkRead(wire(mail,2).input,'letter-read',links),['开场正文','开场正文'])
     assert.equal(record(mail,'请求-03').corrections_left,1)
     assert.deepEqual(record(mail,'判断'),{target:'启蒙',judgment:'已阅',delivery:'append'})
-    assert.match(JSON.stringify(record(wake,'请求-01').input),/已阅/)
+    const next=wire(wake,1).input.at(-1).content[0].text
+    assert.doesNotMatch(next,/开场正文/)
+    const [notice]=JSON.parse(JSON.parse(next).事项).消息
+    assert.equal(notice.判断,'已阅')
+    assert.deepEqual(notice.脉络.本批来信.map((row:any)=>row.地址),links)
+    assert.deepEqual(checkRead(wire(wake,2).input,'source-read',links),['开场正文','开场正文'])
   }
   assert.equal(sessions.size,2)
   console.log('双灵开幕、公开信合并、母输入和回执前缀、独立缓存键、按需读取正文、续发前缀、严格判断与补正、后续唤醒及自然落幕通过')
@@ -177,7 +197,7 @@ try{
   assert.equal(final.phase,'ended',final.reason)
   assert.equal(final.tick,20)
   assert.equal(final.runs.length,13)
-  assert.equal(final.runs.reduce((n,r)=>n+r.round!,0),25)
+  assert.equal(final.runs.reduce((n,r)=>n+r.round!,0),29)
   assert.equal(final.events.filter(e=>e.public&&e.kind==='letter').length,4)
   assert.doesNotMatch(JSON.stringify(final.events.filter(e=>e.public)),/私下/)
   assert.equal(final.runs.at(-1)!.actor,final.cast[1].id)
@@ -185,6 +205,18 @@ try{
     assert.equal(r.status,'done',r.error)
     assert.equal(r.model,'gpt-6-luna')
     assert.equal(r.effort,'low')
+    if(r.kind==='wake'&&r.tick<20){
+      const current=wire(r,1,office).input.at(-1).content[0].text
+      const [notice]=JSON.parse(JSON.parse(current).事项).消息
+      const letters=notice.脉络.本批来信
+      const recipient=r.actor===final.cast[1].id
+      assert.equal(letters.length,recipient?5:4)
+      assert.equal(current.includes('私下留言'),recipient)
+      assert.doesNotMatch(current,/开场正文|私下正文/)
+      const bodies=checkRead(wire(r,2,office).input,'source-read',letters.map((l:any)=>l.地址))
+      assert.equal(bodies.filter(t=>t==='开场正文').length,4)
+      assert.equal(bodies.includes('私下正文'),recipient)
+    }
     if(r.kind!=='mail')continue
     const req=stage.detail(office,r.id).requests[0]
     const text=JSON.stringify(req.input.at(-1))

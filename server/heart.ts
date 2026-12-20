@@ -17,6 +17,7 @@ export type StageHeart={
 export type HeartInput=
   |{op:'heart'}
   |{op:'compose',refs:Ref[],events?:string,revision?:string}
+  |{op:'arrange',revision?:string,add?:Ref[],move?:{index:number,slot:string}[],remove?:number[],events?:string}
   |{op:'document',path:string,text?:string,version?:string}
   |{op:'remind',target:string,text:string}
 export type Matter={text:string,at:number}|{text:string,from:number,until:number}|{text:string,from:number,every:number}
@@ -43,6 +44,42 @@ function slot(s:string){
 }
 export const ordered=<T extends {slot:string}>(rows:T[])=>rows.toSorted((a,b)=>a.slot<b.slot?-1:a.slot>b.slot?1:0)
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
+const planVersion=(plan?:Plan)=>hash(JSON.stringify(plan??null))
+const matters=(refs:Ref[])=>new Set(refs.map(r=>r.path).filter(p=>p.startsWith('事项/')))
+
+// All indices belong to the same saved plan. Slot ties keep residents first,
+// followed by explicit moves, then new references in their submitted order.
+function arrange(before:Plan,args:Extract<HeartInput,{op:'arrange'}>,validate:(r:Ref)=>Ref){
+  const {add=[],move=[],remove=[],events=before.events}=args
+  if(![add,move,remove].every(Array.isArray))throw Error('放入、移动、放下均须使用数组')
+  if(Object.keys(args).some(k=>!['op','revision','add','move','remove','events'].includes(k)))throw Error('未知思绪变更')
+  const taken=new Set<number>()
+  const take=(index:number)=>{
+    if(!Number.isInteger(index)||!before.refs[index])throw Error('思绪编号无效，请重新查看')
+    if(taken.has(index))throw Error('同一引用不能重复移动或放下')
+    taken.add(index)
+    return before.refs[index]
+  }
+  const removed=remove.map(index=>({index,...take(index)}))
+  const moved=move.map(row=>{
+    if(!row||Object.keys(row).length!==2)throw Error('移动需要编号和位置')
+    const {index,slot:to}=row,{slot:from,path}=take(index)
+    return {index,from,...validate({slot:to,path})}
+  })
+  const added=add.map(r=>{
+    if(!r||Object.keys(r).length!==2)throw Error('放入需要文档和位置')
+    if(r.path==='自我.md')throw Error('自我固定在 a01，无需额外选取')
+    return validate(r)
+  })
+  const kept=before.refs.filter((_,i)=>!taken.has(i))
+  const refs=ordered([...kept,...moved.map(({slot,path})=>({slot,path})),...added])
+  const plan={refs,events:slot(events)}
+  const old=matters(before.refs),next=matters(refs)
+  const changes={added,moved,removed,
+    events:before.events===events?undefined:{from:before.events,to:events},
+    matters:{included:[...next].filter(p=>!old.has(p)),excluded:[...old].filter(p=>!next.has(p))}}
+  return {plan,changes}
+}
 const fileText=(p:string)=>readFileSync(p,'utf8')
 const validTitle=(s:string)=>typeof s==='string'&&/^(启蒙|梳理印象|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(s)
 function directory(p:string){
@@ -71,10 +108,12 @@ function resolve(base:string,path:string,write=false){
   const p=join(dir,name)
   return write&&!lstatSync(p,{throwIfNoEntry:false})?p:checked(p)
 }
-function catalog(base:string,dir=''):string[]{
+function catalog(base:string,dir='',trial=false):string[]{
   return readdirSync(join(base,dir),{withFileTypes:true}).flatMap(f=>{
     const path=dir+f.name
-    if(f.isDirectory()&&(dir||subdirs.includes(f.name)))return catalog(base,path+'/')
+    if(trial&&f.isSymbolicLink())throw Error('试跑重试不接受链接 '+path)
+    if(trial&&!dir&&f.name==='经历')return []
+    if(f.isDirectory()&&(dir||subdirs.includes(f.name)))return catalog(base,path+'/',trial)
     if(!f.isFile())return []
     try{resolve(base,path);return [path]}catch{return []}
   })
@@ -83,6 +122,38 @@ function catalog(base:string,dir=''):string[]{
 export type Delivery={tick:number,actions?:FinishedAction[],events:{path:string,text:string}[],messages:Reminder[]}
 export type Trigger={delivery:Delivery,remove:Map<string,string>}
 type Memory={completed?:{id:string,tick:number}[],enrolled?:boolean,plan?:Plan,pending:Reminder[],blocked?:number,last?:number,run?:string}
+// The first retry request reuses the recorded brain verbatim. Subsequent
+// requests weave from this independent copy of the failed thought's documents.
+export function trialSnapshot(base:string,title:string,brain:string){
+  if(!validTitle(title)||title===reviewer)throw Error('试跑思维名称无效')
+  function mindAt(root:string,name:string){
+    const minds=directory(join(directory(root),'思维'))
+    return directory(join(minds,name))
+  }
+  const mind=mindAt(base,title)
+  function read(path:string){
+    const stat=lstatSync(path)
+    if(!stat.isFile()||stat.nlink!==1)throw Error('试跑重试只接受无链接的普通文件')
+    return fileText(path)
+  }
+  if(read(join(mind,'脑海.json'))!==brain)throw Error('重试前脑海已变化')
+  const {plan}:Memory=JSON.parse(read(join(mind,'心中.json')))
+  const files=new Map(catalog(base,'',true).map(path=>[path,read(resolve(base,path))]))
+  if(plan){
+    slot(plan.events)
+    if(!Array.isArray(plan.refs))throw Error('试跑思绪无效')
+    for(const ref of plan.refs){
+      slot(ref.slot)
+      if(!files.has(ref.path))throw Error('试跑思绪引用不在文档目录内')
+    }
+  }
+  files.delete('原点.md')
+  files.delete('意象/初始意象.md')
+  return (target:string,put:(path:string,value:string)=>void)=>{
+    for(const [path,text] of files)put(resolve(target,path,true),text)
+    if(plan)put(join(mindAt(target,'启蒙'),'心中.json'),JSON.stringify({plan,pending:[]},null,2))
+  }
+}
 export function heartSpace(base:string,title:string,put:(path:string,value:string)=>void,linkedFile?:(link:string)=>string,completedAction?:(id:string)=>FinishedAction|undefined){
   if(!validTitle(title))throw Error('思维名称无效')
   const minds=directory(join(directory(base),'思维'))
@@ -93,15 +164,21 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     ...(first?[{slot:'a00',path:'原点.md',text:doc('原点.md')}]:[]),
     {slot:'a01',path:'自我.md',text:doc('自我.md')}
   ]
-  const revision=hash(JSON.stringify(data.plan??null))
+  const revision=planVersion(data.plan)
   const save=()=>{
     if((existsSync(file)?fileText(checked(file)):'')!==raw)throw Error('心中已变化，请重新查看')
     put(file,JSON.stringify(data,null,2))
   }
   const doc=(path:string)=>fileText(resolve(base,path))
+  function validateRef(r:Ref){
+    const text=doc(r.path)
+    if(r.path.startsWith('事项/'))matter(text)
+    return {slot:slot(r.slot),path:r.path}
+  }
   function inspect(now:number){
     const tick=tickAt(now)
-    const rows=(data.plan?.refs??[]).map(ref=>{
+    const rows=(data.plan?.refs??[]).map(({path,slot},index)=>{
+      const ref={path,slot,index}
       try{
         const text=doc(ref.path)
         let rule:Matter|undefined
@@ -137,14 +214,19 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
       put(file,text)
       return {path,version:hash(text)}
     }
+    if(args.op==='arrange'){
+      const append=args.revision===undefined&&args.add?.length&&!args.move&&!args.remove&&args.events===undefined
+      if(!append&&args.revision!==revision)throw Error('需要最新心中版本，请重新查看')
+      if(!args.add?.length&&!args.move?.length&&!args.remove?.length&&args.events===undefined)throw Error('没有指定要调整的思绪')
+      const {plan,changes}=arrange(data.plan??{refs:[],events:'z99'},args,validateRef)
+      data.plan=plan
+      save()
+      return {title,plan,revision:planVersion(plan),changes}
+    }
     if(args.op==='compose'){
       if(args.revision!==undefined&&revision!==args.revision)throw Error('心中已变化，请重新查看')
       if(!Array.isArray(args.refs))throw Error('需要 refs 数组')
-      const refs=ordered(args.refs.map(r=>{
-        const text=doc(r.path)
-        if(r.path.startsWith('事项/'))matter(text)
-        return {slot:slot(r.slot),path:r.path}
-      }).filter(r=>r.path!=='自我.md'))
+      const refs=ordered(args.refs.map(validateRef).filter(r=>r.path!=='自我.md'))
       data.plan={refs,events:slot(args.events??data.plan?.events??'z99')}
       save()
       return {title,plan:data.plan}
@@ -165,8 +247,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
     const messages=data.pending.filter(m=>m.tick<=tick)
     const remove=new Map<string,string>()
     const events:Delivery['events']=[]
-    for(const path of new Set(data.plan?.refs.map(ref=>ref.path))){
-      if(!path.startsWith('事项/'))continue
+    for(const path of matters(data.plan?.refs??[])){
       let rule:Matter,text:string
       try{text=doc(path);rule=matter(text)}catch{continue}
       if(!due(rule,tick))continue

@@ -6,12 +6,23 @@ import type {HeartInput,Ref} from '../server/heart.ts'
 import './heart.css'
 
 type View=ReturnType<ReturnType<Store['space']>['view']>
+type Row=Ref&{index?:number}
+function changes(v:View,rows:Row[]){
+  const kept=new Set(rows.map(r=>r.index))
+  const remove=v.rows.filter(r=>!kept.has(r.index)).map(r=>r.index)
+  const add:Ref[]=[],move:{index:number,slot:string}[]=[]
+  for(const {index,slot,path} of rows){
+    if(index===undefined)add.push({slot,path})
+    else if(v.rows[index].slot!==slot)move.push({index,slot})
+  }
+  return {remove,add,move}
+}
 const button=(key:string,label:string,style='plain')=>'<button type="button" class="'+style+'" data-heart="'+key+'">'+label+'</button>'
 
 export async function openHeart(name:string,thought='启蒙'){
   const request=(args:HeartInput)=>heartAction({op:'select_context',name,thought,args})
   const v=await request({op:'heart'}) as View
-  const rows:Ref[]=v.rows.map(({slot,path})=>({slot,path}))
+  const rows:Row[]=v.rows.map(({slot,path,index})=>({slot,path,index}))
   const options=(paths:string[],value='')=>paths.map(path=>opt(path,path,path===value)).join('')
   const advice=thought==='梳理印象'?'接入后，新的本体行动只要留下思考，结束后就会排队。自动梳理使用 Luna low，后台会消耗订阅。':'加入后，当前思维每刻至多推理一次，事项和提醒可自动调用 Luna low，后台持续消耗订阅。启蒙加入后新收信思维随之加入。独立试跑仍即时运行。'
   modal('心中 · '+name,`<div id="heartPanel">
@@ -27,7 +38,8 @@ export async function openHeart(name:string,thought='启蒙'){
     <div id="heartRows"></div>
     <div class="row"><label class="grow">按原文件选入<select id="heartFiles">${options(v.catalog)}</select></label>${button('add','放入心中')}</div>
     <label>新事件位置<input id="heartEvents" maxlength="3" pattern="[a-z][0-9]{2}" value="${esc(v.plan?.events??'z99')}"></label>
-    ${help('a00 至 z99。同位按列表顺序放入。保存构思只更新引用，每次请求前重读。')}
+    ${help('a00 至 z99。同位先保留原有引用，再移入、新增。用 ↑ ↓ 手动重排时，整表按同位显示顺序保存。每次请求前重读原件。')}
+    <div id="heartReview" role="status"></div>
     ${fold('当前已保存的内容',v.rows.map(r=>'<h3>'+esc(r.slot+' · '+r.path+('warning' in r?' · '+r.warning:''))+'</h3>'+pre('error' in r?r.error:r.text)).join('')||help('还没有选入文件'))}
     ${v.pending.length?fold('待送提醒',pre(JSON.stringify(v.pending,null,2))):''}
     </section><section>
@@ -43,8 +55,18 @@ export async function openHeart(name:string,thought='启蒙'){
     <div role="alert" class="error" id="heartError"></div>
     </section></div></div>`,'保存构思',async()=>{
       if(modified)throw Error('正文尚未写入，请先写入原文件')
-      await request({op:'compose',refs:rows,events:value('heartEvents'),revision:v.revision})
-      notify('已保存心中引用')
+      if(!dirty)return
+      const events=value('heartEvents'),revision=v.revision
+      if(reordered){
+        await request({op:'compose',refs:rows.map(({slot,path})=>({slot,path})),events,revision})
+        notify('已保存整份思绪')
+      }else{
+        const result=await request({op:'arrange',...changes(v,rows),events,revision})
+        if('changes' in result&&result.changes){
+          const {added,moved,removed}=result.changes
+          notify('已更新思绪 · 放入 '+added.length+' · 移位 '+moved.length+' · 放下 '+removed.length)
+        }
+      }
     })
   const panel=el('heartPanel')
   const refreshTime=()=>{
@@ -68,17 +90,28 @@ export async function openHeart(name:string,thought='启蒙'){
   }
   path.oninput=access
   const title=el<HTMLSelectElement>('heartTitle')
-  let loaded='',version='',dirty=false,modified=false
+  let loaded='',version='',dirty=false,modified=false,reordered=false
   const leave=()=>!dirty&&!modified||confirm('尚有未保存内容，放弃这些改动吗？')
   title.onchange=()=>{if(leave())void openHeart(name,title.value).catch(e=>notify(problem(e)));else title.value=thought}
   body.oninput=()=>{modified=true}
-  el('heartEvents').oninput=()=>{dirty=true}
+  function review(){
+    const {add,move,remove}=changes(v,rows)
+    const previous=new Set(v.rows.map(r=>r.path)),next=new Set(rows.map(r=>r.path))
+    const matters=(paths:Set<string>,other:Set<string>)=>[...paths].filter(p=>p.startsWith('事项/')&&!other.has(p)).map(esc).join('、')
+    const lost=matters(previous,next),included=matters(next,previous)
+    el('heartReview').innerHTML=(reordered?'将保存整份思绪':'放入 '+add.length+' · 移位 '+move.length+' · 放下 '+remove.length)+
+      (value('heartEvents')!==(v.plan?.events??'z99')?' · 新事件位置已改':'')+
+      (included?'<div>加入事项检查 · '+included+'</div>':'')+
+      (lost?'<div class="heart-loss">保存后停止检查 · '+lost+'。原文件保留。</div>':'')
+  }
+  el('heartEvents').oninput=()=>{dirty=true;review()}
   function render(){
     const list=el('heartRows')
     list.innerHTML=rows.map((r,i)=>`<div class="heart-ref"><input aria-label="位置 ${i+1}" pattern="[a-z][0-9]{2}" required maxlength="3" value="${esc(r.slot)}">
     <button class="under" type="button" data-heart="load-${i}" title="${esc(r.path)}">${esc(r.path)}</button>
     ${button('up-'+i,'↑','quiet')}${button('down-'+i,'↓','quiet')}${button('drop-'+i,'移出','quiet')}</div>`).join('')||help('没有额外选入文档，自我正文始终保留')
-    list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value})
+    list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value;review()})
+    if(dirty)review()
   }
   render()
   async function action(key:string){
@@ -129,8 +162,12 @@ export async function openHeart(name:string,thought='启蒙'){
     if(op==='add'&&files.value==='自我.md')throw Error('自我固定在 a01，无需额外选取')
     if(op==='add'&&files.value)rows.push({slot:rows.at(-1)?.slot??'a00',path:files.value})
     if(op==='drop')rows.splice(i,1)
-    if(op==='up'&&i>0)rows.splice(i-1,0,...rows.splice(i,1))
-    if(op==='down'&&i+1<rows.length)rows.splice(i+1,0,...rows.splice(i,1))
+    if(op==='up'||op==='down'){
+      const to=op==='up'?i-1:i+1
+      if(!rows[to])return
+      rows.splice(to,0,...rows.splice(i,1))
+      reordered=true
+    }
     dirty=true;render()
   }
   panel.onclick=e=>{

@@ -6,7 +6,7 @@ import {actions,type WorkerFactory} from '../actions.ts'
 import {storage,presets,type Store,type Model} from '../store.ts'
 import {period} from '../heart.ts'
 import {allowed,integer,select,settings} from './config.ts'
-import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice} from './ensemble.ts'
+import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice,type Post} from './ensemble.ts'
 import {advance,define,guide,nextChange,nextWake} from './props.ts'
 import {officeView,officeAct,officeGuide,officeNext,officeTick} from './office.ts'
 import {readDesk} from './office-data.ts'
@@ -26,6 +26,16 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   const office=s.office
   const sight=(c:Cast)=>officeView(office!,s.cast.indexOf(c),s.tick)
   const linkFor=(id:string)=>office?'信件/'+id+'/正文.md':letterPath(dir,id)
+  const delivered=(l:Post,id:string)=>l.due<=s.tick&&l.recipients.some(r=>r.actor===id)
+  const reference=(l:Post)=>({来自:l.from,留言:l.summary,地址:l.deliveryLink??l.link})
+  // A judgment covers a batch. Its sources neither assert that each letter was read
+  // nor grant access. Resolve only the recipient's delivered envelopes, never bodies.
+  function message(n:Notice){
+    if(!n.batch?.length)return n.text
+    const ids=new Set(n.batch)
+    const letters=s.letters.filter(l=>ids.has(l.id)&&delivered(l,n.actor)).map(reference)
+    return letters.length?{判断:n.text,脉络:{本批来信:letters}}:n.text
+  }
   let timer:NodeJS.Timeout|undefined,closing=false
   const event=(kind:string,text:string,visible=false,actor?:string,run?:string)=>
     s.events.push({kind,text,public:visible,at:now(),tick:s.tick,actor,run,
@@ -58,8 +68,8 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       perception:office?()=>sight(c):undefined,
       readLetter(path){
         if(typeof path!=='string'||!path)return
-        const letter=s.letters.find(l=>l.due<=s.tick&&l.recipients.some(r=>r.actor===c.id)
-          &&(l.link===path||l.deliveryLink===path||letterPath(dir,l.id)===path))
+        const letter=s.letters.find(l=>delivered(l,c.id)
+          &&(l.link===path||l.deliveryLink===path||'信件/'+l.id+'/正文.md'===path||letterPath(dir,l.id)===path))
         if(letter)return letterBody(dir,letter.id)
       },
       acceptTarget:thought=>targets(c).includes(thought),
@@ -211,7 +221,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       if(!targets(c).includes(result?.target)||typeof result?.judgment!=='string'||!result.judgment.trim()||!['wait','append','interrupt'].includes(result?.delivery)){
         run.status='failed';run.error='判断缺失或无效'
       }else{
-        s.notices.push({actor:c.id,thought:result.target,text:result.judgment,due:s.tick+1,delivery:result.delivery})
+        s.notices.push({actor:c.id,thought:result.target,text:result.judgment,due:s.tick+1,delivery:result.delivery,batch:job.batch})
         event('judgment',c.address+' → '+result.target+' · '+result.judgment,false,c.id,id)
       }
     }
@@ -259,8 +269,9 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       event('letter',text,publicLetter,s.cast.find(c=>c.address===l.from)?.id)
       for(const {actor,thought} of l.recipients){
         const key=actor+'/'+thought
-        const group=groups.get(key)??{actor,thought,attempt:0,kind:'mail' as const,text:''}
-        group.text+=JSON.stringify({来自:l.from,收件:l.to,留言:l.summary,地址:link})+'\n'
+        const group:Job=groups.get(key)??{actor,thought,attempt:0,kind:'mail',text:''}
+        ;(group.batch??=[]).push(l.id)
+        group.text+=JSON.stringify({...reference(l),收件:l.to})+'\n'
         groups.set(key,group)
       }
     }
@@ -278,7 +289,8 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }else if(!live.closed&&!live.stopping&&live.round){
         const append=list.filter((_,i)=>accepted[i]==='append')
         if(append.length){
-          const token=store.interact(live.id,{kind:'input',text:append.map(n=>n.text).join('\n')},live,'stage:append')
+          const text=append.map(message).map(m=>typeof m==='string'?m:JSON.stringify(m)).join('\n')
+          const token=store.interact(live.id,{kind:'input',text},live,'stage:append')
           const job=tasks.get(live.id)!
           ;(job.appended??={})[token]=append
           event('append',c.address+' · 已排入下一自然请求 · '+token,false,c.id,live.id)
@@ -289,7 +301,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     }
     const hit=store.space(c.name,thought).triggers(s.tick*period)
     if(list.length||hit){
-      const text=JSON.stringify({消息:list.map(n=>n.text),事项:hit?.delivery})
+      const text=JSON.stringify({消息:list.map(message),事项:hit?.delivery})
       wakes.push({actor:c.id,thought,attempt:0,text,kind:'wake'})
       if(hit)store.space(c.name,thought).delivered(hit)
     }

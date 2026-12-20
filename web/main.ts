@@ -1,4 +1,5 @@
-import {isLaunch,liveLabel} from './mind'
+import {isLaunch,liveLabel,fold,prose,toolTitle} from './mind'
+import {groups,native,ops} from '../engine/abilities.json'
 import {showImpressions,showTrail} from './trail'
 import {openHeart} from './heart'
 import {reading} from './reading'
@@ -112,6 +113,7 @@ function show(view:Page){
     const sent=state.letters.filter(e=>'run' in e.source&&e.source.run===id)
     panel(received?'收信':d.summary.mode==='wake'?(d.summary.thought==='梳理印象'?'梳理印象':'刻度唤醒'):d.variantOf?'同线程对照':d.summary.mode==='trial'?'独立试跑':'启蒙',d.summary.name+' · 第 '+(records.length-index)+' 条记录　'+model(d.summary.model)+' · '+(d.summary.effort??'—'),
       report(d,live,btn('trail','行动脉络','under','link',id)+(live&&!live.stopping&&!live.pausing&&!live.waitingTick?btn('pause','本轮后暂停','pale',undefined,id):'')+
+      (d.pause&&d.requests.at(-1)?.tools?.visible.includes('inspect_context')?btn('materials','审视脑海','pale','nodes',id):'')+
       (d.pause&&!d.projectMissing?btn('resume','续发或追加输入','primary','play',id):'')+
       (d.variantOf?btn('detail','对照来源','under','back',d.variantOf):'')+
       (d.retryOf?btn('detail','重试来源 · 第 '+(d.retryRound??1)+' 次推理','under','back',d.retryOf):'')+
@@ -210,6 +212,13 @@ async function doAction(op:string,id:string){
     case 'append':case 'post':case 'ask':case 'readNote':case 'respond':case 'omit':
       if(d)return interact(op,id,d,inspect)
       return
+    case 'materials':{
+      if(!d?.pause||id!==d.summary.id)return
+      const after=d.pause.after
+      return (await import('./materials')).openMaterials(id,after,async()=>{
+        if(page==='detail'&&d?.summary.id===id)await inspect(id)
+      })
+    }
     case 'environment':{
       const target=id&&d?.summary.id===id?{id,after:d.pause?.after}:page==='launch'?{preview:launchScope()}:{}
       return (await import('./environment')).openEnvironment(target,()=>inspect(id))
@@ -260,7 +269,18 @@ async function doAction(op:string,id:string){
     case 'letter':return openLetter(await sync(),id)
     case 'select':popup.close();await select(id);return
     case 'create':create(select);return
-    case 'skill':modal('构思 · 工具说明','<div class="editor">'+pre(state.skill)+'</div>');return
+    case 'skill':{
+      const guide=Object.entries(groups).map(([key,text])=>{
+        const actions=Object.entries(ops).filter(([,op])=>op.group===key)
+        const list=(native[key as keyof typeof native]??[]).map(name=>toolTitle(name,key)+' · '+key+'.'+name)
+        return '<h3>'+esc(text)+'</h3>'+actions.map(([name,op])=>
+          fold(op.title+' · '+key+'.'+name,prose(op.description)+pre(JSON.stringify(op.parameters,null,2)))).join('')+
+          (list.length?help(list.join('、')):'')
+      }).join('')
+      modal('灵域能力 · 工具说明',help('以下是全部操作。每轮实际可用的工具见运行记录中的声明，暂停时可在「审视脑海」查看或加载。')+
+        guide+fold('兼容操作 · select_context',pre(state.skill)))
+      return
+    }
     case 'catalog':modal('本机模型目录',catalog());return
     case 'raw':modal('原点 · '+p.name,'<div class="editor">'+pre(p.origin)+'</div>');return
     case 'images':images(p);return

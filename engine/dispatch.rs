@@ -4,7 +4,8 @@ use crate::{
     context::{Context, Part, Snapshot},
     mind::Archive,
     select_context::Selector,
-    tools::{Access, Call, Effect, Host, TOOLS, Tool, arguments, visible},
+    tools::{Access, Call, Effect, Host, TOOLS, Tool, arguments, declarations},
+    abilities,
 };
 use codex_protocol::models::{FunctionCallOutputPayload, ResponseInputItem, ResponseItem};
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ struct Operation<'a> {
 
 impl Operation<'_> {
     fn access(&self) -> Access {
+        if abilities::custom(self.name){return Access::Ordered}
         self.tool
             .as_ref()
             .map_or(Access::Ordered, |tool| (tool.access)(&self.args))
@@ -42,16 +44,18 @@ impl Operation<'_> {
                 json!({"error":"expected a single operation"}),
             ));
         }
-        (tool.run)(
-            menu,
-            Call {
+        let call=Call {
                 id: self.id,
                 args: &self.args,
                 current,
                 archive,
                 host,
-            },
-        )
+            };
+        if abilities::custom(self.name) {
+            return Ok(abilities::run(menu,self.name,call)
+                .unwrap_or_else(|error|Effect::Failed(json!({"error":error}))));
+        }
+        (tool.run)(menu,call)
     }
     fn begin(&self, observe: &mut dyn FnMut(Value) -> Result<(), String>) -> Result<(), String> {
         if let Err(error) = &self.tool {
@@ -77,6 +81,11 @@ struct Composition {
 impl Composition {
     fn apply(&mut self, effect: Effect, native: &mut Option<FunctionCallOutputPayload>) -> (bool, Value) {
         match effect {
+            Effect::Revised(ctx,receipt)=>{
+                self.next=ctx;
+                self.exchange_at=self.next.parts.len();
+                (true,receipt)
+            }
             Effect::Replace(snapshot) => {
                 self.next = snapshot.context().clone();
                 self.exchange_at = self.next.parts.len();
@@ -126,23 +135,26 @@ impl Tool {
 
 fn prepare<'a>(
     menu: &Selector,
-    declared: &[&str],
+    declared: &[(&str,&str)],
     calls: &[(&'a String, &'a String, &ResponseItem)],
 ) -> Vec<Operation<'a>> {
     let mut work = Vec::new();
     for &(id, name, item) in calls {
+        let ResponseItem::FunctionCall {namespace,..}=item else{unreachable!()};
+        let ns=namespace.as_deref().filter(|s|!s.is_empty()).unwrap_or(codex_protocol::DEFAULT_FUNCTION_NAMESPACE);
+        let public=abilities::custom(name);
         let parsed = TOOLS
             .iter()
-            .find(|t| t.name == name)
+            .find(|t| t.name == if public{"select_context"}else{name.as_str()})
             .ok_or_else(|| "unknown tool".to_owned())
             .and_then(|t| match t.mode(menu) {
                 "off" => Err("tool disabled for this action".to_owned()),
-                _ if !declared.contains(&t.name) => {
+                _ if !declared.contains(&(ns,name.as_str())) => {
                     Err("tool not loaded in this request".to_owned())
                 }
                 _ => Ok(t),
             })
-            .and_then(|t| arguments(item, t.name).map(|args| (t, args)));
+            .and_then(|t| arguments(item, name).map(|args| (t, args)));
         let single = |tool, args| Operation {
             id,
             name,
@@ -153,6 +165,7 @@ fn prepare<'a>(
         };
         match parsed {
             Err(error) => work.push(single(Err(error), Value::Null)),
+            Ok((tool,args)) if public =>work.push(single(Ok(tool),args)),
             Ok((tool, args)) => match tool.operations(&args) {
                 None => work.push(single(Ok(tool), args)),
                 Some([]) => work.push(single(
@@ -211,7 +224,7 @@ pub(crate) fn dispatch(
             return Err("empty or reused call ID".into());
         }
     }
-    let declared = visible(fixed.context());
+    let declared = declarations(fixed.context());
     let mut plan = Composition {
         next: fixed.context().clone(),
         exchange_at: fixed.context().parts.len(),
