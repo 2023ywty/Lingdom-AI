@@ -49,11 +49,16 @@ export async function serve(key:string){
       if(!get&&pathname==='/api/pair'&&valid(key,req.headers.authorization?.slice(7)??''))return reply(200,{value:bearer.slice(7)})
       if(req.headers.authorization!==bearer)return reply(401,{error:'请双击新版灵域.cmd，在本机配对'})
       if(get){
+        const id=searchParams.get('id')??'',part=searchParams.get('path')??''
         if(pathname==='/api/theater'){
-          const id=searchParams.get('id')??'',run=searchParams.get('run')
+          const run=searchParams.get('run')
           return reply(200,{value:run?stage.detail(id,run):stage.view(id)})
         }
-        const value=query(store,control.active(pathname==='/api/run'?searchParams.get('id')??'':undefined),pathname,searchParams.get('id')??'',searchParams.get('against')??'',control.running(),searchParams.get('path')??'')
+        const structure=pathname==='/api/structure'
+        const value=structure&&(searchParams.has('show')||searchParams.has('actor'))
+          ?stage.structure(searchParams.get('show')??'',searchParams.get('actor')??'',id,part)
+          :query(store,control.active(pathname==='/api/run'?id:undefined),pathname,id,searchParams.get('against')??'',control.running(),part)
+        if(structure&&!part)return reply(200,{value:{...value as object,branches:stage.branches()}})
         if(value!==undefined)return reply(200,{value:pathname==='/api/state'?{...value as object,theaterBusy:stage.busy()}:value})
       }else if(pathname==='/api/action'){
         let size=0

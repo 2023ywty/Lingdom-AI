@@ -1,6 +1,7 @@
 import type {Store} from '../../server/store'
+import type {BranchAction} from '../../server/theater/contract'
 import type {Icon} from '../marks'
-export type Structure=ReturnType<Store['structure']>
+export type Structure=ReturnType<Store['structure']>&{actions?:BranchAction[]}
 export type View='tree'|'nodes'|'pulse'
 export const modes={tree:'文件结构',nodes:'脉络结构',pulse:'运行结构'}
 export const origin='原点.md',images='意象/初始意象.md'
@@ -8,47 +9,64 @@ export const parent=(p:string)=>p.slice(0,Math.max(0,p.lastIndexOf('/')))
 export const base=(p:string)=>p.split('/').at(-1)!
 export const title=(p:string)=>base(p).replace(/\.(md|json)$/i,'').replace(/^@/,'')
 export const glyph=(path:string):Icon=>({
-  原点:'lotus',初始意象:'stars',自我:'person',思维:'pulse',念头:'stars',印象:'book',经历:'clock',记忆:'box',认识:'nodes',见闻:'eye',
-  往来:'mail',关系:'link',能力:'settings',造物:'box',算力:'pulse',启蒙:'lotus',心中:'book',脑海:'paper',思考:'pulse',
-  触发:'clock',行动:'play',构思:'settings',拼装:'tree',推理:'stars',交接:'link'
+  意象:'stars',原点:'lotus',初始意象:'stars',脉络:'nodes',自我:'person',思维:'pulse',念头:'stars',印象:'book',经历:'clock',记忆:'box',认识:'nodes',见闻:'eye',
+  往来:'mail',关系:'link',能力:'settings',造物:'box',算力:'pulse',启蒙:'lotus',心中:'book',思绪:'tree',脑海:'paper',思考:'pulse',
+  触发:'clock',行动:'play',构思:'settings',拼装:'tree',推理:'stars',交接:'link',收信:'mail',临时收信:'mail',事项:'clock',分支:'split',装载:'settings'
 } as Record<string,Icon>)[title(path)]??'paper'
-export const accent=(path:string)=>['初始意象','原点','自我','意象'].includes(title(path))?'gold':
+export const accent=(path:string)=>['初始意象','原点','自我','意象','脉络'].includes(title(path))?'gold':
   ['印象','经历','记忆','认识','见闻'].includes(title(path))?'lilac':
-  ['造物','算力','能力','往来','关系'].includes(title(path))?'blue':'mint'
+  ['造物','算力','能力','往来','关系','收信','临时收信','装载'].includes(title(path))?'blue':'mint'
 
 export function concept(path:string){
-  if(path.startsWith('经历/'))return '经历'
-  if(path===images)return '脉络'
+  if(path.startsWith('@'))return title(path)
   if(path==='思维/启蒙')return '启蒙'
-  if(parent(path).endsWith('/思考'))return '思考'
-  if(path.startsWith('思维/')&&parent(path)==='思维')return '思维'
-  if(path.startsWith('往来/'))return '往来'
-  return title(path)
+  if(path.startsWith('思维/')){
+    if(parent(path)==='思维')return '思维'
+    if(parent(path).endsWith('/思考'))return '思考'
+    return title(path)
+  }
+  // A document named 自我.md in 印象/ is still an impression.
+  return path.includes('/')?path.split('/')[0]:title(path)
 }
+
+// Short captions also appear on the running diagram. Definitions come only
+// from the selected spirit's 初始意象.md, never from these implementation notes.
 export const steps:Record<string,[string,string,string]>={
-  意象:['灵域世界里的基本概念','意象/初始意象.md · 意象/意象.md','初始意象每刻与默认原文对齐。意象.md 由各灵独立维护。'],
-  触发:['检查行动入口','server/cadence.ts · tick','手动启蒙从调试终端进入，收信检查到期信封，三分钟刻度检查已接入的思维。到期事项、定向提醒和待梳理行动按思维合并。正在运行或暂停的思维不会再启动一段并行行动。'],
-  行动:['登记本次调用','server/store.ts · wake','一次行动可包含多次模型请求。刻度唤醒会创建一条行动记录，保存思维名、事件和系统文字，按当前默认配置使用 Luna low。暂停续发沿用原行动编号。'],
-  构思:['读取构思方案','server/heart.ts · apply','用 arrange 局部增删和移动引用，用 compose 整体重排。引用从 a00 到 z99 排列，同位保留放入顺序。原文件正文保持不变。新事件默认放到 z99。'],
-  启蒙:['首个请求','server/cadence.ts · prepareHeart','启蒙首次请求将原点正文放在 a00，自我正文放在 a01。后续仍带入自我。预建的脑海为 null，首次请求前才写入实际内容。'],
-  自我:['每次固定带入','server/heart.ts · fixed','每次请求固定在 a01 放入自我正文，清空引用或重新排列可选材料都不能移除它。'],
-  思绪:['心中想法的排序表','server/heart.ts · frame','a00 至 z99 按编码排列。同位按放入顺序，固定材料优先，新事件默认放在 z99。思绪由选取方案与固定位置合成。'],
-  心中:['重读选中的原件','server/heart.ts · frame','每次请求前，服务按引用重新读取原件并加入新事件。心中.json 保存选取方案和调度信息。梳理印象开始行动时带入自我、选中的印象与新事件。'],
-  拼装:['合入系统与工具','engine/mind.rs · weave','Core 保留工具声明，将心中各份材料按顺序转成 user 输入，再衔接本次行动的其他内容。启蒙首次带入 a00 原点正文，所有请求都有 a01 自我正文。'],
-  脑海:['保存请求快照','engine/mind.rs · Action::prepare','系统文字和输入在请求模型前写入这段思维唯一的脑海.json。保存成功后才通知调度器请求已准备。下一次会更新这份文件，旧请求另存于行动记录中。'],
-  推理:['访问 Codex Core','engine/step.rs · run','模型、思考强度和拼装后的输入进入 Core 的流式调用。工具可能促成下一次推理。接入刻度的思维每刻最多发起一次推理。'],
-  思考:['保存本次输出','engine/mind.rs · Action::run','模型返回后，思考目录新增一份以独立编号命名的 JSON，保存响应编号和输出项。输出可能是文字，也可能包含工具调用。'],
-  能力:['执行工具调用','engine/initial.rs · dispatch','当输出要求调用工具，程序执行已开放的操作并记录事件。工具结果可进入下一轮请求，基础工具本身不额外占用一个刻度。'],
-  交接:['判断是否排队','server/store.ts · finish','格林童话中启用梳理的灵，在本体行动结束且有模型回执时登记编号。停止和失败也计入。暂停暂不交接，试跑和梳理自身除外。'],
-  经历:['不可修改的详细事件记录','server/trail.ts · saveExperience','本体行动结束时，按行动编号保存请求、回执、事件和当时的行动状态。暂停等待续发，独立试跑单独留存。'],
-  印象:['下个可用刻度','server/heart.ts · triggers','梳理思维在空闲刻度接收最后一段思考与行动脉络。是否写入印象、是否将它选入心中是两个独立决定。文字答复不会自动转存为印象。'],
-  原点:['诞生时的起点','server/store.ts · create','创建灵时复制默认结构，将名字、域和唤醒者等信息填入原点。初始脉络中的链接指向这个灵自己的文件或目录。'],
-  脉络:['文档之间的索引','server/structure.ts · links','脉络视图从原件中的相对链接生成。目录归属在文件结构中展示。选入心中、模型请求和回执的关系在运行结构中展示。'],
-  往来:['信件原件与索引','server/letters.ts · send','一封信的正文与信封保存在共用的往来目录。收发双方各自的信件目录存放指向同一原件的索引。'],
-  文档:['属于灵的文件','server/heart.ts · document','灵可通过构思工具读取原件。写入时可以核对旧版本，修改后的内容在下次按引用读取时生效。此处只展示文件内容。']
+  意象:['两份意象文件','server/defaults.ts · spiritRules','初始意象.md 跟随默认原文，每个时点校正。意象.md 留给各灵自行补充，已有内容会保留。'],
+  原点:['封存诞生原文','server/store.ts · create','创建时填入名字、诞生的域与唤醒者。来自唤醒者的祈愿空一行接在默认祈愿之后。原点单独封存，启动和时点检查会校正工作副本。'],
+  自我:['每次固定带入','server/heart.ts · fixed','同一个灵的各段思维共用自我.md。每次正常组装都会重读正文，固定在 a01，梳理印象也会带入。'],
+  脉络:['沿索引查找原件','server/structure.ts · links','脉络图呈现当前灵目录内的 Markdown 相对链接。行动另有按轮次建立的索引，可沿它找到请求、事件和回执。'],
+  算力:['核对实际用量','engine/initial.rs · report','算力.md 留有来源和账户两栏。每次模型返回的用量另记在行动回执里。修改这里的文字不会改变订阅额度。'],
+  思维:['一段连续的会话','engine/mind.rs · Thinking','每段思维独立保存心中、脑海和逐次思考。同一思维可以经历多次唤醒，每次行动都可能包含多次模型请求。'],
+  心中:['按引用重读原件','server/heart.ts · frame','心中.json 记录这段思维选了哪些文件、各放在哪里。组装时再取原文，之后修改文件不会回写先前请求。'],
+  思绪:['按位置排列材料','server/heart.ts · ordered','位置从 a00 到 z99。同位先放固定材料，再按放入顺序排列引用。常规交付的新事件默认放在 z99，可另选位置。'],
+  构思:['选择与组织材料','engine/abilities.rs · run','构思可以改变下一次请求的材料，也可以改变这段思维以后持续读取的原件。两种操作各有独立的回执。'],
+  脑海:['保存请求快照','engine/mind.rs · Action::prepare','每段思维只有一份脑海.json。程序在请求前写入系统文字、模型设置和有序材料，保存成功后才通知调度器准备完成。'],
+  行动:['登记系统调用','server/store.ts · record','行动有单独的编号，记录入口、模型、思考强度与工具设置。一次行动能有多次思考。暂停后续发沿用同一编号。'],
+  思考:['保存每次输出','engine/mind.rs · Action::run','每次模型返回后，这段思维的思考目录都会增加一份 JSON，记录响应编号与输出项。输出可以含文字，也可以含工具调用。'],
+  经历:['封存行动细节','server/trail.ts · saveExperience','本体行动结束时，系统按行动编号保存请求、事件、回执与结束状态的只读副本。暂停时等待续发，独立试跑另存。'],
+  印象:['整理事件摘要','server/heart.ts · triggers','梳理思维收到最后一段有回执的思考和整段行动的脉络。写入印象文档、把它放进心中是两次独立操作。'],
+  念头:['一个具体的想法','原点.md · 最初的念头','原点承载诞生时的最初念头。其他念头可以出现在思考、信件或文档里，系统没有规定它们的保存形式。'],
+  记忆:['灵对自己的认识','初始意象.md · 记忆','记忆没有独立的文档或目录。可对照自我、印象和经历查看留下的材料。仅凭文件存在，无法判断灵是否已经认识到它。'],
+  认识:['记录理解与判断','server/heart.ts · resolve','认识目录可以按主题保存多份 Markdown。每份文档都能单独查阅，也可以选入某段思维，持续重读。'],
+  关系:['分别维护关联','server/heart.ts · resolve','原点记录诞生时的初始关系。后来形成的关联可以在关系目录分开记录。改写这些文档不会修改封存的原点。'],
+  能力:['按声明执行工具','engine/dispatch.rs · prepare','能力目录存放灵自己的材料。真正可执行的操作由本次行动开放，再按本次模型请求中声明的命名空间和函数名核对。'],
+  造物:['文档和工作目录','server/store.ts · prepare','造物目录可以记录作品、位置与说明。要读写实际工程，还要看行动接入的工作目录和工具权限。'],
+  见闻:['保存外界信息','server/heart.ts · apply','搜索、读取文件或网络请求的工具回执留在行动中。要作为见闻长期保留，灵可以另外写入见闻目录。'],
+  往来:['共享信件原件','server/letters.ts · send','主库将信封和正文保存到共用信件库。寄件灵与收件灵的信件目录各留一份索引，指向同一封信。'],
+  启蒙:['诞生后的第一段思维','server/cadence.ts · prepareHeart','常规启蒙的首次请求将原点正文放在 a00，自我正文放在 a01。以后再次唤醒这段思维，仍会读自我。'],
+  触发:['检查行动入口','server/cadence.ts · tick','手动启蒙、自动收信、到期事项和提醒都能启动行动。已接入刻度的思维会合并到期事件，运行或暂停中的思维不会被重复启动。'],
+  拼装:['合入系统与工具','engine/mind.rs · weave','程序把心中各项转成有序输入，连同系统文字、工具声明和本次行动保留的材料一起交给 Core。'],
+  推理:['访问 Codex Core','engine/step.rs · Step::run','模型、思考强度与本轮输入进入 Core 的流式调用。输出增量用于现场显示，完成后按完整输出项保存。'],
+  交接:['排入梳理队列','server/store.ts · finish','主库格林童话域内，已启用梳理的灵在本体行动结束且留下回执时登记行动编号。失败和停止也计入。梳理自身、试跑和场内行动不交接。'],
+  收信:['主库独立收信','server/store.ts · receive','主库每三分钟处理一批到期信件。自动接收时，每封信以自己的编号建立收信思维，先带入链接和短讯。'],
+  临时收信:['场内传递判断','server/theater/session.ts · dispatch','同一时点送给同一思维的场内信件合成一批。临时思维从目标思维已完成的行动分出，在一次行动内把判断交给常规思维。'],
+  文档:['读写灵的原件','server/heart.ts · apply','文档工具按本灵目录中的相对路径读写。写入时可核对旧版本，原点和经历只读。'],
+  事项:['按条件唤醒','server/heart.ts · triggers','事项是带有触发条件的 JSON 文件。写入后，还需把它放在某段思维心中，才能参与该思维的调度。'],
+  分支:['沿子思维继续','engine/mind.rs · dispatch','分出思维后，当前行动沿子思维继续。原思维的脑海保留，子思维有自己的心中、脑海和思考目录。'],
+  装载:['下一次请求生效','engine/tools.rs · discover','按需工具加载成功后，声明进入后续请求。同一份模型输出中紧随加载发出的调用仍按原声明检查。']
 }
-export const route=['触发','行动','构思','心中','拼装','脑海','推理','思考','能力','交接','印象']
-export function prepare(data:Structure,table:string){
+export function prepare(data:Structure,table:string,stage=false,office=false){
   const terms:Record<string,string>=Object.create(null)
   for(const line of table.split(/\r?\n/).filter(l=>l.startsWith('|')).slice(2)){
     const [,name,def]=line.split('|').map(v=>v.trim())
@@ -64,10 +82,21 @@ export function prepare(data:Structure,table:string){
     }
   }
   const byPath=new Map(items.map(i=>[i.path,i]))
+  const records=new Map<string,BranchAction>()
+  for(const run of data.actions??[]){
+    records.set('经历/'+run.id,run)
+    if(run.kind==='mail'&&!records.has('思维/'+run.thought))records.set('思维/'+run.thought,run)
+  }
+  const alias=(path:string)=>{
+    const run=records.get(path)
+    if(!run)return ''
+    const name=run.kind==='mail'?'收信':run.kind==='opening'?'入场':'唤醒'
+    return name+' · 刻度 '+run.tick+' · 第 '+run.order+' 条'
+  }
   const children=(p:string)=>items.filter(i=>parent(i.path)===p)
-  const label=(path:string)=>parent(path).endsWith('/思考')?'思考 · '+base(path).slice(-13,-5):title(path)
+  const label=(path:string)=>alias(path)||(parent(path).endsWith('/思考')?'思考 · '+base(path).slice(-13,-5):title(path))
   const meaning=(path:string)=>path===images?'意象与对应含义':terms[concept(path)]??''
   const related=(key:string)=>items.filter(i=>concept(i.path)===key)
-  return {...data,items,byPath,terms,children,label,meaning,related,thoughts}
+  return {...data,stage,office,items,byPath,terms,children,alias,records,label,meaning,related,thoughts}
 }
 export type Model=ReturnType<typeof prepare>

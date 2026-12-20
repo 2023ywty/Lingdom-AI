@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {mkdirSync,mkdtempDisposableSync,writeFileSync,readdirSync,symlinkSync} from 'node:fs'
+import {mkdirSync,mkdtempDisposableSync,writeFileSync,renameSync,readdirSync,symlinkSync} from 'node:fs'
 import {root,runtime} from '../server/entry.ts'
 import {outline,readPart,links,excerpts} from '../server/structure.ts'
 import {storage} from '../server/store.ts'
+import {theater} from '../server/theater/index.ts'
 import {query} from '../server/host.ts'
 
 test('结构页只读默认灵的真实目录，包含空目录和原点链接，初始化文件为空',()=>{
@@ -29,6 +30,35 @@ test('结构页只读默认灵的真实目录，包含空目录和原点链接�
   assert.throws(()=>store.structure('..'))
   assert.deepEqual(readdirSync(join(root,'灵/默认'),{recursive:true}),before)
   for(const [key,item] of Object.entries(excerpts(root)))assert.ok(item.line&&item.text,key)
+})
+
+test('从同名的不同场次分支只读查看原件，不能混用角色和场次，也不跟随替换过的目录',async()=>{
+  using fixture=mkdtempDisposableSync(join(runtime,'atlas-stage-'))
+  const store=storage(fixture.path,root)
+  const stage=theater(store,'')
+  try{
+    const first=stage.act({op:'theater',do:'office'})
+    const next=stage.act({op:'theater',do:'office'})
+    const [{cast}]=stage.branches().filter(s=>s.id===first)
+    const white=cast[0],other=cast[1]
+    const home=join(fixture.path,'小剧场','场次',first,'分支',white.id)
+    const before=readdirSync(home,{recursive:true})
+    const data=stage.structure(first,white.id,white.name)
+    assert.ok(typeof data==='object'&&data.items.some(i=>i.path==='原点.md'))
+    assert.ok(String(stage.structure(first,white.id,white.name,'原点.md')).includes(white.name))
+    assert.deepEqual(readdirSync(home,{recursive:true}),before)
+    assert.equal(stage.busy(),false)
+    assert.throws(()=>stage.structure(next,white.id,white.name))
+    assert.throws(()=>stage.structure(first,white.id,other.name))
+    assert.throws(()=>stage.structure(first,white.id,white.name,'../原点.md'))
+    assert.throws(()=>stage.structure('..',white.id,white.name))
+    assert.throws(()=>stage.structure(first,'..',white.name))
+    const actual=join(home,'灵')
+    const moved=join(home,'离线原件')
+    renameSync(actual,moved)
+    symlinkSync(moved,actual,'junction')
+    assert.throws(()=>stage.structure(first,white.id,white.name,'原点.md'),/分支目录无效/)
+  }finally{await stage.close()}
 })
 
 test('仅允许选中灵的 Markdown 与 JSON，跳过链接目录、外部路径和占位文件',()=>{

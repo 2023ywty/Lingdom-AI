@@ -1,11 +1,12 @@
 import {randomUUIDv7 as uuid} from 'node:crypto'
 import {existsSync,mkdirSync,readdirSync,mkdtempSync,rmSync,lstatSync} from 'node:fs'
 import {join} from 'node:path'
-import {presets,put,type Store} from '../store.ts'
+import {presets,put,validName,type Store} from '../store.ts'
+import {excerpts,outline,readPart} from '../structure.ts'
 import {publishDirectory} from '../publish.ts'
 import type {WorkerFactory} from '../actions.ts'
 import {script} from './config.ts'
-import type {Production,TheaterCommand,TheaterView} from './contract.ts'
+import type {BranchAction,BranchSummary,Production,TheaterCommand,TheaterView} from './contract.ts'
 import {branchRoot,createShow,read,save,summary,uuidPattern,type State} from './ensemble.ts'
 import {session} from './session.ts'
 import {office} from './office.ts'
@@ -51,8 +52,26 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
     const p=read<Production>(file)
     return {...p,id}
   }
+  const listed=()=>[...states.values()].sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id))
+  const branches=():BranchSummary[]=>listed().map(s=>({...summary(s),office:!!s.office,cast:s.cast.map(({id,name,address})=>({id,name,address}))}))
+  // A structural inspection must not initialize a store or resume the show.
+  function structure(show:string,actor:string,name:string,path=''){
+    const state=find(show),c=state.cast.find(c=>c.id===actor)
+    if(!c||c.name!==name||!validName(name))throw Error('场次、分支与灵不匹配')
+    let dir=root
+    for(const folder of ['场次',show,'分支',check(actor),'灵',name]){
+      dir=join(dir,folder)
+      if(!lstatSync(dir).isDirectory())throw Error('分支目录无效')
+    }
+    if(path)return readPart(dir,path)
+    const actions:BranchAction[]=[]
+    state.runs.forEach(({id,actor:owner,thought,kind,tick},i)=>{
+      if(owner===actor)actions.push({id,thought,kind,tick,order:i+1})
+    })
+    return {name,people:['默认',...base.names()],items:outline(dir),code:excerpts(base.assets),actions}
+  }
   function view(id?:string):TheaterView{
-    const list=[...states.values()].sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id))
+    const list=listed()
     const selected=id?find(id):list[0]
     const people=base.names().map(name=>{
       try{return {name,versions:base.history.list(name)}}
@@ -97,7 +116,7 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
     }
     return open(cmd.id).command(cmd)
   }
-  return {view,act,detail:(id:string,run:string)=>open(id).detail(run),
+  return {view,act,branches,structure,detail:(id:string,run:string)=>open(id).detail(run),
     busy:()=>[...sessions.values()].some(x=>x.busy()),
     close:()=>Promise.all([...sessions.values()].map(x=>x.close()))}
 }

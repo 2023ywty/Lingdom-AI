@@ -2,6 +2,7 @@ import type {Envelope} from '../server/letters.ts'
 import type {Preview} from '../server/patch.ts'
 import type {HeartCommand,Command,FileCommand,PatchCommand,ImageCommand,TerminalCommand,SearchCommand,HttpCommand,EnvironmentCommand,MindToolCommand} from '../server/actions.ts'
 import type {Detail,Profile,State,Store} from '../server/store.ts'
+import type {BranchSummary,BranchAction} from '../server/theater/contract.ts'
 
 const storageKey='lingyu.core.access'
 const ticket=new URLSearchParams(location.hash.slice(1)).get('token')
@@ -28,8 +29,9 @@ export async function enter(){
   return sync()
 }
 export const sync=()=>request<State>('state')
-export const structure=(id:string)=>request<ReturnType<Store['structure']>>('structure?'+new URLSearchParams({id}))
-export const part=(id:string,path:string)=>request<string>('structure?'+new URLSearchParams({id,path}))
+export type Branch={show:string,actor:string}
+export const structure=(id:string,branch?:Branch)=>request<ReturnType<Store['structure']>&{branches:BranchSummary[],actions?:BranchAction[]}>('structure?'+new URLSearchParams({id,...branch}))
+export const part=(id:string,path:string,branch?:Branch)=>request<string>('structure?'+new URLSearchParams({id,path,...branch}))
 export const spirit=(key:string)=>request<Profile>('spirit?id='+encodeURIComponent(key))
 export const compare=(against:string,id:string)=>request<ReturnType<Store['compare']>>('compare?'+new URLSearchParams({against,id}))
 export const impressions=(name:string)=>request<ReturnType<Store['impressions']>>('impressions?id='+encodeURIComponent(name))

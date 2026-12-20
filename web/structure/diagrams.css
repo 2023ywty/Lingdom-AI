@@ -1,0 +1,69 @@
+/* The board is rescaled as one unit, including the edges and their labels. */
+.pulse-chart{position:absolute;inset:0;--card-bg:#102431;--label:15px;--hint:12px;--lane-pad:6px}
+.pulse-chart.slim{--label:14px;--hint:11px;--lane-pad:2px}
+.pulse-chart .edge{stroke:#659b9e;stroke-width:1.3}
+.pulse-chart .edge.return{stroke:#8ba4cb;stroke-dasharray:4 4}
+#atlas .pulse-chart .step{
+  width:var(--card);height:var(--tall);gap:3px;line-height:1.35;
+  border-color:#345565;background:var(--card-bg);border-radius:9px
+}
+#atlas .pulse-chart .step span{gap:6px;font-size:var(--label);font-weight:550}
+.pulse-chart .step small{color:#abc2cf;font-size:var(--hint)}
+#atlas .pulse-chart .step[data-open="@推理"]{
+  background:linear-gradient(105deg,#123239,#15343c);border-color:#498f88;
+  box-shadow:0 0 25px #61c3b018,inset 0 0 16px #93ebe009
+}
+#atlas .pulse-chart .step:is([data-open="@交接"],[data-open="@印象"],[data-open="@临时收信"]){border-color:#4b5574;background:#172439}
+#atlas .pulse-chart .step:is([data-open="@临时收信"],[data-open="@收信"],[data-open="@思维"]){--tone:#a9d7ff}
+#atlas .pulse-chart .step[data-open="@交接"]{--tone:#c1b1ff}
+.pulse-chart .lane{
+  position:absolute;transform:translateX(-50%);width:var(--card);padding:0 var(--lane-pad) 4px;
+  display:flex;align-items:center;flex-direction:column;border:1px solid #345060;border-radius:11px;
+  background:#0b1c29;box-shadow:0 7px 20px #0001
+}
+.pulse-chart .lane b{
+  display:flex;justify-content:center;align-items:center;height:calc(var(--tall)*.66);flex:none;
+  color:#9eb7c8;font:500 var(--hint)/1 var(--ui);letter-spacing:.06em
+}
+#atlas .pulse-chart .lane .step{
+  position:static;transform:none;flex:1;width:100%;height:auto;gap:2px;
+  border-color:transparent;background:transparent;border-radius:6px
+}
+#atlas .pulse-chart .lane .step+.step{box-shadow:0 -1px #7199b21f}
+#atlas .pulse-chart .step.future{border:1px dashed #78909d}
+#atlas .pulse-chart .step:is(.chosen,:hover,:focus-visible){
+  border-color:var(--tone);box-shadow:0 0 16px color-mix(in srgb,var(--tone) 12%,transparent);
+  background:color-mix(in srgb,var(--tone) 9%,var(--card-bg))
+}
+.pulse-chart .flow-note{
+  padding:3px 8px;background:#0b1e2d;border-radius:5px;
+  color:#b4c9eb;font-size:var(--hint);line-height:1.5
+}
+.pulse-chart .stage-divider{
+  position:absolute;left:2.5%;right:2.5%;transform:translateY(-50%);gap:14px;display:flex;
+  align-items:center;color:#a0b6ca;letter-spacing:.045em;font-size:var(--hint)
+}
+.pulse-chart .stage-divider:before,.pulse-chart .stage-divider:after{content:'';height:1px;flex:1;background:#344654}
+
+/* A document can be the source or the target of a neighboring reference. */
+#board .lines g .direction{opacity:.84;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+#board .lines g.chosen .direction{opacity:1;stroke-width:2.2}
+#board.narrow .sat span{max-width:var(--label)}
+#board:has(.sat:is(:hover,:focus-visible)) .sat:not(:hover,:focus-visible,.chosen){opacity:.72}
+#atlas .sat:focus-visible i{border-color:var(--tone)}
+#board.narrow .sat.annotated small{display:block}
+
+.tree{--indent:23px;--start:12px}
+.twigs{position:relative}
+.twigs:before{content:'';position:absolute;top:0;bottom:0;left:calc(var(--start) + 12px + var(--level)*var(--indent));width:1px;background:#2d4656;pointer-events:none}
+.tree .branch:not(.root){padding-left:calc(var(--start) + var(--level)*var(--indent))}
+.tree .branch span{flex:none}
+.tree .branch em{flex:none;font-variant-numeric:tabular-nums}
+.tree .branch [data-open]:hover span,.tree .branch .chosen span{color:var(--tone)}
+.tree .branch [data-open]:hover svg,.tree .branch .chosen svg{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--tone) 35%,transparent))}
+.tree .branch [data-fold]:hover{color:var(--mint)}
+@container (max-width:720px){
+  .tree .branch span{flex:0 1 auto}
+  .tree .branch:not(.root),.tree .twigs{--indent:17px;--start:1px}
+  .tree .branch [data-open]{padding-right:5px}
+}

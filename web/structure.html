@@ -20,12 +20,17 @@
       <div id="info"></div>
       <div id="viewport" tabindex="0"><div id="board"></div></div>
       <div id="controls"></div>
+      <div id="evidence" hidden></div>
     </section>
     <div id="grip" role="separator" aria-orientation="vertical" aria-label="调整结构宽度" tabindex="0"></div>
     <section id="reader" aria-label="文档对照"><div id="shelf"></div><div id="pages"></div></section>
   </div>
   <footer id="bar"></footer>
 </main>
+<dialog id="finder" aria-label="查找意象与文件">
+  <div><input type="search" id="lookup" aria-label="查找" placeholder="查找意象、含义、文件或路径" autocomplete="off"><kbd>Esc</kbd></div>
+  <section id="matches"></section>
+</dialog>
 <dialog id="popup" aria-labelledby="popup-title"></dialog>
 <div id="notice" role="status" aria-live="polite"></div>
 <script type="module" src="./structure/index.ts"></script>
