@@ -215,10 +215,22 @@ impl Thinking {
         Ok(())
     }
 
-    pub fn stage_context(&mut self, id: &str, text: &str) {
+    // Retry actions can restart their round count inside an older snapshot.
+    // Preserve the original keys and append each new occurrence in arrival order.
+    fn append_material(&mut self, key: String, part: Part) {
         let mut ctx = self.current.context().clone();
-        ctx.parts.insert(format!("stage/{id}"), Part::text("小剧场", "developer", text));
+        let mut unique = key.clone();
+        let mut occurrence = 1;
+        while ctx.parts.contains_key(&unique) {
+            occurrence += 1;
+            unique = format!("{key}/{occurrence}");
+        }
+        ctx.parts.insert(unique, part);
         self.current = ctx.snapshot();
+    }
+
+    pub fn stage_context(&mut self, id: &str, text: &str) {
+        self.append_material(format!("stage/{id}"), Part::text("小剧场", "developer", text));
     }
 
     pub fn refresh_files(&mut self) -> Result<(), String> {
@@ -238,8 +250,22 @@ impl Thinking {
 
     pub fn weave(&mut self, frame: &Value) -> Result<(), String> {
         let rows = frame["rows"].as_array().ok_or("missing heart materials")?;
-        let mut ctx = Context::default();
+        let mut selected = indexmap::IndexMap::new();
         let current = self.current.context();
+        for (i, row) in rows.iter().enumerate() {
+            let slot = row["slot"].as_str().ok_or("missing slot")?;
+            let path = row["path"].as_str().ok_or("missing path")?;
+            let text = row["text"].as_str().ok_or("missing source text")?;
+            selected.insert(format!("心中/{slot}/{i}/{path}"), Part::text(path, "user", text));
+        }
+        // Keep deferred tools after their loading exchange and preserve inherited
+        // prefixes only while every selected file and event is unchanged.
+        if current.parts.iter().filter(|(k, _)| k.starts_with("心中/"))
+            .map(|(k, p)| (k, &p.source, &p.items))
+            .eq(selected.iter().map(|(k, p)| (k, &p.source, &p.items))) {
+            return Ok(());
+        }
+        let mut ctx = Context::default();
         let mut tail = Context::default();
         for (key, part) in &current.parts {
             if key == "tool" || key.starts_with("tool/") {
@@ -248,20 +274,7 @@ impl Thinking {
                 tail.parts.insert(key.clone(), part.clone());
             }
         }
-        for (i, row) in rows.iter().enumerate() {
-            let slot = row["slot"].as_str().ok_or("missing slot")?;
-            let path = row["path"].as_str().ok_or("missing path")?;
-            let text = row["text"].as_str().ok_or("missing source text")?;
-            ctx.parts.insert(format!("心中/{slot}/{i}/{path}"), Part::text(path, "user", text));
-        }
-        // A child may have inherited historical material before its current self.
-        // Preserve that prefix across tool responses until the selection actually changes.
-        if current.parts.keys().any(|k| k.starts_with("parent/")) {
-            let selected = |(k, p): (&String, &Part)| k.starts_with("心中/").then(|| (k.clone(), p.items.clone()));
-            if current.parts.iter().filter_map(selected).eq(ctx.parts.iter().filter_map(selected)) {
-                return Ok(());
-            }
-        }
+        ctx.parts.extend(selected);
         ctx.parts.extend(tail.parts);
         self.current = ctx.snapshot();
         Ok(())
@@ -307,12 +320,10 @@ impl Thinking {
     }
 
     pub fn append_input(&mut self, round: i32, text: &str) {
-        let mut ctx = self.current.context().clone();
-        ctx.parts.insert(
+        self.append_material(
             format!("input/{round}"),
             Part::text("追加输入", "user", text),
         );
-        self.current = ctx.snapshot();
     }
     pub fn incoming(&mut self, id: &str, text: &str) {
         let mut ctx = self.current.context().clone();
@@ -320,9 +331,7 @@ impl Thinking {
         self.current = ctx.snapshot();
     }
     pub fn retain_answer(&mut self, round: i32, reply: &Reply) {
-        let mut ctx = self.current.context().clone();
-        ctx.parts.insert(format!("answer/{round}"), Part::new(&reply.response_id, reply.items.clone()));
-        self.current = ctx.snapshot();
+        self.append_material(format!("answer/{round}"), Part::new(&reply.response_id, reply.items.clone()));
     }
     pub fn current(&self) -> &Snapshot {
         &self.current
@@ -400,6 +409,7 @@ pub struct Action<'a> {
     mind: &'a Thinking,
     input: Snapshot,
     schema: Option<&'a Value>,
+    prepared: Option<&'a (dyn Fn() + Sync)>,
 }
 
 impl<'a> Action<'a> {
@@ -410,6 +420,7 @@ impl<'a> Action<'a> {
             mind,
             input: context.snapshot(),
             schema: None,
+            prepared: None,
         }
     }
 
@@ -422,14 +433,34 @@ impl<'a> Action<'a> {
         &self.input
     }
 
+    /// The workbench consumes deliveries on this signal. A pause only persists.
+    pub fn on_prepared(mut self, notify: &'a (dyn Fn() + Sync)) -> Self {
+        self.prepared = Some(notify);
+        self
+    }
+
     pub fn persist(&self, model: &ModelInfo, effort: &ReasoningEffort) -> Result<(), String> {
+        self.save_input(&model.slug, effort)
+    }
+
+    fn save_input(&self, model: &str, effort: &ReasoningEffort) -> Result<(), String> {
         let ctx = self.input.context();
         let parts = parts(ctx);
-        let mut saved = json!({"model":model.slug,"effort":effort,"base":ctx.instructions,"parts":parts});
+        let mut saved = json!({"model":model,"effort":effort,"base":ctx.instructions,"parts":parts});
         if let Some(schema) = self.schema { saved["output_schema"] = schema.clone(); }
         self.mind.archive
             .save(&self.mind.path().join("脑海.json"), &saved)
             .map_err(|e| format!("脑海保存失败：{e}"))
+    }
+
+    fn prepare(&self, model: &str, effort: &ReasoningEffort) -> Result<PathBuf, String> {
+        let outputs = self.mind.path().join("思考");
+        fs::create_dir_all(&outputs).map_err(|e| e.to_string())?;
+        self.save_input(model, effort)?;
+        if let Some(notify) = self.prepared {
+            notify();
+        }
+        Ok(outputs)
     }
 
     pub async fn run(
@@ -442,11 +473,9 @@ impl<'a> Action<'a> {
         trace: &InferenceTraceContext,
         observe: impl FnMut(&ResponseEvent),
     ) -> Result<Reply, String> {
-        let outputs = self.mind.path().join("思考");
-        fs::create_dir_all(&outputs).map_err(|e| e.to_string())?;
         let mut step = self.input.step(model, effort);
         step.prompt.output_schema = self.schema.cloned();
-        self.persist(model, &step.effort)?;
+        let outputs = self.prepare(&model.slug, &step.effort)?;
         let reply = step
             .run(session, telemetry, metadata, trace, observe)
             .await
@@ -464,4 +493,104 @@ impl<'a> Action<'a> {
 
 fn parts(ctx:&Context)->Vec<Value>{
     ctx.parts.iter().map(|(key,part)|json!({"key":key,"source":part.source,"items":part.items.as_ref()})).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, Thinking) {
+        // Exercise atomic replacement on the workspace volume. A virtualized
+        // Windows TEMP can create files but reject rename-over-existing.
+        let root = tempfile::tempdir_in(Path::new(file!()).parent().unwrap()).unwrap();
+        let dir = root.path().join("思维/启蒙");
+        initialize(&dir).unwrap();
+        fs::write(root.path().join("原点.md"), "原点").unwrap();
+        let mind = Thinking::open_with_access(&dir, vec![], None, json!({"lingyu":true})).unwrap();
+        (root, mind)
+    }
+
+    fn reply(id: &str, items: Vec<ResponseItem>) -> Reply {
+        Reply {
+            response_id: id.into(), items, server_model: None, usage: None,
+            usage_metadata: None, reasoning_removals: None, end_turn: None,
+        }
+    }
+
+    #[test]
+    fn delivery_ack_requires_a_saved_brain() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (_root, mind) = fixture();
+        let brain = mind.path().join("脑海.json");
+        let count = AtomicUsize::new(0);
+        let notify = || {
+            let saved: Value = serde_json::from_slice(&fs::read(&brain).unwrap()).unwrap();
+            assert_eq!(saved["base"], "本次");
+            count.fetch_add(1, Ordering::SeqCst);
+        };
+        let action = Action::new(&mind, "本次").on_prepared(&notify);
+        action.save_input("test", &ReasoningEffort::Low).unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        action.prepare("test", &ReasoningEffort::Low).unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        fs::remove_file(&brain).unwrap();
+        fs::create_dir(&brain).unwrap();
+        assert!(action.prepare("test", &ReasoningEffort::Low).is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_round_numbers_do_not_replace_earlier_materials() {
+        let (_root, mut mind) = fixture();
+        for id in ["first", "retry", "again"] {
+            mind.append_input(2, id);
+            mind.retain_answer(1, &reply(id, vec![]));
+            mind.stage_context("补正/1", id);
+            Action::new(&mind, "试跑").save_input("test", &ReasoningEffort::Low).unwrap();
+            mind = Thinking::open(mind.path()).unwrap();
+        }
+        let rows = parts(mind.current().context());
+        assert_eq!(rows.len(), 10);
+        for (i, id) in ["first", "retry", "again"].iter().enumerate() {
+            let n = 1 + i * 3;
+            assert_eq!(rows[n]["items"][0]["content"][0]["text"], *id);
+            assert_eq!(rows[n+1]["source"], *id);
+            assert_eq!(rows[n+2]["items"][0]["content"][0]["text"], *id);
+        }
+        assert_eq!(rows[1]["key"], "input/2");
+        assert_eq!(rows[2]["key"], "answer/1");
+        assert_eq!(rows[3]["key"], "stage/补正/1");
+    }
+
+    #[test]
+    fn deferred_load_preserves_prefix_until_files_or_events_change() {
+        let (_root, mut mind) = fixture();
+        let mut frame = json!({"rows":[
+            {"slot":"a01","path":"自我.md","text":"原自我"},
+            {"slot":"z99","path":"新事件/2","text":"旧事件"}
+        ]});
+        mind.weave(&frame).unwrap();
+        let before = parts(mind.current().context());
+        let load = serde_json::from_value(json!({
+            "type":"function_call","namespace":"ability","name":"load","call_id":"1",
+            "arguments":json!({"能力":["clock_now"]}).to_string()
+        })).unwrap();
+        let mut next = mind.apply(&reply("one", vec![load])).unwrap().unwrap();
+        next.weave(&frame).unwrap();
+        let after = parts(next.current().context());
+        assert_eq!(&after[..before.len()], &before);
+        assert_eq!(after[before.len()]["key"], "call/1");
+        assert_eq!(after[before.len()+1]["key"], "tool/clock_now");
+        frame["rows"][0]["text"] = json!("新自我");
+        next.weave(&frame).unwrap();
+        frame["rows"][1]["text"] = json!("同刻新内容");
+        next.weave(&frame).unwrap();
+        let changed = next.current().context();
+        assert_eq!(json!(changed.parts["心中/a01/0/自我.md"].items.as_ref())[0]["content"][0]["text"], "新自我");
+        assert_eq!(json!(changed.parts["心中/z99/1/新事件/2"].items.as_ref())[0]["content"][0]["text"], "同刻新内容");
+        frame["rows"][1]["path"] = json!("新事件/3");
+        next.weave(&frame).unwrap();
+        assert!(!next.current().context().parts.contains_key("心中/z99/1/新事件/2"));
+        assert!(next.current().context().parts.contains_key("心中/z99/1/新事件/3"));
+    }
 }

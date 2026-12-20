@@ -14,7 +14,7 @@ import type {Preview} from './patch.ts'
 import {project,verifyProject,type Project} from './project.ts'
 import {workbenchClock,type Timing} from './clock.ts'
 import {publishDirectory} from './publish.ts'
-import {budget,checkpoint,hasNextRequest,type Pause,type Segment} from './segments.ts'
+import {budget,checkpoint,hasNextRequest,resultPending,type Pause,type Segment} from './segments.ts'
 import {appendFileSync,existsSync, readFileSync, writeFileSync, readdirSync, lstatSync, mkdirSync, cpSync, renameSync, rmSync} from 'node:fs'
 import {materialChanges,measure,textDifference} from './context.ts'
 import {isDeepStrictEqual} from 'node:util'
@@ -496,11 +496,14 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const last=receipts.at(-1)
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
+    const missingResult=status!=='running'&&requestFiles.length>receipts.length&&resultPending(dir,requestFiles.length)
     const bodyAt=mode==='letter'?requests.findIndex(r=>letterIncluded(r,letterLink(id)))+1:0
     const inbox=spec?.inbox??[]
     const unread=inbox.filter(m=>m.kind==='notify'&&!m.read).length
     const questions=['running','paused'].includes(status)?inbox.filter(m=>m.kind==='question'&&!m.answer).length:0
-    const summary={id,name,mode,thought:initial,delivery:includeEvents?spec?.delivery:undefined,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,error:spec?.error,started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
+    const summary={id,name,mode,thought:initial,delivery:includeEvents?spec?.delivery:undefined,status,unread,questions,messages:inbox.length,project:spec?.project,onAttach:spec?.environment?.onAttach,steps:spec?.steps,confirmTools:spec?.confirmTools,toolAccess:spec?.toolAccess,timeout:spec?.timeout,bodyAt,
+      resultPending:missingResult,error:missingResult?[spec?.error,'末轮已有模型完成或工具执行记录，但缺少回执。已保留现场并停止重试。'].filter(Boolean).join('\n'):spec?.error,
+      started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
       rounds:receipts.length,total:requestFiles.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
       final}
@@ -555,7 +558,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     const canVary=mode==='trial'&&compatible&&openingAvailable&&status==='done'&&isDeepStrictEqual(requests[0]?.keys,opening)
       &&uuid.test(measurements[0]?.thread??'')
-    const recoverable=compatible&&!projectMissing&&['failed','stopped','interrupted'].includes(status)
+    const recoverable=compatible&&!projectMissing&&!missingResult&&['failed','stopped','interrupted'].includes(status)
       &&!!lastRequest&&requests.length===receipts.length+1
       &&requests.every((_,i)=>list.includes('请求-'+String(i+1).padStart(2,'0')+'.json'))
       &&receipts.every((_,i)=>list.includes('回执-'+String(i+1).padStart(2,'0')+'.json'))
@@ -771,7 +774,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(!branch||old.mode!=='wake'||!old.stage||old.name!==name||old.status!=='failed'||
       !d.retrySteps||d.requests.length!==round||!req||!uuid.test(req.thread_id??'')||!req.thought||
       d.origin==null||d.summary.system==null||d.images.length||
-      !events.includes('failed')||events.some(e=>['completed','receipt_saved','tool_begin','tool_end'].includes(e)))
+      !events.includes('failed'))
       throw Error('失败请求与当前思维或记录不符，未重发')
     if(old.project)verifyProject(old.project)
     const model=modelFor(old),thought=req.thought
@@ -780,7 +783,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       if(!Number.isInteger(req.corrections_left))throw Error('缺少收信判断剩余次数')
       stage.judge.retries=req.corrections_left!
     }
-    const inbox=old.inbox?.filter(m=>m.kind==='question'&&!m.answer||m.kind==='input'&&m.target>round)
+    // Unconsumed stage appends already returned to the theater clock.
+    const inbox=old.inbox?.filter(m=>m.kind==='question'&&!m.answer||m.kind==='input'&&m.target>round&&m.call!=='stage:append')
       .map(m=>m.kind==='input'?{...m,target:2}:m)
     const retry:StageStart={thought,stage,people:old.people,retryOf:source,retryRound:round,retryThread:req.thread_id,inbox}
     const write=()=>{

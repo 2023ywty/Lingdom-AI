@@ -362,7 +362,10 @@ impl Initial {
                     scene.prepare(&mut mind)?;
                 }
             }
-            let action = Action::new(&mind, &self.prompt).output_schema(schema.as_ref());
+            let prepared = || println!("request={n}");
+            let action = Action::new(&mind, &self.prompt)
+                .output_schema(schema.as_ref())
+                .on_prepared(&prepared);
             if !action.input().context().parts.iter().any(|(k,p)| k.starts_with("心中/a01/") && p.source == "自我.md") {
                 return Err("missing required self");
             }
@@ -426,7 +429,7 @@ impl Initial {
             if segment.after > 0 && n == segment.after + 1 {
                 record(json!(["resumed", segment.after, segment.steps, !segment.text.is_empty()]));
             }
-            println!("request={n}");
+            if failed.get() { return Err("incomplete event log"); }
             let capture = wire::Capture::new(&self.path, n, &info.slug)?;
             let trace = capture.context();
             let result = tokio::select! {

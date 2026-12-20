@@ -10,7 +10,7 @@ import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read
 import {advance,define,guide,nextChange,nextWake} from './props.ts'
 import {officeView,officeAct,officeGuide,officeNext,officeTick} from './office.ts'
 import {readDesk} from './office-data.ts'
-import {counts,recovery} from './recovery.ts'
+import {blockedSource,counts,recovery} from './recovery.ts'
 import {usage} from './usage.ts'
 import type {Cast,Performance,TheaterCommand} from './contract.ts'
 
@@ -18,9 +18,22 @@ const running=(s:State)=>s.phase==='opening'||s.phase==='running'
 export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'|'root'>){
   const stores=new Map<string,Store>(),controls=new Map<string,ReturnType<typeof actions>>()
   const tasks=new Map(Object.entries(s.jobs))
-  for(const r of s.runs)if(r.received===undefined){
-    if(r.total!=null&&r.round!=null)Object.assign(r,{received:r.round,unknown:0})
-    else try{Object.assign(r,counts(dir,r))}catch{/* Missing evidence must not break archived playback. */}
+  const blocked=new Set(s.phase==='ended'?[]:s.blocked.map(j=>blockedSource(s,j)))
+  for(const r of s.runs){
+    if(blocked.has(r)){
+      // Missing evidence must not turn a known request into a fresh opening.
+      try{
+        const saved=counts(dir,r)
+        if(saved.round<(r.round??0)||saved.received<(r.received??0))r.missingEvidence=true
+        else{
+          delete r.missingEvidence
+          Object.assign(r,saved,{resultPending:r.resultPending||saved.resultPending})
+        }
+      }catch{r.missingEvidence=true}
+    }else if(r.received===undefined){
+      if(r.total!=null&&r.round!=null)Object.assign(r,{received:r.round,unknown:0})
+      else try{Object.assign(r,counts(dir,r))}catch{/* Missing evidence must not break archived playback. */}
+    }
   }
   const outbox=s.outbox??=[]
   const office=s.office
@@ -34,7 +47,11 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     if(!n.batch?.length)return n.text
     const ids=new Set(n.batch)
     const letters=s.letters.filter(l=>ids.has(l.id)&&delivered(l,n.actor)).map(reference)
-    return letters.length?{判断:n.text,脉络:{本批来信:letters}}:n.text
+    return letters.length?{[n.failed?'收信失败':'判断']:n.text,脉络:{本批来信:letters}}:n.text
+  }
+  function forwardFailure(job:Job,detail:Record<string,unknown>){
+    s.notices.push({actor:job.actor,thought:'启蒙',due:s.tick+1,delivery:'wait',batch:job.batch,failed:true,
+      text:JSON.stringify({...detail,原事件:job.text})})
   }
   let timer:NodeJS.Timeout|undefined,closing=false
   const event=(kind:string,text:string,visible=false,actor?:string,run?:string)=>
@@ -149,6 +166,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   }
   function dispatch(job:Job){
     const c=actor(s,job.actor),store=stores.get(c.id)!,p=s.prefs[c.id]
+    // launchBatch has persisted the wake. A restart before launch can safely
+    // acknowledge it again by the original reminder ids and matter hashes.
+    if(job.ack){
+      store.space(c.name,job.thought).delivered({delivery:JSON.parse(job.text).事项,remove:new Map(job.ack)})
+      delete job.ack
+    }
     if(job.retry){
       const {actor:owner,run,round}=job.retry
       const source=s.runs.find(r=>r.id===run&&r.actor===c.id&&r.status==='failed')
@@ -161,7 +184,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const mother=job.thought,thought=temporary?uuid():mother
     const parent=s.runs.findLast(r=>r.actor===c.id&&r.kind!=='mail'&&r.status==='done'&&(r.thought===mother||r.branches?.includes(mother))&&r.round)??s.prior[c.id+'/'+mother]
     if(temporary&&!parent){
-      s.notices.push({actor:c.id,thought:'启蒙',text:JSON.stringify({错误:'目标缺少已完成的母行动',思维:mother,原事件:job.text}),due:s.tick+1,delivery:'wait'})
+      forwardFailure(job,{错误:'目标缺少已完成的母行动',思维:mother})
       event('failure','目标缺少已完成的母行动，交给持续性思维',false,c.id)
       return
     }
@@ -169,7 +192,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     try{choice=job.choice??select(p,thought,s.script.model,temporary?parent:undefined)}
     catch(e){
       if(!temporary)throw e
-      s.notices.push({actor:c.id,thought:'启蒙',text:JSON.stringify({错误:String(e),思维:mother,原事件:job.text}),due:s.tick+1,delivery:'wait'})
+      forwardFailure(job,{错误:String(e),思维:mother})
       event('failure','无法使用指定模型，交给持续性思维',false,c.id)
       return
     }
@@ -197,12 +220,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const run=s.runs.find(r=>r.id===id)!,job=tasks.get(id)!
     const c=actor(s,run.actor),store=stores.get(c.id)!
     const d=store.detail(id),{summary:m}=d
-    Object.assign(run,usage(d.requests.length,d.receipts),{final:m.final,error:m.error,status:m.status})
+    Object.assign(run,usage(d.requests.length,d.receipts),{final:m.final,error:m.error,status:m.status,resultPending:m.resultPending})
     if(!d.pause||closing)reconcileAppends(s,job,d.requests)
     if(s.phase==='ended'||closing||m.status==='interrupted'){
       if(s.phase!=='ended'){
         run.status='interrupted'
-        if(!job.interrupt)s.blocked.push(job)
+        if(!job.interrupt)s.blocked.push({...job,blockedRun:id})
       }
       tasks.delete(id);flush();return
     }
@@ -229,15 +252,14 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     if(run.status!=='done'&&!(run.status==='stopped'&&job.interrupt)){
       const retries=s.prefs[c.id].retries??s.script.retries
       // Never replay completed tools or spend a fresh retry budget on a rejected judgment.
-      if(!job.retry&&run.status==='failed'&&!result&&!d.receipts.length&&job.attempt<retries&&running(s)){
+      if(!job.retry&&run.status==='failed'&&!result&&!m.resultPending&&!d.receipts.length&&job.attempt<retries&&running(s)){
         dispatch({...job,attempt:job.attempt+1})
         return
       }
       if(job.kind==='mail'||job.thought!=='启蒙'){
-        s.notices.push({actor:c.id,thought:'启蒙',due:s.tick+1,delivery:'wait',
-          text:JSON.stringify({失败行动:id,原因:run.error??run.status,原事件:job.text})})
+        forwardFailure(job,{失败行动:id,原因:run.error??run.status})
       }else{
-        s.blocked.push(job)
+        s.blocked.push({...job,blockedRun:id})
         suspend(c.address+' · '+(run.error??run.status))
         return
       }
@@ -302,8 +324,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     const hit=store.space(c.name,thought).triggers(s.tick*period)
     if(list.length||hit){
       const text=JSON.stringify({消息:list.map(message),事项:hit?.delivery})
-      wakes.push({actor:c.id,thought,attempt:0,text,kind:'wake'})
-      if(hit)store.space(c.name,thought).delivered(hit)
+      wakes.push({actor:c.id,thought,attempt:0,text,kind:'wake',ack:hit?[...hit.remove]:undefined})
     }
     return list
   }

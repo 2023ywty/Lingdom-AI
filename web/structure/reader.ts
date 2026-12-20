@@ -90,7 +90,7 @@ export function article(m:Model,path:string,text?:string){
       思考:'每份思考保留 response_id 与 items。模型用量、持续时间和实际工具执行情况还要查看行动回执与事件。',
       能力:'工具调用出现在模型输出里。是否执行成功要核对事件里的工具回执。需要后续推理时，结果随下一次请求进入模型。',
       交接:'交接取最后一个有回执的轮次。待处理编号在 Core 报告请求已准备时移出，早于模型实际返回。',
-      印象:'document 写入印象原件。compose 决定以后是否带入。仅在格林童话启用对应调度，普通空目录不代表已产生印象。'
+      印象:'mind.write_document 写入印象原件。mind.arrange_thoughts 决定以后是否带入。仅在格林童话启用对应调度，普通空目录不代表已产生印象。'
     }
     const extra=Object.hasOwn(examples,key)?'<div class="trace">'+esc(examples[key])+'</div>':''
     return head+def+(key==='念头'||key==='记忆'?'':intro(m,key))+extra+more(paths)+

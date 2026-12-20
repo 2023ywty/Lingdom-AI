@@ -77,6 +77,9 @@ try{
   assert.equal(branch[1].thought,branch[2].thought)
   assert.ok(branch[2].keys.includes('原点.md'))
   const review=s.detail(reviews.find(r=>r.name==='丙')!.id).requests
+  const methods=[...review[0].base.matchAll(/mind\.([a-z_]+)/g)].map(m=>m[1])
+  assert.ok(methods.includes('arrange_thoughts')&&methods.includes('write_document'))
+  for(const name of methods)assert.ok(review[0].tools?.visible.includes(name),name+' 未在梳理首轮声明')
   const reply=(round:number,call:string)=>JSON.parse(String(review[round-1].input.find(i=>i.call_id===call&&i.type==='function_call_output')?.output))
   const arrange=review[2].input.find(i=>i.call_id==='arrange'&&i.type==='function_call')!
   assert.equal(JSON.parse(arrange.arguments!).版本,reply(2,'heart').版本)

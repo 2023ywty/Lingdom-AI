@@ -13,6 +13,22 @@ export function budget(steps=10){
 export const hasNextRequest=(dir:string,p:Pause)=>
   existsSync(join(dir,'请求-'+String(p.after+1).padStart(2,'0')+'.json'))
 
+// A stream can complete before the worker persists its receipt. In that
+// interval the absence of a receipt does not authorize another inference.
+export function resultPending(dir:string,round:number){
+  if(!Number.isSafeInteger(round)||round<1)return false
+  const key=String(round).padStart(2,'0')
+  const file=join(dir,'事件-'+key+'.jsonl')
+  if(existsSync(join(dir,'回执-'+key+'.json'))||!existsSync(file))return false
+  return readFileSync(file,'utf8').split('\n').some(line=>{
+    if(!line.trim())return false
+    try{
+      const event=JSON.parse(line)?.event
+      return Array.isArray(event)&&['completed','wire_done','receipt_saved','tool_begin','tool_end'].includes(event[0])
+    }catch{return false}
+  })
+}
+
 // No second editable heart. Bind continuation to the exact saved state and evidence.
 export function checkpoint(dir:string,base:string,p:Pause,settings:unknown){
   if(!Number.isSafeInteger(p.after)||p.after<1||!['manual','budget','input'].includes(p.reason)||

@@ -37,7 +37,7 @@ export async function openHeart(name:string,thought='启蒙'){
     ${v.fixed.map(r=>fold(r.slot+' · '+r.path+(r.slot==='a00'?' · 启蒙首次':' · 每次固定'),pre(r.text))).join('')}
     <div id="heartRows"></div>
     <div class="row"><label class="grow">按原文件选入<select id="heartFiles">${options(v.catalog)}</select></label>${button('add','放入心中')}</div>
-    <label>新事件位置<input id="heartEvents" maxlength="3" pattern="[a-z][0-9]{2}" value="${esc(v.plan?.events??'z99')}"></label>
+    <label>新事件位置<input id="heartEvents" required maxlength="3" pattern="[a-z][0-9]{2}" value="${esc(v.plan?.events??'z99')}"></label>
     ${help('a00 至 z99。同位先保留原有引用，再移入、新增。用 ↑ ↓ 手动重排时，整表按同位显示顺序保存。每次请求前重读原件。')}
     <div id="heartReview" role="status"></div>
     ${fold('当前已保存的内容',v.rows.map(r=>'<h3>'+esc(r.slot+' · '+r.path+('warning' in r?' · '+r.warning:''))+'</h3>'+pre('error' in r?r.error:r.text)).join('')||help('还没有选入文件'))}
@@ -54,14 +54,15 @@ export async function openHeart(name:string,thought='启蒙'){
     <div class="row"><input id="heartText" placeholder="提醒内容" aria-label="提醒内容">${button('send','送出')}</div>
     <div role="alert" class="error" id="heartError"></div>
     </section></div></div>`,'保存构思',async()=>{
+      if(panel.inert)throw Error('正在读写，请稍后保存')
       if(modified)throw Error('正文尚未写入，请先写入原文件')
       if(!dirty)return
       const events=value('heartEvents'),revision=v.revision
       if(reordered){
-        await request({op:'compose',refs:rows.map(({slot,path})=>({slot,path})),events,revision})
+        await edit({op:'compose',refs:rows.map(({slot,path})=>({slot,path})),events,revision})
         notify('已保存整份思绪')
       }else{
-        const result=await request({op:'arrange',...changes(v,rows),events,revision})
+        const result=await edit({op:'arrange',...changes(v,rows),events,revision})
         if('changes' in result&&result.changes){
           const {added,moved,removed}=result.changes
           notify('已更新思绪 · 放入 '+added.length+' · 移位 '+moved.length+' · 放下 '+removed.length)
@@ -69,6 +70,11 @@ export async function openHeart(name:string,thought='启蒙'){
       }
     })
   const panel=el('heartPanel')
+  async function edit(args:HeartInput){
+    panel.inert=true
+    try{return await request(args)}
+    finally{panel.inert=false}
+  }
   const refreshTime=()=>{
     if(!panel.isConnected)return
     const current=Math.floor(Date.now()/v.period)
@@ -105,16 +111,34 @@ export async function openHeart(name:string,thought='启蒙'){
       (lost?'<div class="heart-loss">保存后停止检查 · '+lost+'。原文件保留。</div>':'')
   }
   el('heartEvents').oninput=()=>{dirty=true;review()}
+  // Saving sorts by slot. Only the relative order of equal slots can be changed.
+  function arrows(){
+    const last=new Map<string,{index:number,down:HTMLButtonElement}>()
+    panel.querySelectorAll('.heart-ref').forEach((row,index)=>{
+      const up=row.querySelector<HTMLButtonElement>('[data-heart^=up-]')!
+      const down=row.querySelector<HTMLButtonElement>('[data-heart^=down-]')!
+      const {slot}=rows[index],prev=last.get(slot)
+      up.title=down.title='在同一位置内排序'
+      up.disabled=down.disabled=true
+      if(prev){
+        up.disabled=prev.down.disabled=false
+        up.dataset.to=String(prev.index)
+        prev.down.dataset.to=String(index)
+      }
+      last.set(slot,{index,down})
+    })
+  }
   function render(){
     const list=el('heartRows')
     list.innerHTML=rows.map((r,i)=>`<div class="heart-ref"><input aria-label="位置 ${i+1}" pattern="[a-z][0-9]{2}" required maxlength="3" value="${esc(r.slot)}">
     <button class="under" type="button" data-heart="load-${i}" title="${esc(r.path)}">${esc(r.path)}</button>
     ${button('up-'+i,'↑','quiet')}${button('down-'+i,'↓','quiet')}${button('drop-'+i,'移出','quiet')}</div>`).join('')||help('没有额外选入文档，自我正文始终保留')
-    list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value;review()})
+    list.querySelectorAll('input').forEach((input,i)=>input.oninput=()=>{dirty=true;rows[i].slot=input.value;arrows();review()})
+    arrows()
     if(dirty)review()
   }
   render()
-  async function action(key:string){
+  async function action(key:string,to?:string){
     const [op,n]=key.split('-'),i=Number(n)
     if(op==='toggle'){
       if(!v.enrolled&&!confirm(advice+'\n确认接入这段思维？'))return
@@ -132,8 +156,8 @@ export async function openHeart(name:string,thought='启蒙'){
       return
     }
     if(op==='write'){
-      const result=await request({op:'document',path:path.value,text:body.value,version:loaded===path.value?version:''})
-      if(!('version' in result)||!result.version)return
+      const result=await edit({op:'document',path:path.value,text:body.value,version:loaded===path.value?version:''})
+      if(!panel.isConnected||!('version' in result)||!result.version)return
       loaded=path.value;version=result.version;modified=false
       if(!v.catalog.includes(loaded)){v.catalog.push(loaded);files.add(new Option(loaded,loaded))}
       files.value=loaded
@@ -145,7 +169,8 @@ export async function openHeart(name:string,thought='启蒙'){
       el('heartSaved').textContent=''
       if(op==='load'||op==='read'){
         const key=op==='load'?rows[i].path:path.value
-        const result=await request({op:'document',path:key})
+        const result=await edit({op:'document',path:key})
+        if(!panel.isConnected)return
         if('version' in result&&result.version&&'text' in result&&result.text!==undefined){
           loaded=path.value=key;version=result.version;body.value=result.text;modified=false;access()
         }
@@ -163,9 +188,9 @@ export async function openHeart(name:string,thought='启蒙'){
     if(op==='add'&&files.value)rows.push({slot:rows.at(-1)?.slot??'a00',path:files.value})
     if(op==='drop')rows.splice(i,1)
     if(op==='up'||op==='down'){
-      const to=op==='up'?i-1:i+1
-      if(!rows[to])return
-      rows.splice(to,0,...rows.splice(i,1))
+      const j=Number(to)
+      if(rows[j]?.slot!==rows[i].slot)return
+      ;[rows[i],rows[j]]=[rows[j],rows[i]]
       reordered=true
     }
     dirty=true;render()
@@ -176,6 +201,6 @@ export async function openHeart(name:string,thought='启蒙'){
     b.disabled=true
     const error=el('heartError')
     error.textContent=''
-    action(b.dataset.heart!).catch(e=>{error.textContent=problem(e);error.scrollIntoView({block:'nearest'})}).finally(()=>b.disabled=b.dataset.heart==='write'&&body.readOnly)
+    action(b.dataset.heart!,b.dataset.to).catch(e=>{error.textContent=problem(e);error.scrollIntoView({block:'nearest'})}).finally(()=>b.disabled=b.dataset.heart==='write'&&body.readOnly)
   }
 }

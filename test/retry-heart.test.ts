@@ -42,6 +42,25 @@ function failed(t:test.TestContext,thought:string){
   return {store,id,dir,mind,action,space,brain,tmp}
 }
 
+test('末轮完成但未存回执时，详情、列表和重试入口均阻止再次推理',t=>{
+  const {store,id,dir}=failed(t,'启蒙')
+  const line=(...event:unknown[])=>JSON.stringify({event})
+  put(join(dir,'事件-01.jsonl'),line('completed')+'\n')
+  const latest=join(dir,'事件-02.jsonl')
+  put(latest,[line('text','completed'),line('wire_failed'),line('failed'),''].join('\n'))
+  assert.ok(store.detail(id).retryable)
+  for(const marker of ['completed','wire_done','receipt_saved','tool_begin','tool_end']){
+    put(latest,[line('created'),line(marker),line('failed'),''].join('\n'))
+    const d=store.detail(id)
+    assert.ok(d.summary.resultPending)
+    assert.match(store.state().records[0].error!,/缺少回执/)
+    assert.equal(d.retryable,false)
+    assert.equal(d.retrySteps,undefined)
+    assert.throws(()=>store.retry(id),/无法恢复/)
+    assert.equal(store.state().records.length,1)
+  }
+})
+
 for(const title of ['启蒙','分支'])test('试跑重试保留'+title+'脑海、思绪和独立文档',t=>{
   const {store,id,dir,action,space,brain}=failed(t,title==='启蒙'?title:randomUUID())
   const copy=store.retry(id)

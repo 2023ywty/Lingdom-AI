@@ -1,7 +1,8 @@
 import {readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import type {Receipt} from '../store.ts'
-import {branchRoot,read,uuidPattern,type State,type Run} from './ensemble.ts'
+import {resultPending} from '../segments.ts'
+import {branchRoot,read,uuidPattern,type Job,type State,type Run} from './ensemble.ts'
 import type {RetryRequest} from './contract.ts'
 import {usage} from './usage.ts'
 
@@ -11,18 +12,33 @@ export function counts(dir:string,r:Run){
   if(!uuidPattern.test(r.id)||!uuidPattern.test(r.actor))throw Error('场内行动编号无效')
   const folder=join(branchRoot(dir,r.actor),'行动','唤醒-'+r.id)
   const files=readdirSync(folder)
-  return usage(files.filter(f=>/^请求-\d+\.json$/.test(f)).length,
-    files.filter(f=>/^回执-\d+\.json$/.test(f)).map(f=>read<Receipt>(join(folder,f))))
+  const round=files.filter(f=>/^请求-\d+\.json$/.test(f)).length
+  const receipts=files.filter(f=>/^回执-\d+\.json$/.test(f)).map(f=>read<Receipt>(join(folder,f)))
+  return {...usage(round,receipts),resultPending:round>receipts.length&&resultPending(folder,round)}
 }
 
-// Never take a source id supplied by the browser. Resolve legacy blocked jobs
-// against the last matching action. Zero-request interruptions can start afresh.
+// A mail job names the mother. Its run names a new temporary thought.
+export function blockedSource(s:State,j:Job){
+  const matches=s.runs.filter(r=>r.actor===j.actor&&r.kind===j.kind&&(j.kind==='mail'||r.thought===j.thought))
+  if(j.blockedRun)return matches.find(r=>r.id===j.blockedRun)
+  if(j.kind!=='mail')return matches.at(-1)
+  const old=matches.filter(r=>r.status==='interrupted')
+  return old.length===1?old[0]:undefined
+}
+
+// Never take a source id supplied by the browser. Zero-request interruptions
+// can start afresh only when we can identify the interrupted run.
 export function recovery(s:State):{retryRequests?:RetryRequest[],retryBlocked?:string}{
   if(s.phase!=='paused'||!s.blocked.length)return {}
   const list:RetryRequest[]=[]
   for(const j of s.blocked){
-    const last=s.runs.findLast(r=>r.actor===j.actor&&r.kind===j.kind&&r.thought===j.thought)
-    if(!last?.round){
+    const last=blockedSource(s,j)
+    // An opening can have been scheduled without ever acquiring a worker.
+    if(!last&&j.kind==='opening'&&!j.blockedRun&&!j.retry)continue
+    if(!last||last.missingEvidence||last.round==null||last.received==null||last.received>last.round)
+      return {retryBlocked:'无法确认中断行动的请求记录，保留现场，未重开行动。'}
+    if(last.resultPending)return {retryBlocked:'模型已完成返回，但回执未保存完整，保留现场，未重发请求。'}
+    if(!last.round){
       if(j.retry)list.push(j.retry)
       continue
     }

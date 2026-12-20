@@ -9,9 +9,9 @@ import {seat,type Disturb,type Preferences} from './config.ts'
 import type {Prop} from './props.ts'
 import type {Office} from './office.ts'
 
-export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model,interrupt?:boolean,appended?:Record<string,Notice[]>,retry?:RetryRequest,batch?:string[]}
-export type Run=Performance['runs'][number]&{attempt:number,branches?:string[]}
-export type Notice={actor:string,thought:string,due:number,text:string,delivery:Disturb,batch?:string[]}
+export type Job={actor:string,thought:string,kind:'opening'|'mail'|'wake',text:string,attempt:number,choice?:Model,interrupt?:boolean,appended?:Record<string,Notice[]>,retry?:RetryRequest,batch?:string[],blockedRun?:string,ack?:[string,string][]}
+export type Run=Performance['runs'][number]&{attempt:number,branches?:string[],resultPending?:boolean,missingEvidence?:true}
+export type Notice={actor:string,thought:string,due:number,text:string,delivery:Disturb,batch?:string[],failed?:true}
 export type Post=Envelope&{recipients:{actor:string,thought:string}[],sentTick:number,deliveryLink?:string}
 export type Prior=Model&{id:string,round:number,tick:number,mode:string,ended:number}
 export type State=Omit<Performance,'runs'|'office'>&{office?:Office,runs:Run[],prefs:Record<string,Preferences>,letters:Post[],notices:Notice[],props:Prop[],jobs:Record<string,Job>,prior:Record<string,Prior>,blocked:Job[],outbox?:Job[],opened:boolean,cursor:number}

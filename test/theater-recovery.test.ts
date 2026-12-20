@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {mkdirSync,mkdtempDisposableSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempDisposableSync,renameSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomUUIDv7 as uuid} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -10,7 +10,7 @@ import {initializeMind} from '../server/defaults.ts'
 import {storage,presets} from '../server/store.ts'
 import {theater} from '../server/theater/index.ts'
 import {session} from '../server/theater/session.ts'
-import {address,branchRoot,createShow,post,read,save} from '../server/theater/ensemble.ts'
+import {address,branchRoot,createShow,post,read,save,type State} from '../server/theater/ensemble.ts'
 
 function fixture(t:test.TestContext,names=['甲']){
   mkdirSync(runtime,{recursive:true})
@@ -63,7 +63,146 @@ test('a letter targeting a mind without usable history reaches the persistent mi
     assert.equal(n.thought,'启蒙')
     assert.equal(n.due,2)
     assert.ok(n.text.includes(thought)&&n.text.includes(l.id))
+    assert.deepEqual(n.batch,[l.id])
+    show.command({op:'theater',do:'step',id})
+    const spec=read<{stage:{context:string}}>(join(home,'行动','唤醒-'+calls[0],'行动.json'))
+    const [msg]=JSON.parse(JSON.parse(spec.stage.context).事项).消息
+    assert.ok(msg.收信失败&&!msg.判断)
+    assert.deepEqual(msg.脉络.本批来信,[{来自:c.address,留言:'定向',地址:l.link}])
   }finally{await show.close()}
+})
+
+test('收信思维中断按原行动查验，母思维地址不能被当成零请求',async t=>{
+  const {state,c,branch,base,dir,id,calls,worker}=fixture(t)
+  const thought=uuid()
+  const run=branch.stageRun(c.name,thought,presets[0],'',[c.address],{context:'收信'})
+  const log=join(branch.root,'行动','唤醒-'+run.id)
+  writeFileSync(join(log,'请求-01.json'),JSON.stringify({thought,input:[],keys:[]}))
+  writeFileSync(join(log,'回执-01.json'),'{"items":[]}')
+  state.phase='running';state.opened=true;state.tick=2
+  state.runs.push({...presets[0],id:run.id,actor:c.id,thought,kind:'mail',tick:1,status:'running',attempt:0})
+  state.jobs[run.id]={actor:c.id,thought:'启蒙',kind:'mail',text:'私信',attempt:0}
+  save(dir,state)
+  const stage=theater(base,'',worker)
+  try{
+    assert.match(stage.view(id).show!.retryBlocked!,/未重开/)
+    assert.throws(()=>stage.act({op:'theater',do:'resume',id,retryInterrupted:true}),/未重开/)
+    const old=read<State>(join(dir,'场次.json'))
+    assert.equal(old.blocked[0].blockedRun,run.id)
+    delete old.blocked[0].blockedRun
+    const legacy=session(dir,old,root,'',worker)
+    try{assert.match(legacy.inspect().retryBlocked!,/未重开/)}
+    finally{await legacy.close()}
+    renameSync(join(log,'请求-01.json'),join(log,'缺失请求'))
+    renameSync(join(log,'回执-01.json'),join(log,'缺失回执'))
+    const incomplete=session(dir,old,root,'',worker)
+    try{
+      assert.match(incomplete.inspect().retryBlocked!,/无法确认/)
+      assert.equal(incomplete.inspect().runs[0].round,1)
+    }finally{await incomplete.close()}
+    assert.deepEqual(calls,[])
+  }finally{await stage.close()}
+})
+
+test('已完成响应丢失回执，自动重试和旧场次的手动重发都不能再调用',async t=>{
+  const {dir,state,id,calls}=fixture(t)
+  state.script.retries=2
+  const stage=session(dir,state,root,'',(_,args,home)=>{
+    const log=join(home!,'行动','唤醒-'+args[1])
+    calls.push(args[1])
+    writeFileSync(join(log,'请求-01.json'),'{"thought":"启蒙","keys":[],"input":[]}')
+    writeFileSync(join(log,'事件-01.jsonl'),'{"event":["completed","resp"]}\n')
+    return spawn(process.execPath,['-e','process.exit(1)'],{windowsHide:true})
+  })
+  try{
+    stage.command({op:'theater',do:'open',id})
+    for(let i=0;i<150&&stage.busy();i++)await wait(20)
+    assert.equal(calls.length,1)
+    assert.match(stage.inspect().retryBlocked!,/已完成/)
+    const old=read<State>(join(dir,'场次.json'))
+    delete old.runs[0].resultPending
+    delete old.blocked[0].blockedRun
+    const restart=session(dir,old,root,'',()=>{throw Error('不能重发')})
+    try{
+      assert.equal(restart.inspect().retryRequests,undefined)
+      assert.throws(()=>restart.command({op:'theater',do:'resume',id,retryInterrupted:true}),/已完成/)
+    }finally{await restart.close()}
+  }finally{await stage.close()}
+})
+
+test('断流后只由场次时钟重新投递未消费的追加，普通输入保留在重试行动',async t=>{
+  const {state,c,branch,base,dir,id,worker}=fixture(t)
+  const run=branch.stageRun(c.name,'启蒙',presets[0],'',[c.address],{context:'调用中'})
+  const live={...run,round:1,next:2,text:'',stopping:false}
+  const token=branch.interact(run.id,{kind:'input',text:'判断'},live,'stage:append')
+  branch.interact(run.id,{kind:'input',text:'普通输入'},live)
+  const log=join(branch.root,'行动','唤醒-'+run.id)
+  writeFileSync(join(log,'请求-01.json'),JSON.stringify({base:'',thought:'启蒙',input:[],keys:[],thread_id:uuid()}))
+  writeFileSync(join(log,'事件-01.jsonl'),'{"event":["failed"]}\n')
+  writeFileSync(join(branch.root,'灵',c.name,'思维','启蒙','脑海.json'),JSON.stringify({...presets[0],base:'',parts:[]}))
+  branch.finish(run.id,'failed')
+  state.phase='running';state.opened=true;state.tick=4
+  state.runs.push({...presets[0],id:run.id,actor:c.id,thought:'启蒙',kind:'wake',tick:2,status:'running',attempt:0})
+  state.jobs[run.id]={actor:c.id,thought:'启蒙',kind:'wake',text:'',attempt:0,appended:{
+    [token]:[{actor:c.id,thought:'启蒙',due:3,delivery:'append',text:'判断'}]
+  }}
+  save(dir,state)
+  const stage=theater(base,'',worker)
+  try{
+    const {retryRequests}=stage.view(id).show!
+    assert.deepEqual(retryRequests,[{actor:c.id,run:run.id,round:1}])
+    stage.act({op:'theater',do:'resume',id,retryInterrupted:true,retryRequests})
+    const show=stage.view(id).show!
+    assert.equal(show.queued,1)
+    assert.deepEqual(stage.detail(id,show.runs[1].id).inbox.map(m=>m.text),['普通输入'])
+    assert.deepEqual(read<State>(join(dir,'场次.json')).notices.map(n=>[n.text,n.due]),[['判断',5]])
+  }finally{await stage.close()}
+})
+
+test('场次保存失败不移除提醒，待发唤醒重放只确认原提醒与原版本事项',async t=>{
+  const {state,c,branch,dir,id,calls,worker}=fixture(t)
+  const space=()=>branch.space(c.name,'启蒙')
+  const path='事项/一次.json'
+  const put=(text:string)=>space().apply({op:'document',path,text:JSON.stringify({text,from:1,until:4})},0)
+  put('之前')
+  space().apply({op:'compose',refs:[{slot:'z99',path}]},0)
+  space().queue({id:uuid(),tick:1,text:'第一次'})
+  state.phase='paused';state.opened=true
+  const show=session(dir,state,root,'',worker)
+  const file=join(dir,'场次.json'),blocked=join(dir,'暂存')
+  renameSync(file,blocked)
+  mkdirSync(file)
+  try{
+    assert.throws(()=>show.command({op:'theater',do:'step',id}))
+    assert.equal(calls.length,0)
+    assert.equal(space().inspect(0).pending.length,1)
+    assert.equal(space().inspect(0).rows.length,1)
+    assert.equal(state.outbox?.length,1)
+  }finally{await show.close()}
+  renameSync(file,join(dir,'故障目录'))
+  save(dir,state)
+  const ready=read<State>(file)
+  const resume={op:'theater',do:'resume',id} as const
+  const first=session(dir,state,root,'',worker)
+  try{
+    first.command(resume)
+    assert.equal(space().inspect(0).pending.length,0)
+    assert.equal(space().inspect(0).rows.length,0)
+  }finally{await first.close()}
+  // Crash after acknowledgement but before the outbox-to-run replacement.
+  put('更新')
+  space().apply({op:'compose',refs:[{slot:'z99',path}]},0)
+  space().queue({id:uuid(),tick:2,text:'第二次'})
+  const replay=session(dir,ready,root,'',worker)
+  try{
+    replay.command(resume)
+    assert.deepEqual(space().inspect(0).pending.map(m=>m.text),['第二次'])
+    assert.equal(space().inspect(0).rows.length,1)
+    const spec=read<{stage:{context:string}}>(join(branch.root,'行动','唤醒-'+calls[1],'行动.json'))
+    const hit=JSON.parse(JSON.parse(spec.stage.context).事项).事项
+    assert.equal(hit.messages[0].text,'第一次')
+    assert.equal(hit.events[0].text,'之前')
+  }finally{await replay.close()}
 })
 
 test('budget pause survives a server restart, resuming the same opening once',async t=>{
