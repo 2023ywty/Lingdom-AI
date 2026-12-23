@@ -14,9 +14,9 @@ pub(crate) const TOOL: Tool = Tool {
     initial: false,
     batch: false,
     enabled: |menu| matches!(menu.access[NAME].as_str(), Some("initial" | "deferred")),
-    declare: |_| DynamicToolFunctionSpec {
+    declare: |menu| DynamicToolFunctionSpec {
         name: NAME.into(),
-        description: LABEL.into(),
+        description: TOOL.description(menu).into(),
         input_schema: json!({"type":"object","properties":{
             "op":{"type":"string","enum":["status","devices","variables","wait","change"]},
             "names":{"type":"array","items":{"type":"string"}},"all":{"type":"boolean"},

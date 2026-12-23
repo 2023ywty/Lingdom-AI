@@ -86,7 +86,19 @@ export function execution(store:Store,live:Live,clock:()=>string,
     }
     function execute(grant:ReturnType<typeof check>,plan?:Plan){
       if(rejectExpired(grant))return
-      const {expires,workspace}=grant
+      const {expires,workspace,target}=grant
+      if(target&&(tool==='files'||tool==='view_image'||tool==='write_file'||tool==='apply_patch'||
+          tool==='terminal'||tool==='environment'||tool==='http_request')){
+        return runTask(async({signal})=>{
+          const result=await store.boxes.tool({id:target.id,do:'tool',tool,args,scope:grant.scope},
+            {actor:live.name,show:target.show,run:live.id,call},signal)
+          if(tool==='environment'&&result.scope){
+            store.saveBoxScope(live,result.scope)
+            delete result.scope
+          }
+          return result
+        },expires)
+      }
       if(tool==='apply_patch'){
         if(!plan||!workspace||workspace.identity!==plan.project.identity||workspace.directory!==plan.project.directory)
           throw Error('补丁工作目录或授权已失效')
@@ -169,7 +181,7 @@ export function execution(store:Store,live:Live,clock:()=>string,
         if(Object.keys(args).length!==1)throw Error('只接受 ms 参数')
         duration(args.ms)
       }
-      if(tool==='apply_patch'){
+      if(tool==='apply_patch'&&!grant.target){
         const p=grant.workspace
         if(!p)throw Error('没有可用的工作目录')
         return runTask(({signal})=>planPatch(p,args,signal),expires,plan=>offer(check(),plan))

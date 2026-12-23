@@ -5,6 +5,7 @@ import {icon} from './marks'
 import {ops} from '../engine/abilities.json'
 
 type Action=Pick<Live,'mode'|'thought'>
+export const status={running:'运行中',paused:'已暂停 · 待续发',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
 export const isLaunch=(r:Action)=>r.mode==='trial'||r.mode==='first'
 export const runType=(r:Action)=>r.mode==='wake'?(r.thought==='梳理印象'?'梳理印象':'刻度唤醒'):r.mode==='first'?'启蒙':r.mode==='letter'?'收信':'试跑'
 export function liveLabel(l:Live){
@@ -25,7 +26,7 @@ function message(entry:Entry){
     meta((c.type??'未知内容类型')+(c.detail?' · '+c.detail:''))).join('')
 }
 const nativeTitles:Record<string,string>={
-  select_context:'构思',send_letter:'寄信',stage_action:'场景操作',files:'浏览文件',write_file:'写入文件',
+  select_context:'批量构思',send_letter:'寄信',stage_action:'场景操作',speak:'发言',files:'浏览文件',write_file:'写入文件',
   apply_patch:'应用补丁',view_image:'查看图像',terminal:'本机终端',environment:'工作环境',web_search:'网络搜索',
   http_request:'网络通信',clock_now:'服务器时间',clock_wait:'计时等待',request_input:'请求输入',notify:'通知'
 }

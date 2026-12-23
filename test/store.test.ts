@@ -347,6 +347,8 @@ test('interrupted attempt retains complete events and never bills a partial sum 
   store.finish(id,'stopped')
   const detail=store.detail(id)
   assert.equal(detail.summary.total,null)
+  assert.deepEqual(detail.summary.counts,{round:2,received:1,unknown:1,total:11})
+  assert.deepEqual(store.state().records[0].counts,detail.summary.counts)
   assert.equal(detail.summary.rounds,1)
   assert.deepEqual(detail.events[1][0],{event:['created','r2']})
   assert.match(JSON.stringify(detail.events[1][1]),/worker_exit.*stopped/)

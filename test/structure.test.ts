@@ -3,10 +3,25 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {mkdirSync,mkdtempDisposableSync,writeFileSync,renameSync,readdirSync,symlinkSync} from 'node:fs'
 import {root,runtime} from '../server/entry.ts'
-import {outline,readPart,links,excerpts} from '../server/structure.ts'
+import {outline,readPart,links,excerpts,domainStructure} from '../server/structure.ts'
 import {storage} from '../server/store.ts'
 import {theater} from '../server/theater/index.ts'
 import {query} from '../server/host.ts'
+
+test('域的结构使用真实目录与共用意象，模板中的越界链接不会变成读取入口',()=>{
+  const {items,shared,texts,guide}=domainStructure(root)
+  const refs=items.find(i=>i.path==='域.md')!.links
+  assert.equal(refs.length,19)
+  assert.ok(refs.every(l=>items.some(i=>i.path===l.target)))
+  assert.ok(refs.some(l=>l.target===shared))
+  assert.equal(texts[shared],readPart(root,'灵/默认/意象/世界意象.md'))
+  assert.equal(texts['意象/意象.md'],'')
+  assert.match(guide,/一片域怎样延续/)
+  assert.equal(items.filter(i=>!i.dir&&i.path!==shared).length,12)
+  assert.ok(items.some(i=>i.dir&&i.path==='历史/事件'))
+  const sharedLinks=new Map([['../../灵/默认/意象/世界意象.md',shared]])
+  assert.deepEqual(links('域.md','[越界](../../README.md) [外部](https://example.org)',sharedLinks),[])
+})
 
 test('结构页只读默认灵的真实目录，包含空目录和原点链接，初始化文件为空',()=>{
   mkdirSync(runtime,{recursive:true})
@@ -23,9 +38,10 @@ test('结构页只读默认灵的真实目录，包含空目录和原点链接�
   for(const word of ['关系','能力','造物'])assert.ok(data.items.some(i=>i.dir&&i.path===word)&&!nodes.includes(word+'.md'))
   assert.ok(!nodes.some(p=>p.includes('.gitkeep')))
   const refs=data.items.find(i=>i.path==='原点.md')!.links
-  assert.ok(refs.some(l=>l.target==='意象/初始意象.md'))
+  assert.ok(refs.some(l=>l.target==='意象/世界意象.md'))
   assert.ok(refs.every(l=>nodes.includes(l.target)))
-  const doc=query(store,undefined,'/api/structure','默认','',[],'意象/初始意象.md')
+  const doc=query(store,undefined,'/api/structure','默认','',[],'意象/世界意象.md')
+  assert.match(String(doc),/^# 世界意象\s+意象是这个世界的基石，文字和程序是工具。/)
   assert.match(String(doc),/脑海/)
   assert.throws(()=>store.structure('..'))
   assert.deepEqual(readdirSync(join(root,'灵/默认'),{recursive:true}),before)

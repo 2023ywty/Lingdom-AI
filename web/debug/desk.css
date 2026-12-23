@@ -1,42 +1,41 @@
-/* The debug workspace has its own scale. Do not scale controls with the scene. */
 :root{
-  --base:#101921;--panel:#141f29;--bg:var(--base);--line:#293943;--accent:#81e2cd;--mint:var(--accent);
-  --muted:#99aebc;--text:#e3edf2;--muter:#8299a8;--hover:#20313d;--focus:#19363b;--gold:#e7bf88;
-  font:14px/1.55 var(--ui)
+  --base:#09151b;--panel:#11232b;--plane:#0e1f27;--bg:var(--base);--line:#29404a;--accent:#96efda;--mint:var(--accent);
+  --muted:#a1bac5;--text:#e3edf2;--muter:#89a3b0;--hover:#193039;--focus:#183a3c;--gold:#edc18e;
+  font:clamp(14px,.84vw,18px)/1.55 var(--ui)
 }
 #desk{
-  display:grid;height:100dvh;grid-template-columns:min(var(--side-size,202px),23vw) 5px minmax(0,1fr);
-  grid-template-rows:48px minmax(0,1fr) 25px;grid-template-areas:"top top top" "side grip work" "status status status";
+  display:grid;height:100dvh;grid-template-columns:min(var(--side-size,clamp(182px,13vw,272px)),23vw) 5px minmax(0,1fr);
+  grid-template-rows:clamp(46px,5.2vh,56px) minmax(0,1fr) 1.8rem;grid-template-areas:"top top top" "side grip work" "status status status";
   font-variant-numeric:tabular-nums;isolation:isolate
 }
 #desk :is(button,a,select,summary){transition:background .12s,color .12s}
 #desk :focus-visible{outline-offset:-2px}
 #desk *{scrollbar-width:thin;scrollbar-color:#395160 transparent}
-#desk #mast{grid-area:top;background:#101b24;border-bottom:1px solid var(--line);padding:0 16px;display:flex;align-items:center;gap:14px}
-#mast>a{display:flex;align-items:center;gap:10px;color:#e8fffa;letter-spacing:.15em;text-decoration:none;font:600 18px var(--serif)}
-#mast img{width:26px}
+#desk #mast{grid-area:top;background:var(--plane);border-bottom:1px solid var(--line);padding:0 1.1rem;display:flex;align-items:center;gap:1rem}
+#mast>a{display:flex;align-items:center;gap:10px;color:#e8fffa;letter-spacing:.15em;text-decoration:none;font:600 1.3rem var(--serif)}
+#mast img{width:1.85rem}
 #mast>a:hover{color:var(--accent)}
-#mast>span{color:var(--muted);font-size:13px;border-left:1px solid #45606b;padding-left:14px}
-#omnibox{display:flex;align-items:center;gap:9px;width:clamp(240px,31vw,540px);padding:4px 10px;background:#0d161e;
-  position:absolute;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:5px;font-size:13px;color:var(--muted)}
+#mast>span{color:var(--muted);font-size:1rem;border-left:1px solid #45606b;padding-left:1rem}
+#omnibox{display:flex;align-items:center;gap:9px;width:clamp(240px,31vw,720px);padding:4px 10px;background:var(--base);
+  position:absolute;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:5px;font-size:.94rem;color:var(--muted)}
 #omnibox:hover{border-color:#53717e}
-#omnibox kbd{margin-left:auto;font:12px var(--ui);color:var(--muter)}
+#omnibox kbd{margin-left:auto;font:.86rem var(--ui);color:var(--muter)}
 #account{margin-left:auto;gap:8px}
-#account button{font:13px/1.45 var(--ui);min-height:30px;border-radius:4px}
+#account button{font:.94rem/1.45 var(--ui);min-height:30px;border-radius:4px}
 #account .profile{padding:4px 10px;border-color:var(--line)}
-#account .status{color:var(--muted);font-size:13px}
+#account .status{color:var(--muted)}
 #account button:hover{background:var(--hover)}
-#side{grid-area:side;background:var(--panel);min-width:0;overflow:auto}
+#side{grid-area:side;background:var(--plane);min-width:0;overflow:auto}
 #side #corner{padding:9px 12px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:6px}
 #corner button{color:#c5d5de;display:flex;align-items:center;gap:10px;height:28px;min-height:0;padding:0 5px;border-radius:3px}
 #corner button:hover{color:var(--accent)}
 #corner .round{width:28px;border-color:var(--line)}
 #navigation{display:flex;flex-direction:column;align-items:stretch;gap:1px;padding:0 8px 22px}
-#navigation h3{font:12px/1.6 var(--ui);letter-spacing:.09em;color:var(--muter);margin:17px 10px 5px}
-#navigation button{gap:11px;border-radius:4px;justify-content:start;width:100%;text-align:left;min-height:34px;white-space:nowrap;
-  padding:5px 10px;font:14px/1.4 var(--ui);color:#ccdbe3}
-#navigation button svg{color:#91a9b8}
-#navigation button b{margin-left:auto;font:12px Consolas,monospace;color:var(--muted)}
+#navigation h3{font:.86rem/1.6 var(--ui);letter-spacing:.09em;color:var(--muter);margin:1.12rem .75rem .35rem}
+#navigation button{gap:.7em;border-radius:0;justify-content:start;width:100%;text-align:left;min-height:clamp(31px,3.6vh,44px);white-space:nowrap;
+  padding:4px 9px;font:1rem/1.4 var(--ui);color:#ccdbe3}
+#navigation button svg{color:#91a9b8;width:1.13em;height:1.13em}
+#navigation button b{margin-left:auto;font:.88rem Consolas,var(--ui);color:var(--muted)}
 #navigation button:hover,#statusbar button:hover,.page-tab button:hover{background:var(--hover);color:white}
 #navigation button[aria-current=page]{color:var(--accent);background:var(--focus);box-shadow:inset 2px 0 var(--accent)}
 #navigation button[aria-current=page] svg{color:inherit}
@@ -51,8 +50,8 @@
 #dockGrip{height:5px;margin-top:-5px;z-index:1;flex:none;cursor:row-resize}
 #dockGrip:not(:has(+.expanded)){display:none}
 #desk :is(#sidebarGrip,#dockGrip,.split):is(:hover,:focus-visible){background:var(--accent)}
-#tabs{flex:none;display:flex;align-items:stretch;overflow:auto;height:37px;background:#0c151d;box-shadow:inset 0 -1px var(--line)}
-#tabs .page-tab{display:flex;align-items:stretch;flex:none;max-width:240px;border-right:1px solid var(--line);color:var(--muted);font-size:13px}
+#tabs{flex:none;display:flex;align-items:stretch;overflow:auto;height:2.6rem;background:var(--plane);box-shadow:inset 0 -1px var(--line)}
+#tabs .page-tab{display:flex;align-items:stretch;flex:none;max-width:17em;border-right:1px solid var(--line);color:var(--muted);font-size:.93rem}
 #tabs .page-tab:has([aria-current=page]){background:var(--base);color:var(--text);box-shadow:inset 0 2px var(--accent)}
 .page-tab [data-do=tab]{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 12px}
 .page-tab svg{width:15px;height:15px}
@@ -60,13 +59,13 @@
 .page-tab [aria-current=page] svg{color:var(--accent)}
 .page-tab .round{width:22px;height:22px;min-height:0;align-self:center;margin-right:6px;border-radius:3px;color:var(--muted)}
 #sheet{display:flex;flex-direction:column;min-height:0;overflow:hidden;flex:1;container-type:inline-size}
-#sheet .head{height:49px;padding:0 18px;gap:8px;border-bottom:1px solid var(--line)}
+#sheet .head{height:clamp(40px,4.7vh,56px);padding:0 1.3rem;gap:8px;border-bottom:1px solid var(--line)}
 #sheet .head>div{display:flex;align-items:baseline;gap:15px}
-#sheet .head h2,#popup .popup-head h2{font:600 16px/1.4 var(--ui);letter-spacing:.02em}
-#sheet .head small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;color:var(--muted);font:13px/1.5 var(--ui);letter-spacing:0}
-#sheet #body{padding:16px 20px}
+#sheet .head h2,#popup .popup-head h2{font:600 1.13rem/1.4 var(--ui);letter-spacing:.02em}
+#sheet .head small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;color:var(--muted);font:.93rem/1.5 var(--ui);letter-spacing:0}
+#sheet #body{padding:1.14rem 1.38rem}
 #desk:is([data-view=detail],[data-view=launch]) #body{padding:0}
-#desk[data-view=origin] #body{width:min(96%,1080px);margin:0 auto}
+#desk[data-view=origin] #body{width:min(96%,78rem);margin:0 auto}
 #desk[data-view=origin] .list{margin-top:20px}
 #desk[data-view=origin] .item{padding:10px 0}
 #foot{padding:8px 16px;gap:6px;flex-wrap:wrap;background:var(--panel)}
@@ -76,7 +75,7 @@
 #dock{height:32px;flex:none}
 #dock.expanded{height:clamp(185px,var(--dock-size,30vh),min(450px,44vh))}
 #statusbar{grid-area:status;display:flex;align-items:center;gap:14px;padding:0 10px;border-top:1px solid var(--line);
-  background:#172632;font-size:12px;color:#aec2cf;white-space:nowrap}
+  background:var(--plane);font-size:.86rem;color:#aec2cf;white-space:nowrap}
 #statusbar>span{min-width:0;max-width:17vw;overflow:hidden;text-overflow:ellipsis}
 #statusbar .path{max-width:none;min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1}
 #statusbar button{height:100%;display:flex;align-items:center;gap:6px;padding:0 5px;flex:none}
@@ -86,20 +85,20 @@
 .settings-grid #manualTimer{margin-top:10px}
 .settings-grid .term{flex-wrap:wrap;gap:5px 14px}
 #desk :is(.under,.pale,.primary,.plain,.danger,.quiet),#popup :is(.under,.pale,.primary,.plain,.danger,.quiet){
-  font-size:13px;border-radius:4px;min-height:29px;padding:5px 10px
+  font-size:.93rem;border-radius:4px;min-height:29px;padding:5px 10px
 }
 #desk .under,#popup .under{padding:4px 7px}
 #desk .round:not(.page-tab *),#popup .round{width:29px;height:29px;min-height:0;border-radius:4px}
-#sheet #body .parameters label,#sheet #body .policy{font-size:14px}
-#desk :is(.hint,.meta,.help,.error,.list small,.record small),#popup :is(.hint,.meta,.help,.error,.list small){font-size:13px}
-#sheet pre,#popup pre{font-size:13px;border-radius:3px;background:#0a131b}
+#sheet #body .parameters label,#sheet #body .policy{font-size:1rem}
+#desk :is(.hint,.meta,.help,.error,.list small,.record small),#popup :is(.hint,.meta,.help,.error,.list small){font-size:.93rem}
+#sheet pre,#popup pre{font-size:.93rem;border-radius:3px;background:#081218}
 #desk .note,#notice,#popup{border-radius:6px}
 #popup{background:var(--panel)}
 #popup::backdrop{backdrop-filter:none}
-#popup .list>.item,#sheet .list>.item{font-size:14px;padding-block:10px}
-#sheet :is(input,textarea,select),#popup :is(input,textarea,select),#popup .editor textarea{font-size:14px;min-height:32px;border-radius:4px;padding:6px 9px}
+#popup .list>.item,#sheet .list>.item{font-size:1rem;padding-block:10px}
+#sheet :is(input,textarea,select),#popup :is(input,textarea,select),#popup .editor textarea{font-size:1rem;min-height:32px;border-radius:4px;padding:6px 9px}
 #sheet .policy .confirm-tool input{min-height:0}
-#popup label,#sheet label,#sheet summary,#popup summary,.line>strong{font-size:14px}
+#popup label,#sheet label,#sheet summary,#popup summary,.line>strong{font-size:1rem}
 #sheet :is(.policy,.round-item){min-width:0}
 #sheet .column{container-type:inline-size}
 #monitor .column>details{padding:.6em 0}

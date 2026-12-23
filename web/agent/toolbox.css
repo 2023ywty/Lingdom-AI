@@ -1,0 +1,28 @@
+#studio #abilities{--fine:clamp(12px,.79vw,18px)}
+#studio #abilities>summary{display:list-item}
+#studio #abilities small,#studio #abilities p{font-size:var(--fine)}
+#studio :is(.tool-setup,.tool-links,.ability-row){display:flex;align-items:center;gap:6px}
+#studio .tool-setup{margin-top:14px;justify-content:space-between;color:var(--accent)}
+#studio .tool-links{margin:8px 0}
+#studio .tool-links button{color:var(--blue);border:1px solid var(--line)}
+#studio #abilities .ns{margin:0;border-bottom:0;border-top:1px solid var(--line);padding:10px 0}
+#studio #abilities .ns>summary{color:#d7e6ec}
+#studio #abilities .ns>summary code{font-size:var(--fine);color:var(--quiet)}
+#studio .ns[open]>summary{padding-bottom:6px}
+#studio .ability-row{justify-content:space-between;min-height:45px;padding:8px 1px 8px 10px;border-top:1px solid #213641;align-items:flex-start}
+#studio .ability-row:is(:hover,:focus-within){background:#152c36}
+#studio .ability-row>b,#studio .ability-row b{font-weight:500}
+#studio .ability-row[data-access=off] b{color:var(--quiet)}
+#studio .ability-row>div,#studio .ability-row>details{margin:0;padding:0;min-width:0;flex:1;border:0}
+#studio .ability-row summary,#studio .ability-row>div{line-height:1.9;overflow-wrap:anywhere}
+#studio .ability-row code{font-size:var(--fine);margin:0 0 0 9px}
+#studio #edit .ability-row select{width:auto;padding:3px 5px;margin:0;font-size:var(--fine)}
+#studio .ability-row>small{line-height:2.2;max-width:38%}
+#studio .ability-row[data-access=initial]>small{color:var(--accent)}
+#studio :is(.ability-row,#projection) pre{margin:8px 0 0;padding:8px;background:#081722;color:#b1c9d8;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fine,13px)}
+#studio #return :is(button,.attachment),#studio #projection{display:block;margin-top:10px}
+#studio .stage-parent{display:block;padding:12px 0;color:var(--blue)}
+#popup #load-pick label{display:flex;gap:10px;align-items:center;cursor:pointer;padding:8px;margin:0;border-top:1px solid var(--line)}
+#popup #load-pick label:has(:checked){color:#94e5d1;background:#152e34}
+#popup #load-pick input{width:auto;margin:0;accent-color:#94e5d1}
+#popup #load-pick code{margin-left:auto;font-size:.9em;color:#93bedf}

@@ -22,7 +22,8 @@ export function script(input:Script):Script{
     seen.add(from)
     return {from,seconds}
   }).sort((a,b)=>a.from-b.from)
-  return {title,scene:text(scene),system:text(system),seconds,retries,skipIdle,endTick,phases,model:model(input.model)}
+  if(input.dialogue!==undefined&&typeof input.dialogue!=='boolean'&&input.dialogue!=='native')throw Error('未知的对话方式')
+  return {...(input.dialogue?{dialogue:input.dialogue}:{}),title,scene:text(scene),system:text(system),seconds,retries,skipIdle,endTick,phases,model:model(input.model)}
 }
 export function seat(s:Seat):Seat{
   if(!validName(s.name))throw Error('请填写分支灵名，不能使用保留名')

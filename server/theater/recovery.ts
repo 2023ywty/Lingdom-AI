@@ -4,7 +4,7 @@ import type {Receipt} from '../store.ts'
 import {resultPending} from '../segments.ts'
 import {branchRoot,read,uuidPattern,type Job,type State,type Run} from './ensemble.ts'
 import type {RetryRequest} from './contract.ts'
-import {usage} from './usage.ts'
+import {usage} from '../usage.ts'
 
 // Older shows recorded the number of receipts in round, dropping the cost of
 // the entire action if its final request failed. Reconstruct from the evidence.

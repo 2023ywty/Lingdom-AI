@@ -4,7 +4,7 @@ import {join,posix} from 'node:path'
 export type Item={path:string,dir:boolean,links:{label:string,target:string,href:string}[]}
 const document=/\.(md|json)$|^经历\/[^/]+\/[^/]+\.(txt|jsonl)$/i
 // Resolve only actual local Markdown references. The reader never fetches a URL from a document.
-export function links(path:string,text:string){
+export function links(path:string,text:string,external?:ReadonlyMap<string,string>){
   const out:Item['links']=[]
   for(const match of text.replace(/```[\s\S]*?```/g,'').matchAll(/(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g)){
     const [,label,href]=match
@@ -12,12 +12,14 @@ export function links(path:string,text:string){
     try{dest=decodeURIComponent(dest)}catch{continue}
     if(!dest||/^(\/|[a-z]+:)|\\|\0/i.test(dest))continue
     const target=posix.join(posix.dirname(path),dest).replace(/\/$/,'')
+    const shared=external?.get(target)
+    if(shared){out.push({label,href,target:shared});continue}
     if(!target.startsWith('../')&&target!=='..')out.push({label,href,target})
   }
   return out
 }
 
-export function outline(base:string){
+export function outline(base:string,markdown?:{texts:Map<string,string>,external:ReadonlyMap<string,string>}){
   const items:Item[]=[]
   function visit(folder:string){
     const dir=join(base,folder)
@@ -29,12 +31,28 @@ export function outline(base:string){
         items.push({path,dir:true,links:[]})
         visit(path)
       }else if(f.isFile()&&document.test(path)){
-        items.push({path,dir:false,links:path.endsWith('.md')?links(path,readFileSync(join(base,path),'utf8')):[]})
+        const md=path.endsWith('.md')
+        if(markdown&&!md)continue
+        const text=md?readFileSync(join(base,path),'utf8'):''
+        markdown?.texts.set(path,text)
+        items.push({path,dir:false,links:md?links(path,text,markdown?.external):[]})
       }
     }
   }
   visit('')
   return items
+}
+
+// Only the fixed shared glossary may be followed outside the domain template.
+export function domainStructure(root:string){
+  const base=join(root,'域','默认'),texts=new Map<string,string>()
+  if(!lstatSync(join(root,'域')).isDirectory())throw Error('域目录不可用')
+  const shared='灵/默认/意象/世界意象.md',path='世界意象.md'
+  const items=outline(base,{texts,external:new Map([['../../'+shared,path]])})
+  if(!texts.has('域.md')||texts.has(path))throw Error('请检查默认域入口和世界意象的引用位置')
+  items.push({path,dir:false,links:[]})
+  texts.set(path,readPart(root,shared))
+  return {items,shared:path,texts:Object.fromEntries(texts),guide:readPart(root,'设计记录/域的结构.md')}
 }
 
 export function readPart(base:string,path:string){
@@ -78,9 +96,9 @@ const anchors:Record<string,[string,string,number]>={
   继承:['engine/mind.rs','let output = restore_items(reply',5],
   事项:['server/heart.ts','export function due(',4],
   收信:['server/store.ts',"const timed=space(letter.to",5],
-  临时收信:['server/theater/session.ts','const temporary=job.kind',5],
+  临时收信:['server/theater/plan.ts','const temporary=job.kind',5],
   场内投递:['server/theater/ensemble.ts','const recipients=s.cast',8],
-  场内组装:['server/actions.ts','const frame=heart.frame(',4],
+  场内组装:['server/theater/plan.ts','export function stageFrame(',6],
   场内时点:['server/theater/session.ts','const seconds=s.script.phases',4],
   传递判断:['server/theater/session.ts','s.notices.push({actor:c.id,thought:result.target',3],
   造物:['server/store.ts','const workspace=input.directory',5],

@@ -1,10 +1,11 @@
 import type {Detail,Entry,State} from '../../server/store.ts'
 import type {Performance,TheaterView} from '../../server/theater/contract.ts'
-import {sumUsage,usage,type Counts} from '../../server/theater/usage.ts'
+import {sumUsage,usage,type Counts} from '../../server/usage.ts'
 import {groupMaterials} from '../../server/materials.ts'
 import {request,type Branch} from '../client'
 import {icon} from '../marks'
 import {model,runType,tool} from '../mind'
+import {reasoningReport} from '../response'
 import {esc,json,n,opt,problem,time} from '../ui'
 import './evidence.css'
 
@@ -78,7 +79,8 @@ function roundView(d:Detail,index:number){
     raw('模型回执'+(reply.elapsed_ms!=null?' · '+n(reply.elapsed_ms)+' ms':''),reply):
     warning(d.summary.status==='running'?'尚未收到回执':'未留存回执。'+(d.summary.error??''))
   const applied=rows.filter(r=>r.event[0]==='mind_tool'&&r.event[2]==='applied')
-  const html=meter+'<section>'+heading('01','请求',clock(req?.at),'脑海')+input+'</section>'+
+  const report=reasoningReport(body?.input,reply)
+  const html=meter+(report?'<div class="ev-muted">'+esc(report)+'</div>':'')+'<section>'+heading('01','请求',clock(req?.at),'脑海')+input+'</section>'+
     '<section>'+heading('02','模型返回',clock(reply?.at),'思考')+output+'</section>'+
     (calls.length?'<section>'+heading('03','执行与回填','','能力')+calls.map(result).join('')+'</section>':'')+
     (applied.length?raw('暂停时手动修改 · '+applied.length+' 次',applied):'')+
@@ -113,7 +115,9 @@ export function createEvidence(host:HTMLElement){
     const view=total?roundView(d,round):undefined
     raw=view?.values??[]
     const page=get('.ev-detail')
-    page.innerHTML='<div class="ev-paper"><div class="ev-title"><h2>'+esc(run.name+' · '+run.kind)+'</h2>'+back+'</div>'+
+    const agent=new URLSearchParams({run:run.id,round:String(round+1)})
+    if(show)agent.set('show',show.id)
+    page.innerHTML='<div class="ev-paper"><div class="ev-title"><h2>'+esc(run.name+' · '+run.kind)+'</h2>'+back+'<a style="color:var(--mint)" href="/agent?'+esc(agent)+'" target="_blank" rel="noopener">Agent 范式 '+icon('open',14)+'</a></div>'+
       '<div class="ev-muted">第 '+run.order+' 条行动 · '+time(r.started)+' · '+esc(states[r.status]??r.status)+' · '+
         (total>d.requests.length?'仅留存 '+d.requests.length+' 份请求原文 · ':'')+count(usage(total,d.receipts))+'</div>'+
       (r.error&&d.receipts.length===total?warning(r.error):'')+
@@ -150,7 +154,9 @@ export function createEvidence(host:HTMLElement){
     const sources=(state?opt('','本体与独立试跑',!source):'')+(stage?.shows??[]).map(s=>opt(s.id,s.title+' · '+phases[s.phase]+' · '+time(s.created),s.id===source)).join('')
     const label=(r:Run)=>r.order+' · '+r.name+' · '+r.kind+' · '+r.when+' · '+(states[r.status]??r.status)
     const buttons=runs.map(r=>'<button data-run="'+esc(r.id)+'" data-status="'+esc(r.status)+'" aria-pressed="false"><small>'+r.order+'</small><span><strong>'+esc(r.name+' · '+r.kind)+'</strong><small>'+esc(r.when+' · '+(states[r.status]??r.status))+'</small></span></button>').join('')
-    const total=show?count(sumUsage(show.runs.filter(r=>!actor||r.actor===actor))):'按开始时间倒序'
+    const records=state?.records.filter(r=>!actor||r.name===actor)??[]
+    const total=show?count(sumUsage(show.runs.filter(r=>!actor||r.actor===actor))):
+      records.length&&records.every(r=>r.counts)?count(sumUsage(records.map(r=>r.counts!))):'按开始时间倒序'
     host.innerHTML='<div class="ev-top">'+menu('source','实录来源',sources)+menu('actor','观察灵',opt('','全部')+cast.map(([id,name])=>opt(id,name,id===actor)).join(''))+reload+'</div>'+
       (errors?warning(errors):'')+'<div class="ev-total">'+(show?'小剧场':'本体与试跑')+' · '+runs.length+' 条行动 · '+total+'</div>'+
       (runs.length?'<div class="ev-body"><div class="ev-list" aria-label="行动列表">'+buttons+'</div>'+
@@ -171,8 +177,7 @@ export function createEvidence(host:HTMLElement){
         if(!state&&!stage)throw Error(errors)
       }
       if(focus){
-        const own=focus.trace||focus.spirit!=='默认'||state?.records.some(r=>r.name===focus.spirit)
-        source=focus.branch?.show??(own?'':stage?.shows.find(s=>s.phase==='ended'&&s.title==='第一场 · 灵域科技')?.id??stage?.shows.find(s=>s.phase==='ended')?.id??stage?.show?.id??'')
+        source=focus.branch?.show??''
         actor=focus.branch?.actor??(!source?focus.spirit:'')
         selected=focus.trace?.id??''
         round=focus.trace?.round??0
@@ -182,7 +187,11 @@ export function createEvidence(host:HTMLElement){
         if(signal.aborted)return
         stage=data
       }
-      show=source?stage?.show:undefined
+      show=source&&stage?.show?.id===source?stage.show:undefined
+      if(source&&!show||!source&&!state){
+        host.innerHTML=warning(errors||'当前实录来源不可用')+reload
+        return
+      }
       all=show?show.runs.map((r,i)=>({id:r.id,actor:r.actor,name:show!.cast.find(c=>c.id===r.actor)?.name??'未关联',order:i+1,kind:kinds[r.kind]??r.kind,when:'刻度 '+r.tick,status:r.status})):
         (state?.records??[]).map((r,i)=>({id:r.id,actor:r.name,name:r.name,order:i+1,kind:runType(r),when:time(r.started),status:r.status}))
       if(focus?.trace&&!all.some(r=>r.id===selected&&r.actor===actor)){

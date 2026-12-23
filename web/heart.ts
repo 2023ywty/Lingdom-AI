@@ -29,9 +29,9 @@ export async function openHeart(name:string,thought='启蒙'){
     <div class="row"><label class="grow">思维<select id="heartTitle">${options(v.thoughts,thought)}</select></label>
     <label>当前刻度<strong>${v.tick}</strong></label><label>下一刻<strong>${time(v.next)}</strong></label>
     ${button('reload','刷新')}</div>
-    <div class="heart-state"><b>${v.enrolled?'格林童话 · 已接入':'未接入刻度'}</b>
-    <span>${v.last!=null?'上次行动 '+v.last+' · ':''}待送提醒 ${v.pending.length}</span>
-    ${button('toggle',v.enrolled?'退出实验':'接入实验',v.enrolled?'plain':'pale')}</div>
+    <div class="heart-state"><b>${v.enrolled?'已接入刻度':'未接入刻度'}</b>
+    <span>${v.last!=null?'最近占用刻度 '+v.last+' · ':''}待送提醒 ${v.pending.length}</span>
+    ${button('toggle',v.enrolled?'退出刻度':'接入刻度',v.enrolled?'plain':'pale')}</div>
     ${help(advice)}
     <div class="heart-grid"><section><h3>思绪 · 文件与位置</h3>
     ${v.fixed.map(r=>fold(r.slot+' · '+r.path+(r.slot==='a00'?' · 启蒙首次':' · 每次固定'),pre(r.text))).join('')}
@@ -49,8 +49,8 @@ export async function openHeart(name:string,thought='启蒙'){
     <div class="row">${button('once','定时')}${button('range','时段')}${button('cycle','周期')}</div>
     ${area('body','正文或事项 JSON','新建时填写路径和正文。修改已有文件请先读取。',500000,false,'',7)}
     <div class="row">${button('write','写入原文件','pale')}<span class="hint" id="heartSaved"></span></div>
-    ${help('写入后立即生效。初始意象每刻恢复统一原文，意象由各灵独立保存。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
-    <h3>下一刻提醒</h3><div class="row"><label class="grow">目标思维<select id="heartTarget">${options(v.thoughts,thought)}</select></label></div>
+    ${help('写入后立即生效。世界意象每刻恢复统一原文，意象由各灵独立保存。定时错过失效，时段含首尾，触发后移出。周期按起点和间隔持续触发。')}
+    <h3>定向提醒</h3><div class="row"><label class="grow">目标思维<select id="heartTarget">${options(v.thoughts,thought)}</select></label></div>
     <div class="row"><input id="heartText" placeholder="提醒内容" aria-label="提醒内容">${button('send','送出')}</div>
     <div role="alert" class="error" id="heartError"></div>
     </section></div></div>`,'保存构思',async()=>{
@@ -144,15 +144,15 @@ export async function openHeart(name:string,thought='启蒙'){
       if(!v.enrolled&&!confirm(advice+'\n确认接入这段思维？'))return
       await act({op:'experiment',name,thought,on:!v.enrolled})
       v.enrolled=!v.enrolled
-      panel.querySelector('.heart-state b')!.textContent=v.enrolled?'格林童话 · 已接入':'未接入刻度'
-      panel.querySelector('[data-heart=toggle]')!.textContent=v.enrolled?'退出实验':'接入实验'
+      panel.querySelector('.heart-state b')!.textContent=v.enrolled?'已接入刻度':'未接入刻度'
+      panel.querySelector('[data-heart=toggle]')!.textContent=v.enrolled?'退出刻度':'接入刻度'
       return
     }
     if(op==='reload'){if(leave())await openHeart(name,thought);return}
     if(op==='send'){
-      await request({op:'remind',target:value('heartTarget'),text:value('heartText')})
+      const result=await request({op:'remind',target:value('heartTarget'),text:value('heartText')})
       el<HTMLInputElement>('heartText').value=''
-      notify('已排入下一刻，目标接入实验后处理')
+      if('queued' in result)notify('已排队 · 目标'+result.schedule+' · 最早刻度 '+result.tick)
       return
     }
     if(op==='write'){

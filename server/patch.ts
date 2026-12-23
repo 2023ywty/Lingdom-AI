@@ -22,10 +22,39 @@ function snapshot(p:Project,path:string,add:boolean){
 
 // The helper sees only numbered snapshots and returns proposed contents. No project mutation here.
 export async function planPatch(p:Project,args:PatchArgs,signal:AbortSignal):Promise<Plan>{
+  verifyProject(p)
+  const {changes,edits}=await calculatePatch(args,signal,async targets=>{
+    verifyProject(p)
+    const used=new Set<string>()
+    function reserve(path:string,add:boolean){
+      const before=snapshot(p,path,add)
+      const file=locate(p,path,'parents')
+      const key=(before?realpathSync.native(file):file).toLowerCase()
+      if(used.has(key))throw Error('同一路径只能操作一次 · '+path)
+      used.add(key)
+      return before
+    }
+    const sources=targets.map(({op,path,to})=>{
+      const s=reserve(path,op==='add')
+      if(to!==null)reserve(to,true)
+      return s
+    })
+    for(const file of used){
+      for(let dir=dirname(file);dir!==dirname(dir);dir=dirname(dir)){
+        if(used.has(dir))throw Error('补丁文件同时被用作父目录 · '+relative(p.directory,dir))
+      }
+    }
+    return sources
+  })
+  const version=digest(Buffer.from(JSON.stringify([p,args.patch,changes])))
+  return {project:p,edits,preview:{changes,version}}
+}
+
+export async function calculatePatch(args:PatchArgs,signal:AbortSignal,
+  snapshots:(targets:Target[])=>Promise<(Snapshot|undefined)[]>){
   const patch=args?.patch
   if(typeof patch!=='string'||!patch.trim()||Object.keys(args).length!==1||!patch.isWellFormed()||
     patch.includes('\0')||Buffer.byteLength(patch)>1024*1024)throw Error('请提供 1 MiB 内的补丁原文')
-  verifyProject(p)
   signal.throwIfAborted()
   const child=spawn(join(core,binary),['--patch-plan'],{windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:30000})
   let failure=''
@@ -47,30 +76,9 @@ export async function planPatch(p:Project,args:PatchArgs,signal:AbortSignal):Pro
   try{
     child.stdin.write(JSON.stringify(patch)+'\n')
     const targets:Target[]=(await receive()).targets
-    verifyProject(p)
-    const used=new Set<string>()
-    function reserve(path:string,add:boolean){
-      const before=snapshot(p,path,add)
-      const file=locate(p,path,'parents')
-      const key=(before?realpathSync.native(file):file).toLowerCase()
-      if(used.has(key))throw Error('同一路径只能操作一次 · '+path)
-      used.add(key)
-      return before
-    }
-    let bytes=0
-    const sources=targets.map(({op,path,to})=>{
-      const s=reserve(path,op==='add')
-      if(to!==null)reserve(to,true)
-      bytes+=s?.bytes??0
-      if(bytes>16*1024*1024)throw Error('单份补丁的源文件总量超过 16 MiB')
-      return s
-    })
-    // A file cannot also be the parent of another target, in either patch order.
-    for(const file of used){
-      for(let dir=dirname(file);dir!==dirname(dir);dir=dirname(dir)){
-        if(used.has(dir))throw Error('补丁文件同时被用作父目录 · '+relative(p.directory,dir))
-      }
-    }
+    const sources=await snapshots(targets)
+    if(sources.reduce((n,s)=>n+(s?.bytes??0),0)>16*1024*1024)throw Error('单份补丁的源文件总量超过 16 MiB')
+    signal.throwIfAborted()
     child.stdin.end(JSON.stringify(sources.map(s=>s?.text))+'\n')
     const results:Result[]=(await receive()).changes
     const edits:Edit[]=[]
@@ -82,8 +90,7 @@ export async function planPatch(p:Project,args:PatchArgs,signal:AbortSignal):Pro
       else if(!same)edits.push({path,before:source,text})
       return {...target,before:source?.version,after:text===undefined?undefined:digest(Buffer.from(text)),diff}
     })
-    const version=digest(Buffer.from(JSON.stringify([p,patch,changes])))
-    return {project:p,edits,preview:{changes,version}}
+    return {changes,edits}
   }finally{
     signal.removeEventListener('abort',kill)
     lines.close()
@@ -135,5 +142,9 @@ export function commitPatch(plan:Plan,version:string){
     const reason=error instanceof Error?error.message:String(error)
     throw Error(reason+(residual.length?'，无法恢复，请检查 '+residual.join('、'):undo.length?'，先前改动已撤回':''))
   }
-  return {applied:true,changes:preview.changes.map(({path,to,op,before,after})=>({path,to,op,changed:!!to||before!==after}))}
+  return applied(preview.changes)
+}
+
+export function applied(changes:PatchSummary[]){
+  return {applied:true,changes:changes.map(({path,to,op,before,after})=>({path,to,op,changed:!!to||before!==after}))}
 }

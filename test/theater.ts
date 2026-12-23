@@ -1,12 +1,12 @@
 // The real Core encoder and subprocess protocol, synthetic SSE, no subscription.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {existsSync,mkdirSync,mkdtempDisposableSync,readFileSync} from 'node:fs'
+import {existsSync,mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
 import {core,root,runtime} from '../server/entry.ts'
 import {actions,type WorkerFactory} from '../server/actions.ts'
-import {storage,presets} from '../server/store.ts'
+import {storage,presets,modelCatalog} from '../server/store.ts'
 import {theater} from '../server/theater/index.ts'
 import type {Performance} from '../server/theater/contract.ts'
 
@@ -27,12 +27,17 @@ const worker:WorkerFactory=(_,args,branch)=>{
       TEST_REPLY:branch?officeProbe:'0',LINGYU_STAGE_ROOT:branch}
   })
 }
-const stage=theater(store,cwd,worker),original=actions(store,cwd,worker)
+const stage=theater(store,core,worker),original=actions(store,cwd,worker)
 try{
   const script=stage.act({op:'theater',do:'save',script:{
     title:'分支联演',scene:'TEST',system:'',seconds:1,model:presets[0],skipIdle:false,retries:2
   }})
   const id=stage.act({op:'theater',do:'prepare',script,seats:['甲','乙'].map(name=>({name,fields:{}}))})
+  // The loopback client and production preview must see exactly the same model profile.
+  const profile=JSON.parse(readFileSync(modelCatalog,'utf8')).models.find((m:{slug:string})=>m.slug===presets[0].model)
+  writeFileSync(join(cwd,'model.json'),JSON.stringify(profile))
+  const preview=await stage.preview(id)
+  assert.equal(preview.seats.length,2)
   stage.act({op:'theater',do:'open',id})
   for(let i=0;i<300&&stage.busy();i++)await wait(100)
   const show=stage.view(id).show!
@@ -66,6 +71,14 @@ try{
     assert.deepEqual(runs.map(r=>r.kind),['opening','mail','wake'])
     for(const run of runs)assert.equal(run.status,'done',run.error)
     const [open,mail,wake]=runs
+    const seat=preview.seats.find(p=>p.actor===c.id)!
+    assert.ok(seat.request,seat.error)
+    const {at,thread_id,...first}=record(open,'请求-01')
+    // The new action has its own key. No model input or tool definition is normalized.
+    const normalize=(r:typeof first)=>({...r,keys:r.keys.map((k:string)=>k.startsWith('stage/')?'stage':k),
+      parts:r.parts.map((p:{key:string})=>p.key.startsWith('stage/')?{...p,key:'stage'}:p)})
+    assert.deepEqual(normalize(first),normalize(seat.request))
+    assert.deepEqual(wire(open,1).input,seat.request.input)
     assert.equal(open.tick,0)
     assert.equal(mail.tick,1)
     assert.ok(wake.tick>mail.tick)
@@ -113,7 +126,63 @@ try{
     assert.deepEqual(checkRead(wire(wake,2).input,'source-read',links),['开场正文','开场正文'])
   }
   assert.equal(sessions.size,2)
-  console.log('双灵开幕、公开信合并、母输入和回执前缀、独立缓存键、按需读取正文、续发前缀、严格判断与补正、后续唤醒及自然落幕通过')
+  console.log('两席离线预览与实际首请求、回环输入一致。双灵开幕、公开信合并、母输入和回执前缀、独立缓存键、按需读取正文、续发前缀、严格判断与补正、后续唤醒及自然落幕通过')
+
+  const nativeScript=stage.act({op:'theater',do:'save',script:{
+    dialogue:'native',title:'直接交流',scene:'COMMON',system:'SYSTEM',seconds:60,model:presets[0],skipIdle:false,retries:0
+  }})
+  const chat=stage.act({op:'theater',do:'prepare',script:nativeScript,seats:['甲','乙'].map(name=>({name,fields:{},entry:name+'-ENTRY'}))})
+  const initial=await stage.preview(chat)
+  for(const seat of initial.seats){
+    assert.ok(seat.request?.tools?.visible.includes('stage_action'),seat.error)
+    assert.ok(!seat.request?.tools?.visible.includes('speak'))
+    assert.ok(!seat.request?.tools?.visible.includes('send_letter'))
+  }
+  for(let tick=0;tick<3;tick++){
+    stage.act({op:'theater',do:tick?'step':'open',id:chat})
+    for(let i=0;i<300&&stage.busy();i++)await wait(50)
+    const live=stage.view(chat).show!
+    assert.equal(live.phase,tick===2?'ended':'paused',live.reason)
+    assert.equal(live.runs.length,tick+1)
+    const r=live.runs[tick]
+    assert.equal(r.status,'done',r.error)
+    assert.equal(r.round,tick===2?1:2)
+    assert.equal(live.next,undefined)
+    assert.deepEqual(live.events.filter(e=>e.kind==='dialogue').map(e=>e.text),['甲的回答','乙的回答'].slice(0,tick+1))
+    const req=wire(r,1,chat)
+    assert.equal(req.instructions,undefined)
+    assert.equal(req.input[0].role,'developer')
+    assert.equal(req.input[0].content[0].text,'SYSTEM')
+    const input=req.input.slice(1)
+    if(tick<2)assert.deepEqual(tick?input.slice(0,-1):input,initial.seats[tick].request!.input)
+    if(tick){
+      assert.equal(input.at(-1).role,'user')
+      assert.equal(input.at(-1).content[0].text,tick===1?'甲的回答':'乙的回答')
+    }
+    if(tick===1)assert.doesNotMatch(JSON.stringify(input),/甲-ENTRY|自己的过程|function_call_output/)
+    if(tick===2){
+      assert.equal(input.at(-2).role,'assistant')
+      assert.equal(input.at(-2).content[0].text,'甲的回答')
+      assert.equal(JSON.stringify(input).split('COMMON').length,2)
+      assert.ok(input.some((item:any)=>item.type==='function_call_output'))
+      assert.equal(live.events.filter(e=>e.kind==='silence').length,1)
+    }
+  }
+  console.log('原生对话 · 双方首请求预览、工具后最终回答、双方历史、手动交接与主动沉默通过')
+
+  if(process.argv.includes('--dialogue-fixture')){
+    const show=stage.view(chat).show!
+    const captures=show.runs.map(({id})=>{
+      const {summary,requests,receipts,events}=stage.detail(chat,id)
+      const {name,model,effort,status,started,mode,thought}=summary
+      return {summary:{name,model,effort,status,started,mode,thought},requests,receipts,
+        events:events.map(rows=>rows.filter((r:any)=>['wire','tool_begin','tool_end'].includes(r.event[0])))}
+    })
+    const clean=JSON.stringify({show,captures},(key,value)=>
+      ['client_metadata','prompt_cache_key','installation_id','thread_id','session_id'].includes(key)?undefined:value)
+    assert.doesNotMatch(clean,/authorization|C:\\\\|D:\\\\|Bearer |"encrypted_content":/i)
+    writeFileSync(join(root,'test/fixtures/dialogue.json'),clean+'\n')
+  }
 
   // Both branches start from the same historical action, not today's self.
   const name='丙'

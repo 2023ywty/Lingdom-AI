@@ -1,0 +1,62 @@
+#stage{grid-template-columns:minmax(365px,var(--left,42fr)) 6px minmax(540px,var(--right,58fr))}
+#stage .divider{cursor:col-resize;touch-action:none;background:#192e38}
+#stage .divider:is(:focus-visible,:hover,:active){background:#70a89e}
+#right{container-type:inline-size;background:#0d1d25}
+#agent .budget p:not(.note){display:flex;gap:1.6em;flex-wrap:wrap;font-size:var(--fine);margin:2em 0 1em}
+#agent .budget span:before{content:'';display:inline-block;width:.65em;height:.65em;background:var(--mint);margin-right:.6em}
+#agent .budget span:nth-child(2):before{background:var(--blue)}
+#agent .budget span:nth-child(3):before{background:var(--gold)}
+#agent .budget span:nth-child(4):before{background:var(--dim)}
+#agent .budget button{width:100%;gap:1.4em;padding:1.2em 1em;position:relative;border-bottom:1px solid var(--edge)}
+#agent .budget button[aria-pressed=true]{background:#8ddfca10;color:var(--mint);box-shadow:inset 2px 0 var(--mint)}
+#agent .budget svg{flex:1;min-width:0;height:12px;background:#1b303d}
+#agent .budget b{text-align:right;min-width:5.4em}
+#agent .budget .legend{flex-wrap:wrap;justify-content:space-between}
+#agent .section{background:var(--surface)}
+#agent header [data-jump]{width:auto;padding-inline:.5em;white-space:nowrap;font-size:var(--fine)}
+#agent header h1,#agent header .navlink{white-space:nowrap}
+#agent #source,#agent #run{min-width:0}
+#agent #inspect .note{padding:0;background:none;border:none;border-radius:0}
+#agent #inspect .result .note{color:var(--blue)}
+#agent #flow{background:radial-gradient(ellipse at center,#16404844,transparent 74%),radial-gradient(#2c474d .7px,transparent .9px) 0 0/22px 22px,#09171d}
+#agent .part,#agent .result{border:0;border-bottom:1px solid var(--edge);border-radius:0;background:none;margin:0}
+#agent .part>summary{padding-inline:5px}
+#agent .part:is([open],:hover){background:#9ce0d207}
+#agent .inside{border:0;padding-top:0}
+#agent .part.gone{opacity:.76}
+#agent .part summary>i,#agent .vertex>i{background:none}
+#agent .vertex{border:0;border-left:2px solid #35515e;border-radius:0;background:linear-gradient(90deg,#142a34,#10232c)}
+#agent .vertex[aria-pressed=true]{box-shadow:none;border-color:var(--tone);background:linear-gradient(90deg,color-mix(in srgb,var(--tone) 16%,#0a1a22),#112832)}
+#agent .bridge{border:0;border-top:1px solid var(--edge);border-radius:0;background:none;margin:0;padding:2.6vh .25em}
+#agent .bridge+.bridge:before{display:none}
+#agent .bridge p{font:clamp(16px,1.02vw,24px)/1.9 var(--ui);margin-block:1em}
+#agent .bridge .checks{font-size:var(--type)}
+#agent .bridge code{font-family:Consolas,var(--ui);min-width:5.8em;text-align:center}
+#agent #tabs{border:none;border-radius:0;background:none}
+#agent #tabs button{font-size:var(--type);padding:.5em .8em;white-space:nowrap}
+#agent #tabs [aria-pressed=true]{border-radius:0;box-shadow:inset 0 -2px var(--mint);background:none}
+#agent :is(small,.note,footer,.legend,.track code,.vertex code,.part small,.part em,.part code,.num,.loop button,#turns button span,#turns a){font-size:var(--fine)}
+#agent :is(.track button,#summary .stats b,select,.navlink,.matrix th,.matrix button,.raw summary,.legend b,.end){font-size:var(--type)}
+#agent :is(.vertex b,h2,#summary .action b){font-size:clamp(15px,.92vw,22px)}
+#agent pre{font-size:clamp(13px,.79vw,19px);background:#08161e}
+#agent .track button,#agent #turns button{border-radius:0;border:0;background:none;box-shadow:none}
+#agent .track [aria-pressed=true],#agent #turns [aria-pressed=true]{background:#85cfc710;box-shadow:inset 0 -2px var(--mint)}
+#agent #turns button{white-space:nowrap;padding:.5em 1em}
+#agent #flow .graph{width:66%;max-width:none;--t:clamp(48px,8.6vh,120px);--a:clamp(16px,4vh,63px)}
+@container(max-width:720px){
+  #agent #right .section{gap:4px;padding-inline:12px}
+  #agent #tabs button{padding-inline:8px;font-size:13px}
+}
+@container(max-width:605px){
+  #agent #tabs button{padding-inline:6px}
+  #agent #heading{font-size:14px}
+}
+@media(max-width:1240px){
+  #agent header .navlink[href="/structure"]{display:none}
+  #agent #flow .vertex{padding:0 6px;gap:5px}
+  #agent #flow .loop{width:11%}
+  #agent #flow .loop button{padding:3px 5px}
+}
+@media(max-height:800px){
+  #agent #flow .graph{--t:clamp(46px,7.5vh,60px);--a:2.5vh}
+}

@@ -148,7 +148,7 @@ export function trialSnapshot(base:string,title:string,brain:string){
     }
   }
   files.delete('原点.md')
-  files.delete('意象/初始意象.md')
+  files.delete('意象/世界意象.md')
   return (target:string,put:(path:string,value:string)=>void)=>{
     for(const [path,text] of files)put(resolve(target,path,true),text)
     if(plan)put(join(mindAt(target,'启蒙'),'心中.json'),JSON.stringify({plan,pending:[]},null,2))
@@ -193,12 +193,15 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
   const brain=join(dir,'脑海.json')
   const needsOrigin=()=>title==='启蒙'&&(!existsSync(brain)||fileText(checked(brain)).trim()==='null')
   const view=(now:number)=>({...inspect(now),fixed:fixed(needsOrigin()),catalog:catalog(base),thoughts:readdirSync(minds).filter(validTitle)})
-  function apply(args:HeartInput,now:number,stage?:StageHeart){
+  function apply(args:HeartInput,now:number,scope?:StageHeart|'trial'){
+    const stage=scope==='trial'?undefined:scope
+    const schedule=(thought:string,enrolled?:boolean)=>scope==='trial'?'独立试跑，不自动唤醒':
+      stage?stage.acceptTarget?.(thought)?'场内时点':'不参与场内唤醒':enrolled?'已接入刻度':'未接入刻度'
     if(args.op==='heart'){
-      const current=view(now)
+      const current={...view(now),schedule:schedule(title,data.enrolled)}
       if(!stage)return current
       // A theater tick is a sequence number. The host's wall clock doesn't apply.
-      const {period,next,thoughts,...rest}=current
+      const {period,next,thoughts,enrolled,...rest}=current
       return {...rest,thoughts:thoughts.filter(t=>stage.acceptTarget?.(t))}
     }
     if(args.op==='document'){
@@ -237,7 +240,7 @@ export function heartSpace(base:string,title:string,put:(path:string,value:strin
       const target=heartSpace(base,args.target,put)
       const message={id:randomUUID(),text:args.text,tick:tickAt(now)+1}
       target.queue(message)
-      return message
+      return {...message,queued:true,schedule:schedule(args.target,target.enrolled)}
     }
     throw Error('未知构思操作')
   }

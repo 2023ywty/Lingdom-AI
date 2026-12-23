@@ -8,7 +8,7 @@ type Chunk={file:string,css?:string[],assets?:string[]}
 export function webReady(dir=join(root,'dist')){
   try{
     const manifest:Record<string,Chunk>=JSON.parse(readFileSync(join(dir,'.vite/manifest.json'),'utf8'))
-    const pages=['index.html','debug.html','structure.html','theater.html']
+    const pages=['index.html','debug.html','structure.html','theater.html','agent.html']
     if(pages.some(page=>!manifest[page]?.file))return false
     const paths=Object.values(manifest).flatMap(c=>[c.file,...c.css??[],...c.assets??[]])
     return [...pages,...paths].every(p=>{
@@ -18,8 +18,22 @@ export function webReady(dir=join(root,'dist')){
   }catch{return false}
 }
 
-const stale=(to:string,files:string[])=>!existsSync(to)||files.some(f=>statSync(f).mtimeMs>statSync(to).mtimeMs)
-const sources=(dir:string)=>readdirSync(join(root,dir),{withFileTypes:true}).filter(f=>f.isFile()).map(f=>join(root,dir,f.name))
+function stale(to:string,files:string[]){
+  const built=statSync(to,{throwIfNoEntry:false})
+  return !built||files.some(f=>(statSync(f,{throwIfNoEntry:false})?.mtimeMs??Infinity)>built.mtimeMs)
+}
+const sources=(dir:string)=>readdirSync(dir,{withFileTypes:true,recursive:true})
+  .filter(f=>f.isFile()||f.isDirectory()).map(f=>join(f.parentPath,f.name))
+
+// The running server serves dist from disk, so both launch paths need the same freshness check.
+export function webCurrent(base=root){
+  const dir=join(base,'dist'),web=join(base,'web')
+  if(!webReady(dir)||!existsSync(web))return false
+  const shared=['server/materials.ts','server/usage.ts','server/theater/dialogue.ts',
+    'server/theater/office-desks.ts','engine/abilities.json','package-lock.json','package.json']
+  // Directory mtimes also catch deleted files.
+  return !stale(join(dir,'index.html'),[web,...sources(web),...shared.map(f=>join(base,f))])
+}
 
 export function buildWeb(){
   const run=(command:string)=>execSync(command,{cwd:root,stdio:'inherit',windowsHide:true})
@@ -29,8 +43,8 @@ export function buildWeb(){
 }
 
 export function build(){
-  if(!webReady()||stale(join(root,'dist/index.html'),[...sources('web'),...sources('web/debug'),...sources('web/structure'),...sources('web/theater'),join(root,'server/materials.ts'),join(root,'engine/abilities.json'),join(root,'package-lock.json'),join(root,'package.json')]))buildWeb()
-  if(stale(join(core,binary),[...sources('engine').filter(s=>s.endsWith('.rs')||s.endsWith('.json')),join(core,'subscription.rs'),join(core,'build-subscription.ps1'),join(root,'.agents/skills/select-context/SKILL.md')]))
+  if(!webCurrent())buildWeb()
+  if(stale(join(core,binary),[...sources(join(root,'engine')).filter(s=>s.endsWith('.rs')||s.endsWith('.json')),join(core,'subscription.rs'),join(core,'build-subscription.ps1'),join(root,'.agents/skills/select-context/SKILL.md')]))
   {
     const bundled=join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')
     execFileSync(existsSync(bundled)?bundled:'pwsh.exe',['-NoProfile','-File',join(core,'build-subscription.ps1'),'-ContextSkill'],{cwd:core,stdio:'inherit',windowsHide:true})

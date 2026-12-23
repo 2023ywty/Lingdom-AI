@@ -14,7 +14,7 @@
     "interaction": ["clock_now","clock_wait","request_input","notify"],
     "network": ["web_search","http_request"],
     "correspondence": ["send_letter"],
-    "scene": ["stage_action"]
+    "scene": ["stage_action","speak"]
   },
   "ops": {
     "inspect_context": {
@@ -54,7 +54,7 @@
     },
     "remind": {
       "group": "mind", "title": "提醒思维",
-      "description": "向本灵的常规思维传递提醒，下一时点送达。",
+      "description": "给本灵的思维排入提醒。tick 是最早处理时点，schedule 是目标的调度状态。排队不保证唤醒。",
       "parameters": {"type":"object","properties":{"思维":{"type":"string"},"提醒":{"type":"string"}},"required":["思维","提醒"],"additionalProperties":false}
     },
     "branch": {

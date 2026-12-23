@@ -5,7 +5,7 @@ import {traceCount} from '../trace'
 import type {Detail,State} from '../../server/store.ts'
 import './dock.css'
 
-const tabs={terminal:'终端',events:'事件',request:'请求',receipt:'回执',interaction:'交互'}
+const tabs={terminal:'本机终端',events:'事件',request:'请求',receipt:'回执',interaction:'交互'}
 type Tab=keyof typeof tabs
 type EventRow={at:number,event:unknown[]}
 let active:Tab='events',expanded=false
@@ -68,7 +68,7 @@ function render(){
   const toggle=el('dock-toggle')
   toggle.title=expanded?'收起面板':'展开面板'
   toggle.setAttribute('aria-label',toggle.title)
-  el('dock-context').textContent=expanded&&active==='terminal'?'全局进程 · PowerShell':
+  el('dock-context').textContent=expanded&&active==='terminal'?'Windows 本机 · PowerShell':
     record?record.summary.name+' · '+time(record.summary.started)+(active==='interaction'?' · 整段行动':' · 思考 '+(index+1)):
     state.running.length>1?state.running.length+' 段思维运行中':state.active?state.active.name+' · 运行中':''
   const showTerminal=expanded&&active==='terminal'

@@ -1,32 +1,47 @@
 import '../style.css'
 import './style.css'
-import {part,structure,connect,type Branch} from '../client'
+import {part,structure,connect,request,type Branch} from '../client'
+import {domainFlow,domainOverview,lifecycle,worldGraph,type Domain} from './domain'
 import {pairing,actions} from '../session'
 import {el,esc,problem,notify} from '../ui'
 import {icon,type Icon} from '../marks'
-import {prepare,base,title,origin,images,concept,parent,modes,type Model} from './model'
+import {prepare,base,title,origin,worldPath,concept,parent,modes,steps,type Model} from './model'
 import {tool,graph,tree,flow,neighbours} from './views'
 import {article} from './reader'
-import {overview} from './overview'
+import {overview,orbit} from './overview'
 import {choices,valueOf,finder} from './navigate'
 import {createEvidence,type Trace} from './evidence'
 
 const who=el<HTMLSelectElement>('who'),panes=el('panes'),board=el('board'),viewport=el('viewport'),pages=el('pages')
 const url=new URL(location.href)
-const labels={overview:'灵的全貌',...modes,evidence:'行动实录'}
+const deskKey='lingyu.atlas'+url.pathname
+const domain=/^\/domain\/?$/.test(url.pathname)
+const labels={overview:'灵的全貌',world:'共同世界',...modes,evidence:'行动实录'}
 type View=keyof typeof labels
-const views=Object.keys(labels) as View[]
-const marks:Record<View,Icon>={overview:'lotus',nodes:'nodes',tree:'tree',pulse:'pulse',evidence:'clock'}
+const views=(Object.keys(labels) as View[]).filter(v=>v!==(domain?'evidence':'world'))
+const marks:Record<View,Icon>={overview:domain?'aperture':'lotus',world:'network',nodes:'nodes',tree:'tree',pulse:'pulse',evidence:'clock'}
+if(domain){
+  labels.overview='域的全貌';labels.pulse='开辟与延续'
+  document.title='域的结构 · 灵域'
+  el('atlas').classList.add('domain')
+  document.querySelector('h1')!.textContent='域的结构'
+  el('identity').innerHTML='<span>设计草案</span>'
+  el('alternate').textContent='灵的结构'
+  el<HTMLAnchorElement>('alternate').href='/structure'
+  el<HTMLInputElement>('lookup').placeholder='查找域的结构、文件或设计说明'
+}
 const evidence=createEvidence(el('evidence')),find=finder(select)
 const initial=url.searchParams.get('view') as View
 let m:Model,view:View=views.includes(initial)?initial:'overview',root=origin,selected=origin,version=0
 let branch:Branch|undefined,source='',mind='思维/启蒙',options:Awaited<ReturnType<typeof structure>>
 let open=false,split=false,left='',right='',ratio=.43,zoom=1,x=0,y=0
+let direction:'all'|'out'|'in'='all'
 const tabs:string[]=[],closed=new Set<string>(),raw=new Set<string>()
 const offsets=new Map<string,number>(),texts=new Map<string,string>()
 const expanded=new Map<string,boolean[]>()
 function tabName(path:string){
   if(path.startsWith('@'))return title(path)+' · 说明'
+  if(domain&&path==='关系/域.md')return '关系 / 域.md'
   const folder=parent(path),run=m.records.get(folder)
   if(run)return '第 '+run.order+' 条 / '+base(path)
   if(path.startsWith('思维/')&&/\/(?:心中|脑海)\.json$/.test(path))return base(folder).slice(-8)+' / '+base(path)
@@ -34,7 +49,7 @@ function tabName(path:string){
   return m.alias(path)||base(path)
 }
 const scrollKey=(p:string)=>p+(raw.has(p)?'|source':'')
-const zoomable=()=>view==='nodes'||view==='pulse'
+const zoomable=()=>view==='nodes'||view==='pulse'||view==='world'
 const scrolls:Partial<Record<View,number>>={}
 function savePosition(){if(view==='tree'||view==='overview')scrolls[view]=viewport.scrollTop}
 
@@ -60,34 +75,50 @@ function draw(refresh=false,trace?:Trace){
     mark()
     return
   }
-  const reset=view==='nodes'&&root!==origin?'<button data-center="'+origin+'">'+icon('back',15)+'返回原点</button>':
-    view==='pulse'?'<button data-view="evidence">行动实录'+icon('open',16)+'</button>':
-    view==='overview'?'<button data-open="'+images+'">'+icon('book',15)+'初始意象</button>':''
-  const counts=m.items.filter(i=>i.dir).length+' 个目录 · '+m.items.filter(i=>!i.virtual&&!i.dir).length+' 份文件'
-  const sub=view==='nodes'?m.label(root)+' · '+neighbours(m,root).length+' 个相邻索引':view==='tree'?counts:view==='overview'?Object.keys(m.terms).length+' 个意象':'一次行动中的请求与交接'
+  const reset=view==='world'?'<button data-open="@世界里有什么">世界里有什么</button>':
+    view==='nodes'&&root!==m.home?'<button data-center="'+esc(m.home)+'">'+icon('back',15)+(domain?'返回域':'返回原点')+'</button>':
+    view==='pulse'?domain?'<button data-open="@'+lifecycle+'">查看阶段说明</button>':'<button data-view="evidence">行动实录'+icon('open',16)+'</button>':
+    view==='overview'?'<button data-open="'+m.images+'">'+icon('book',15)+'世界意象</button>':''
+  const counts=m.items.filter(i=>i.dir).length+' 个目录 · '+m.items.filter(i=>!i.virtual&&!i.dir&&(!domain||i.path!==m.images)).length+' 份文件'
+  const sub=view==='nodes'?m.label(root)+' · '+neighbours(m,root).length+' 个相邻索引':view==='tree'?counts:
+    domain?view==='overview'?'目标结构 · 尚未开辟':'设计示意 · 不代表运行状态':view==='overview'?Object.keys(m.terms).length+' 个意象':'一次行动中的请求与交接'
   el('info').innerHTML='<div title="'+esc(source)+'"><b>'+esc(view==='overview'&&!branch?source:m.name==='默认'?'默认灵':m.name)+'</b><span>'+esc((branch?source+'　·　':'')+sub)+'</span></div>'+reset
-  el('controls').innerHTML=view==='overview'?'':zoomable()?tool('out','缩小','minus')+'<button id="scale" data-cmd="fit" title="还原比例"></button>'+tool('in','放大','add')+tool('fit','适应画布','aperture'):
+  const links=view==='nodes'?neighbours(m,root):[]
+  const filter=view==='nodes'?(['all','out','in'] as const).map((k,i)=>{
+    const label=['全部','指向','被引'][i],n=links.filter(l=>k==='all'||l[k]).length
+    return '<button data-links="'+k+'" aria-pressed="'+(direction===k)+'" title="'+label+' · '+n+' 个相邻节点">'+label+' '+n+'</button>'
+  }).join(''):''
+  el('controls').innerHTML=view==='overview'?'':zoomable()?filter+tool('out','缩小','minus')+'<button id="scale" data-cmd="fit" title="适应画布"></button>'+tool('in','放大','add')+tool('fit','适应画布','aperture'):
     tool('expand','全部展开','add',true)+tool('fold','全部折叠','minus',true)
   board.className=w<780?'narrow':''
   if(view==='tree'||view==='overview'){
     board.style.cssText=''
-    board.innerHTML=view==='tree'?tree(m,closed):overview(m,mind)
+    board.innerHTML=view==='tree'?tree(m,closed):domain?domainOverview(m):overview(m,mind)
+    if(view==='overview')orbit(board)
     viewport.scrollTop=scrolls[view]??0
   }else{
-    const plot=view==='nodes'?graph(m,root,w,h):flow(m,w,h)
+    const plot=view==='nodes'?graph(m,root,w,h,direction):view==='world'?worldGraph():domain?domainFlow(w,h):flow(m,w,h)
     board.style.cssText='width:'+plot.w+'px;height:'+plot.h+'px;left:'+((w-plot.w)/2)+'px;top:'+((h-plot.h)/2)+'px'
     board.innerHTML=plot.html
     viewport.scrollTop=0
-    if(zoom===1&&x===0&&y===0)zoom=Math.min(1,w/plot.w,h/plot.h)
+    zoom=Math.min(1.8,w/plot.w,h/plot.h)
   }
   position()
   mark()
 }
 function mark(){
-  const id=view==='pulse'||view==='overview'?'@'+concept(selected):selected.startsWith('@')?m.related(title(selected))[0]?.path:selected
-  board.querySelectorAll<HTMLElement>('[data-open],[data-edge]').forEach(b=>b.classList.toggle('chosen',(view!=='overview'||open)&&((b.dataset.open??b.dataset.edge)===id||view==='overview'&&b.dataset.open===selected)))
-  const guide={overview:'点意象看技术说明　点文件或目录图标看原件',tree:'展开目录　点击文件阅读　虚线 · 待生成',nodes:'实线 · 向外引用　虚线 · 引用此处　拖动或滚轮缩放',pulse:'实线 · 常规路径　虚线 · 条件满足时　点击节点阅读',evidence:'实录按来源独立选择　右栏说明对应当前版本'}
-  const crumb=open?(selected.startsWith('@')?'技术说明 / '+title(selected):selected.replaceAll('/',' / ')):labels[view]
+  const id=domain?selected:view==='pulse'||view==='overview'?'@'+concept(selected):selected.startsWith('@')?m.related(title(selected))[0]?.path:selected
+  board.querySelectorAll<HTMLElement>('[data-open],[data-edge],[data-dot]').forEach(b=>b.classList.toggle('chosen',(view!=='overview'||open)&&((b.dataset.open??b.dataset.edge??b.dataset.dot)===id||view==='overview'&&b.dataset.open===selected)))
+  for(const line of board.querySelectorAll<SVGElement>('[data-route]')){
+    line.classList.toggle('lit',open&&line.dataset.route!.split('|').includes(id))
+  }
+  const guide={overview:'点意象看技术说明　点文件或目录图标看原件',tree:'展开目录　点击文件阅读　虚线 · 待生成',nodes:'箭头表示引用方向　拖动画布或滚轮缩放',pulse:'实线 · 常规路径　虚线 · 条件满足时　点击节点阅读',evidence:'实录按来源独立选择　右栏说明对应当前版本',world:'点击节点查看关联材料　拖动画布或滚轮缩放'}
+  if(domain){
+    guide.overview='点击条目查看原件　拖动分隔线调整对照宽度'
+    guide.tree='展开目录　点击文件阅读'
+    guide.pulse='实线 · 孕育与开辟　虚线 · 条件变化　点击查看依据'
+  }
+  const crumb=open?(selected.startsWith('@')?(domain?'设计说明 / ':'技术说明 / ')+title(selected):selected.replaceAll('/',' / ')):labels[view]
   el('bar').innerHTML='<span>'+icon('eye',15)+'只读</span><span class="crumb">'+esc((view!=='evidence'||open?source+'　/　':'')+crumb)+'</span><span>'+guide[view]+'</span>'
   el('commands').innerHTML=tool('find','查找意象与文件 (Ctrl K)','search')+tool('refresh','重新读取','cycle')+
     tool('reader',open?'收起正文':'打开正文','book',true)+tool('full',document.fullscreenElement?'退出全屏':'全屏',document.fullscreenElement?'shrink':'full')
@@ -106,13 +137,44 @@ function remember(){
     expanded.set(node.dataset.key!,Array.from(node.querySelectorAll('details'),d=>d.open))
   }
 }
+// Chromium may already have frozen the current history entry during pagehide.
+// Store only the reading position for this tab, never the document contents.
+window.addEventListener('pagehide',()=>{
+  if(!m)return
+  remember();savePosition()
+  const atlas={source:valueOf(m.name,branch),root,mind,direction,open,split,left,right,selected,ratio,tabs,raw:[...raw],closed:[...closed],offsets:[...offsets],expanded:[...expanded],scrolls}
+  try{sessionStorage.setItem(deskKey,JSON.stringify(atlas))}catch{/* Optional on restricted profiles. */}
+})
+function restore(){
+  const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming
+  if(!navigation||navigation.type!=='reload')return
+  let saved
+  try{saved=JSON.parse(sessionStorage.getItem(deskKey)??'null')}catch{return}
+  if(!saved||saved.source!==valueOf(m.name,branch))return
+  const valid=(p:string)=>m.byPath.has(p)||p.startsWith('@')&&Object.hasOwn(m.notes??steps,p.slice(1))
+  tabs.push(...saved.tabs.filter(valid))
+  if(m.byPath.has(saved.root))root=saved.root
+  if(m.byPath.has(saved.mind))mind=saved.mind
+  direction=saved.direction;ratio=saved.ratio
+  left=tabs.includes(saved.left)?saved.left:tabs.at(-1)??''
+  right=tabs.includes(saved.right)?saved.right:''
+  selected=tabs.includes(saved.selected)?saved.selected:left||m.home
+  open=saved.open&&!!left;split=saved.split&&!!right
+  closed.clear()
+  for(const p of saved.closed)closed.add(p)
+  for(const p of saved.raw)raw.add(p)
+  for(const [p,value] of saved.offsets)offsets.set(p,value)
+  for(const [p,value] of saved.expanded)expanded.set(p,value)
+  Object.assign(scrolls,saved.scrolls)
+  draw();show()
+}
 async function page(p:string,slot:string){
   const row=m.byPath.get(p),body=document.createElement('article')
   body.dataset.key=scrollKey(p)
   body.tabIndex=0
   const panel=el(slot)
   const file=row&&!row.virtual&&!row.dir
-  const trace=fromArchive(p),label=(m.name==='默认'?'默认灵':m.name)+' / '+(p.startsWith('@')?'技术说明 / '+title(p):p)
+  const trace=fromArchive(p),label=(domain&&p===m.images?'共用原文':m.name==='默认'?'默认灵':m.name)+' / '+(p.startsWith('@')?(domain?'设计说明 / ':'技术说明 / ')+title(p):p)
   panel.innerHTML='<div class="path"><span title="'+esc(source+' / '+label)+'">'+esc(label)+'</span>'+
     (trace?'<button data-record="'+esc(p)+'" title="在实录里定位这一轮">对应实录</button>':'')+
     (file?'<button data-source="'+esc(p)+'">'+(raw.has(p)?'阅读':'原文')+'</button>':'')+'</div>'
@@ -120,12 +182,20 @@ async function page(p:string,slot:string){
   const render=()=>{
     const text=texts.get(p)
     body.innerHTML=raw.has(p)&&text!==undefined?'<pre>'+esc(text)+'</pre>':article(m,p,text,mind)
+    for(const table of body.querySelectorAll('table')){
+      const headers=table.tHead?.rows[0]?.cells
+      if(!headers||headers.length<4)continue
+      table.classList.add('wide')
+      for(const cell of table.querySelectorAll<HTMLTableCellElement>('td')){
+        cell.dataset.field=headers[cell.cellIndex]?.textContent??''
+      }
+    }
     const state=expanded.get(scrollKey(p))
     if(state)body.querySelectorAll('details').forEach((d,i)=>d.open=!!state[i])
     body.scrollTop=offsets.get(scrollKey(p))??0
   }
   render()
-  if(file&&!texts.has(p)){
+  if(!domain&&file&&!texts.has(p)){
     try{
       const text=await part(m.name,p,branch)
       if(!body.isConnected)return
@@ -209,18 +279,18 @@ function close(p:string){
   if(split&&(p===left||p===right)){
     left=p===left?right:left;right='';selected=left;split=false
   }else if(left===p)left=selected=tabs.at(-1)??''
-  if(!left)selected=origin
+  if(!left)selected=m.home
   show()
 }
 function changeZoom(f:number,dx=0,dy=0){
-  const next=Math.min(2.6,Math.max(.32,zoom*f))
+  const next=Math.min(3,Math.max(.25,zoom*f))
   x=dx+(x-dx)*next/zoom;y=dy+(y-dy)*next/zoom;zoom=next;position()
 }
 async function command(cmd:string){
   switch(cmd){
     case 'full':if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();break
     case 'find':find(m);break
-    case 'refresh':await load(m.name,branch,true);break
+    case 'refresh':if(domain)await loadDomain();else await load(m.name,branch,true);break
     case 'reader':if(open){remember();open=false;show()}else select(selected);break
     case 'split':{
       remember()
@@ -256,8 +326,20 @@ el('atlas').onclick=e=>{
   if(d.close)close(d.close)
   if(d.source){remember();if(raw.has(d.source))raw.delete(d.source);else raw.add(d.source);show()}
   if(d.fold){savePosition();if(closed.has(d.fold))closed.delete(d.fold);else closed.add(d.fold);draw()}
-  if(d.center){root=d.center;switchView('nodes')}
+  if(d.center){root=d.center;direction='all';switchView('nodes')}
+  if(d.dot)select(d.dot)
+  if(d.links){direction=d.links as typeof direction;fit();draw();el('controls').querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({preventScroll:true})}
 }
+function illuminate(target:EventTarget|null){
+  const p=target instanceof Element?target.closest<HTMLElement>('[data-open]')?.dataset.open:null
+  for(const node of board.querySelectorAll<SVGElement>('[data-route],[data-edge]')){
+    node.classList.toggle('hovered',!!p&&(node.dataset.edge===p||!!node.dataset.route?.split('|').includes(p)))
+  }
+}
+board.onpointerover=e=>illuminate(e.target)
+board.onpointerleave=()=>illuminate(null)
+board.addEventListener('focusin',e=>illuminate(e.target))
+board.addEventListener('focusout',()=>illuminate(null))
 viewport.onwheel=e=>{
   if(!zoomable())return
   e.preventDefault()
@@ -285,7 +367,7 @@ new ResizeObserver(()=>{if(m){savePosition();fit();draw()}}).observe(viewport)
 window.onresize=layout
 async function load(id:string,b?:Branch,refresh=false,trace?:Trace){
   const request=++version
-  const result=await Promise.all([structure(id,b),part(id,images,b)]).catch(e=>{
+  const result=await structure(id,b).then(async data=>[data,await part(id,worldPath(data),b)] as const).catch(e=>{
     if(request===version)throw e
   })
   if(request!==version||!result)return
@@ -293,7 +375,7 @@ async function load(id:string,b?:Branch,refresh=false,trace?:Trace){
   remember()
   options=data;branch=b
   m=prepare(data,table,!!b,!!b&&data.branches.find(s=>s.id===b.show)?.office)
-  texts.clear();texts.set(images,table)
+  texts.clear();texts.set(m.images,table)
   if(!refresh||!m.byPath.has(mind))mind=m.byPath.has('思维/启蒙')?'思维/启蒙':m.thoughts[0]?.path??''
   if(!refresh){
     root=origin;tabs.length=0;open=split=false;left=right='';selected=origin
@@ -340,11 +422,27 @@ board.onchange=e=>{
   if(field.id==='thought'){remember();mind=field.value;savePosition();draw();show();el('thought').focus({preventScroll:true})}
 }
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&open&&!document.querySelector('dialog[open]')&&!document.fullscreenElement&&!e.defaultPrevented)void command('reader')
   if(m&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();find(m)}
 })
 actions(async()=>{})
+async function loadDomain(){
+  const id=++version
+  const data=await request<Domain>('domain')
+  if(id!==version)return
+  remember()
+  source='默认域'
+  m=prepare({name:source,items:data.items,people:[],code:{}},'',false,false,data)
+  texts.clear()
+  for(const [key,text] of Object.entries(data.texts))texts.set(key,text)
+  if(!m.byPath.has(root))root=m.home
+  for(const p of [...tabs])if(!m.byPath.has(p)&&!m.notes?.[p.slice(1)])close(p)
+  if(!left)selected=m.home
+  draw();show()
+}
 async function start(){
   await connect()
+  if(domain)return loadDomain()
   const id=url.searchParams.get('spirit')||'默认'
   const b=url.searchParams.has('show')||url.searchParams.has('actor')?{show:url.searchParams.get('show')??'',actor:url.searchParams.get('actor')??''}:undefined
   try{await load(id,b)}catch(e){
@@ -353,4 +451,4 @@ async function start(){
     notify('无法载入这个灵，已打开默认灵。'+problem(e))
   }
 }
-start().catch(pairing)
+start().then(restore).catch(pairing)

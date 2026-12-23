@@ -18,8 +18,10 @@ export function create(done:(name:string)=>Promise<void>){
     })
 }
 export function images(p:Profile){
-  const rows=p.images.trim().split(/\r?\n/).slice(4)
-  modal('初始意象',rows.map(r=>{
+  const lines=p.images.trim().split(/\r?\n/)
+  const table=lines.findIndex(line=>line.startsWith('|'))
+  const intro=lines.slice(1,table).join('\n').trim()
+  modal('世界意象',(intro?prose(intro):'')+lines.slice(table+2).map(r=>{
     if(!r.trim())return '<br>'
     const [,word,meaning]=r.split('|')
     return `<div class="term"><b>${esc(word)}</b><span>${esc(meaning)}</span></div>`
@@ -37,8 +39,8 @@ export function origin(p:Profile,debug=false){
     <h3>唤醒祈愿</h3><div class="wish">${icon('lotus',20)}<span>${esc(section('唤醒祈愿')||'（空）')}</span></div>
     ${section('初始关系')?'<h3>初始关系</h3>'+prose(section('初始关系')):''}`}
     ${sep}
-    <div class="list">${item('images','box','初始意象','意象与对应含义')}
-    ${!debug||p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 格林童话实验')}
+    <div class="list">${item('images','box','世界意象','意象与对应含义')}
+    ${!debug||p.name==='默认'?'':item('heart','clock','心中与刻度','构思 · 文件与位置 · 事项 · 提醒 · 自动唤醒')}
     ${debug&&p.birth.domain==='格林童话'?item('impressions','box','梳理印象','格林童话 · 待梳理的行动 · 心中预览 · 自动梳理'):''}
     ${item('minds','pulse','思维',thoughts?'本体 · '+thoughts+' 次思考 · 查看脑海与输出':'本体 · 尚未开始思考')}
     ${item('raw','link','原点全文','查看初始脉络与 Markdown 原文')}</div>`

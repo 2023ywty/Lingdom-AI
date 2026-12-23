@@ -1,8 +1,9 @@
 import {esc} from '../ui'
 import {icon} from '../marks'
-import {reading} from '../reading'
+import {documentBody} from '../reading'
+import {topic} from './domain'
 import {attr,neighbours} from './views'
-import {type Model,base,concept,glyph,steps,title,images,origin} from './model'
+import {type Model,base,concept,glyph,steps,title,origin} from './model'
 import {guide} from './articles'
 import type {Plan} from '../../server/heart'
 import type {Heart} from '../../server/store'
@@ -10,44 +11,13 @@ import './articles.css'
 
 function documentText(m:Model,path:string,text:string){
   const refs=m.byPath.get(path)?.links??[]
-  // Process links only in escaped text nodes, never as HTML or external navigation.
-  const linked=(html:string)=>html.replace(/<pre>[\s\S]*?<\/pre>|<code>[\s\S]*?<\/code>|(?<!!)\[([^\]<>\n]+)\]\(([^)<>\n]+)\)/g,(full,label,href)=>{
-    if(!href)return full
-    const match=refs.find(l=>esc(l.href)===href)
-    return match&&m.byPath.has(match.target)?'<button class="ref"'+attr(match.target)+'>'+label+'</button>':full
-  })
-  const source=text.split(/\r?\n/)
-  if(source[0].trim()==='# '+title(path))source.shift()
-  const rows:string[]=[],plain:string[]=[]
-  const flush=()=>{
-    const body=plain.splice(0).join('\n')
-    if(body.trim())rows.push(linked(reading(body)))
-  }
-  let fenced=false
-  for(let i=0;i<source.length;i++){
-    const line=source[i]
-    if(line.startsWith('```'))fenced=!fenced
-    if(fenced||!line.trim().startsWith('|')||!/^\s*\|\s*:?-+/.test(source[i+1]??'')){plain.push(line);continue}
-    flush()
-    const cells=(s:string,tag:string)=>s.trim().replace(/^\||\|$/g,'').split('|').map((v,n)=>{
-      const term=v.trim()
-      const link=path===images&&!n&&tag==='td'&&Object.hasOwn(m.terms,term)
-      const cell=link?'<button class="term-link" title="查看技术说明" data-term="'+esc(term)+'">'+esc(term)+'</button>':linked(esc(term))
-      return '<'+tag+'>'+cell+'</'+tag+'>'
-    }).join('')
-    rows.push('<div class="table"><table><thead><tr>'+cells(line,'th')+'</tr></thead><tbody>')
-    i++
-    while(source[i+1]?.trim().startsWith('|')){
-      rows.push('<tr>'+cells(source[++i],'td')+'</tr>')
-      if(path===images&&source[i+1]===''&&source[i+2]?.startsWith('|')){
-        rows.push('<tr aria-hidden="true" class="term-gap"><td colspan="2">&nbsp;</td></tr>')
-        i++
-      }
+  return documentBody(text,title(path),{
+    gaps:path===m.images,terms:!m.notes&&path===m.images?m.terms:undefined,
+    link(href,label){
+      const match=refs.find(l=>esc(l.href)===href)
+      if(match&&m.byPath.has(match.target))return '<button class="ref"'+attr(match.target)+'>'+label+'</button>'
     }
-    rows.push('</tbody></table></div>')
-  }
-  flush()
-  return rows.join('')
+  })
 }
 const raw=(text:string)=>'<pre>'+esc(text)+'</pre>'
 function source(m:Model,key:string){
@@ -69,7 +39,7 @@ function list(m:Model,paths:string[]){
 }
 function guidePage(m:Model,key:string,mind?:string){
   const info=guide(m,key,mind),meaning=m.terms[key]
-  const quotation=meaning?'<blockquote class="term-quote"><button'+attr(images)+'>初始意象原文 '+icon('chevron',12)+'</button><div>'+esc(meaning)+'</div></blockquote>':''
+  const quotation=meaning?'<blockquote class="term-quote"><button'+attr(m.images)+'>世界意象原文 '+icon('chevron',12)+'</button><div>'+esc(meaning)+'</div></blockquote>':''
   const scope=key==='临时收信'?'小剧场':key==='收信'?'主库':m.stage?'小剧场分支':'当前实现'
   const kind=['记忆','念头'].includes(key)?'抽象概念':scope
   const facts='<div class="guide-label">'+kind+'</div><h3>'+esc(info.title)+'</h3><p>'+esc(info.body)+'</p>'+rows(info.rows)
@@ -126,13 +96,30 @@ function structured(m:Model,path:string,text:string){
 }
 function beside(m:Model,path:string){
   const mind=path.startsWith('思维/')?path.split('/').slice(0,2).join('/'):''
-  const choices=path===origin?[images,'自我.md','思维/启蒙']:
-    path===images?[origin,'意象/意象.md']:mind?['心中.json','脑海.json','思考'].map(f=>mind+'/'+f):[]
+  const choices=path===origin?[m.images,'自我.md','思维/启蒙']:
+    path===m.images?[origin,'意象/意象.md']:mind?['心中.json','脑海.json','思考'].map(f=>mind+'/'+f):[]
   return choices.filter(p=>p!==path&&m.byPath.has(p)).map(p=>'<button class="topic"'+attr(p)+'>'+icon(glyph(p),14)+esc(title(p))+'</button>').join('')
 }
 export function article(m:Model,path:string,text?:string,mind?:string){
   const step=path.startsWith('@'),key=concept(path),item=m.byPath.get(path)
   const name=step?title(path):m.label(path)
+  if(m.notes){
+    const info=topic(path)
+    const kind=step?'设计说明':path===m.images?'共用原文 · 灵 / 默认 / 意象':item?.dir?'目录':'默认域 · Markdown'
+    const head='<div class="kicker">'+icon(info?.mark??'book',17)+kind+'</div><h2>'+esc(name)+'</h2>'
+    if(step){
+      const related=m.items.filter(i=>topic(i.path)?.chapter===name)
+      return head+documentText(m,path,m.notes[name]??'')+(related.length?'<h3>关联原件</h3>'+list(m,related.map(i=>i.path)):'')
+    }
+    const nav='<div class="topics">'+(info?jump(info.chapter):'')+
+      (neighbours(m,path).length?'<button class="topic" data-center="'+esc(path)+'">'+icon('nodes',14)+'查看脉络</button>':'')+'</div>'
+    const intro=info?'<p class="where">'+esc(info.hint)+'</p>':''
+    if(item?.dir){
+      const children=m.children(path)
+      return head+intro+nav+(children.length?list(m,children.map(c=>c.path)):'<p>目录为空。</p>')
+    }
+    return head+intro+nav+(documentText(m,path,text??'')||'<p class="where">'+(text?.trim()?'原件只有标题。':'这份文件目前为空。')+'</p>')
+  }
   const kind=step?m.terms[key]?'意象解读':'运行说明':item?.virtual?'尚未生成':item?.dir?'目录':path.endsWith('.json')?'JSON':path.endsWith('.jsonl')?'JSONL':path.endsWith('.txt')?'文本':'Markdown'
   const head='<div class="kicker">'+icon(glyph(path),17)+esc(kind)+'</div><h2>'+esc(name)+'</h2>'
   if(step)return head+guidePage(m,key,mind)
@@ -151,7 +138,7 @@ export function article(m:Model,path:string,text?:string,mind?:string){
   if(path.endsWith('.json'))body=structured(m,path,text)
   else if(path.startsWith('经历/'))body=raw(text)
   else body=documentText(m,path,text)
-  if(path===images)body='<p class="where">点击意象名称，查看本版实现、关联材料与源码。</p>'+body
+  if(path===m.images)body='<p class="where">点击意象名称，查看本版实现、关联材料与源码。</p>'+body
   if(!body)body='<p class="where">'+(text.trim()?'原件只有标题。':'这份文件目前为空。')+'</p>'
   return head+links+body+index
 }

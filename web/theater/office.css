@@ -1,11 +1,14 @@
-#library [data-do=office]{margin-top:.6em}
-.office .heading{padding-block:1em}
+
+.office .heading{padding-block:.72em}
 .office .heading h2{margin:.12em 0}
 .office .roll{grid-template-columns:minmax(0,1fr) minmax(425px,52%);grid-template-rows:minmax(0,1fr)}
 .office .still{background:radial-gradient(ellipse at 58% 25%,#1851665e,transparent 75%),#091823}
-.office #scene{padding:1.15em var(--section);text-align:left}
-.office #public{padding-bottom:24px}
-.office #public:not(.following):not(:has(.arrival)):after{content:'';display:block;height:90%}
+.office #scene{padding:.8em var(--section);text-align:left}
+.office #score{padding:.52em var(--section) .7em;border-top:1px solid var(--edge)}
+.office .score-graph{margin-top:.5em}
+.office .score-labels{font-size:.79em}
+.office .score-labels span{line-height:1.42em}
+.office #scene:has(+ #score:not([hidden])) .floor{max-height:clamp(150px,calc(62vh - 19em),39vh);margin:.58em 0}
 .office #public article{padding-block:1em .45em}
 .office #public .reading{font:1.08em/1.9 var(--ui);letter-spacing:.017em}
 .office #public article header{color:var(--who,var(--muted));gap:.6em}
@@ -16,7 +19,7 @@
 .office .time-rule{margin-bottom:1.2em;font-variant-numeric:tabular-nums}
 .office .pager{padding:.58em .8em}
 .office #follow{font-size:.92em;min-height:0}
-.office #follow[aria-pressed=true]{color:var(--mint);background:#1c3b3d}
+
 .who-0{--who:#afcfef}
 .who-1{--who:#dbb4f6}
 .who-2{--who:#f8c67e}
@@ -54,4 +57,8 @@
  .office #scene{padding-block:.68em}
  .office .floor{max-height:40vh;margin:.65em 0}
  .office .map-key{margin-top:.52em}
+ .office .score-labels span{line-height:1.18em}
+ .office #scene:has(+ #score:not([hidden])) .floor{max-height:clamp(142px,calc(70vh - 24em),34vh)}
+ .office .people{gap:.3em 1.4em}
+ .office #score{padding-block:.38em}
 }

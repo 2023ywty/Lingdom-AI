@@ -2,13 +2,16 @@ import {editPause,letterIncluded,type PausedEdit} from './mind-tool.ts'
 import {versions} from './theater/versions.ts'
 import {defaults as spiritDefaults,initializeMind,restoreOrigin} from './defaults.ts'
 import {outline,readPart,excerpts} from './structure.ts'
-import {saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
+import {actionLogs,saveExperience,actionTrail,finishedAction,readActionFile} from './trail.ts'
+import {usage} from './usage.ts'
 import {heartSpace,trialSnapshot,reviewer,period,tickAt,type Delivery,type HeartInput,type StageHeart} from './heart.ts'
 import {add,boundary,type Entry as Interaction,type Message} from './interactions.ts'
 import {environment,fileModes,modify,type Environment,type EnvironmentArgs,type Scope} from './environment.ts'
 import {communications} from './http.ts'
 import {searches,type SearchTransport} from './search.ts'
 import {terminals} from './terminal.ts'
+import {sandbox} from './sandbox/index.ts'
+import type {BoxScope} from './sandbox/contract.ts'
 import type {Attachment} from './images.ts'
 import type {Preview} from './patch.ts'
 import {project,verifyProject,type Project} from './project.ts'
@@ -30,14 +33,15 @@ const defaults = [
   {model:'gpt-6.2-sol', effort:'high'}
 ]
 type CatalogItem={slug:string,visibility:string,context_window?:number,input_modalities?:string[],use_responses_lite?:boolean,supported_reasoning_levels:{effort:string}[]}
+export const modelCatalog=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'models_cache.json')
 function catalog():CatalogItem[]{
   try{
-    const data=json<{models:CatalogItem[]}>(join(process.env.CODEX_HOME||join(homedir(),'.codex'),'models_cache.json'))
+    const data=json<{models:CatalogItem[]}>(modelCatalog)
     return data.models.filter(m=>m.visibility==='list'&&/^[a-zA-Z0-9_.-]+$/.test(m.slug)&&Array.isArray(m.supported_reasoning_levels))
   }catch{return []}
 }
 const models=catalog()
-const capabilities=models.map(m=>({model:m.slug,window:m.context_window,inputs:m.input_modalities,lite:m.use_responses_lite,efforts:m.supported_reasoning_levels.map(r=>r.effort)}))
+export const capabilities=models.map(m=>({model:m.slug,window:m.context_window,inputs:m.input_modalities,lite:m.use_responses_lite,efforts:m.supported_reasoning_levels.map(r=>r.effort)}))
 export const presets=[...defaults,...capabilities.flatMap(m=>m.efforts.map(effort=>({model:m.model,effort}))).filter(p=>!defaults.some(d=>d.model===p.model&&d.effort===p.effort))]
 export type Scene='被唤醒'|'收信寄信'|'格林童话·梳理印象'
 const channels=['request_input','notify','clock_wait'] as const
@@ -47,7 +51,7 @@ export type Mode = 'trial'|'first'|'letter'|'wake'
 export type ToolMode='initial'|'deferred'|'off'
 export const hostTools=['clock_now','send_letter','request_input','clock_wait','files','write_file','apply_patch','view_image','terminal','web_search','http_request','environment','notify'] as const
 export type ToolAccess=Record<typeof hostTools[number],ToolMode>
-function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):ToolAccess{
+export function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project|boolean):ToolAccess{
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.entries(input).some(([k,v])=>
     !hostTools.includes(k as HostTool)||!['initial','deferred','off'].includes(v)))throw Error('无效的工具设置')
   if(name==='默认'&&input.send_letter&&input.send_letter!=='off')throw Error('默认模板不能寄信')
@@ -58,6 +62,13 @@ function accessFor(name:string,input:Partial<ToolAccess>={},workspace?:Project):
   if(input.view_image!==undefined&&input.view_image!==files)throw Error('看图与读取共用加载设置')
   return {environment:input.environment??'deferred',http_request:input.http_request??'deferred',web_search:input.web_search??'deferred',terminal:input.terminal??'initial',...(workspace?fileModes(files,write_file):fileModes('off','off')),notify:input.notify??'deferred',clock_wait:input.clock_wait??'deferred',request_input:input.request_input??'deferred',clock_now:input.clock_now??'deferred',send_letter:input.send_letter??(name==='默认'?'off':'initial')}
 }
+export function mailAccess(name:string,options:Channels){
+  const access=accessFor(name)
+  for(const key of channels)if(options[key]==='off')access[key]='off'
+  return access
+}
+export const stageAccess=(name:string,dialogue?:boolean|'native',sandbox=false)=>
+  accessFor(name,dialogue?{send_letter:'off'}:{},sandbox)
 export type HostTool=keyof ToolAccess
 export type Approval={preview?:Preview,wait?:Timing,options?:string[],question?:string,token:string,call:string,tool:HostTool,args:unknown,expires:number}
 const permission=(tool:HostTool)=>tool==='apply_patch'?'write_file':tool==='view_image'?'files':tool
@@ -68,15 +79,15 @@ function confirmations(names:HostTool[]=[]){
 export type Run = Model & {directory?:string,steps?:number,confirmTools?:HostTool[],toolAccess?:Partial<ToolAccess>,timeout?:number,name:string,mode:'trial'|'first',system:string,origin:string}
 export type Status = 'running'|'paused'|'done'|'stopped'|'limited'|'repeated'|'failed'|'interrupted'|'unknown'
 type Baseline={id:string,round:number,heart:string,thread?:string}|{id:string,thread:string,heart?:never,round?:never}
-type SceneInput={context:string,office?:boolean,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
+type SceneInput={dialogue?:boolean|'native',peer?:string,context:string,office?:boolean,sandbox?:{id:string,show:string},scope?:BoxScope,parent?:{id:string,round:number,mode?:string},judge?:{targets:string[],retries:number}}
 type StageStart={thought:string,stage:SceneInput,people:string[],retryOf?:string,retryRound?:number,retryThread?:string,inbox?:Message[]}
 type Spec = Model & Scope & {toolEdition?:'lingyu',stage?:SceneInput,weave?:boolean,thought?:string,delivery?:Delivery,interactive?:boolean,inbox?:Message[],steps?:number,segments?:Segment[],pause?:Pause,seal?:string,variantOf?:string,retryOf?:string,retryRound?:number,retryThread?:string,timeout?:number,name:string,mode:Mode,letterInSystem?:boolean,people:string[],started:number,status:Status,error?:string,ended?:number,forced?:boolean}
 export type Live = {thought?:string,waitingTick?:number,next?:number,closed?:boolean,communicating?:boolean,searching?:boolean,watch?:{path:string,ms:number},pausing?:boolean,after?:number,pending?:Approval,id:string, name:string, mode:Mode, round:number, text:string, stopping:boolean}
 type Content={type?:string,text?:string,detail?:string,image_url?:string}
-export type Entry = {type:string,namespace?:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
+export type Entry = {type:string,phase?:string|null,namespace?:string,call_id?:string, role?:string, name?:string,arguments?:string,content?:Content[],output?:string|Content[]}
 export type Heart = {model:string,effort:string,base:string,parts:{key:string,source:string,items:Entry[]}[]}
 export type Usage = {input_tokens:number,output_tokens:number,total_tokens:number,reasoning_output_tokens:number,cached_input_tokens:number,cache_write_input_tokens:number}
-export type Receipt = {at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null}
+export type Receipt = {end_turn?:boolean|null,at?:number, elapsed_ms:number,duration_ms?:number,model:string,effort:string,response_id:string,items:Entry[],usage:Usage|null,reasoning_removals?:Record<string,number>|null}
 export type Request = {tick?:number,thread_id?:string,at:number,tools?:{registered:string[],visible:string[],access?:Record<string,ToolMode>},thought:string,base:string,keys:string[],input:Entry[],parts?:{key:string,source:string,count:number}[]}
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 export const validName=(s:string)=>typeof s==='string' && s===s.trim() && /^[\p{L}\p{N}· _-]{1,64}$/u.test(s) && !/^(默认|CON|AUX|NUL|PRN|COM\d|LPT\d)$/i.test(s)
@@ -125,7 +136,7 @@ function createOrigin(template:string,name:string,fields:Record<string,string>){
   return text
 }
 
-type Services={root:string,terminal:ReturnType<typeof terminals>,http:ReturnType<typeof communications>,search:ReturnType<typeof searches>}
+type Services={root:string,terminal:ReturnType<typeof terminals>,http:ReturnType<typeof communications>,search:ReturnType<typeof searches>,boxes:ReturnType<typeof sandbox>,target?:SceneInput['sandbox']}
 export function storage(root:string,assets:string,searchTransport?:SearchTransport,branch=false,shared?:Services,toolEdition:'lingyu'|'legacy'='lingyu'){
   const history=versions(root)
   const spirits=join(root,'灵'), evidence=join(root,'行动')
@@ -165,7 +176,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const applyDefaults=spiritDefaults(source,put)
   if(!branch)initializeMind(source,'启蒙')
   function enforce(){
-    for(const name of ['默认',...names()]){
+    for(const name of branch?names():['默认',...names()]){
       const base=name==='默认'?source:join(spirits,name)
       try{
         const text=original(name)
@@ -186,6 +197,10 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const timer=workbenchClock(),terminal=shared?.terminal??terminals(root)
   const http=shared?.http??communications(root)
   const search=shared?.search??searches(root,searchTransport)
+  const boxes=shared?.boxes??sandbox(root,assets),target=shared?.target
+  function checkTarget(s:Spec){
+    if(!isDeepStrictEqual(target,s.stage?.sandbox)||target&&s.project)throw Error('行动与本场沙箱不一致，已停止操作')
+  }
   const terminalRoot=shared?.root??root
   const contexts=join(root,'系统上下文')
   function systemFor(scene:Scene){
@@ -263,7 +278,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   const part=(name:string,path:string)=>readPart(spirit(name),path)
   function profile(name:string){
     const dir=spirit(name),text=origin(name)
-    return {name,origin:text,self:read(join(dir,'自我.md')),birth:birth(text),images:read(join(dir,'意象/初始意象.md')),minds:minds(dir)}
+    return {name,origin:text,self:read(join(dir,'自我.md')),birth:birth(text),images:read(join(dir,'意象/世界意象.md')),minds:minds(dir)}
   }
   function create(name:string,fields:Record<string,string>){
     if(!validName(name))throw Error('名字可用文字、数字、空格、·、_、-，最长 64 字，不能用保留名')
@@ -311,8 +326,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const inline=/^信件地址：$/m.test(template)&&/^对方留言：$/m.test(template)
     const system=inline?template.replace(/^(信件地址：|对方留言：)$/gm,label=>
       label+(label==='信件地址：'?`[${letter.from}的来信](${letter.link})`:letter.summary)):template
-    const options=receiveTools(),access=accessFor(letter.to)
-    for(const key of channels)if(options[key]==='off')access[key]='off'
+    const options=receiveTools(),access=mailAccess(letter.to,options)
     // Only publish the queue acknowledgement (行动.json) after the receiver is ready.
     if(existsSync(join(receiptDir(letter.id),'行动.json')))throw Error('这封信已有收信思维')
     const timed=space(letter.to,'启蒙').enrolled
@@ -374,7 +388,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function stamp(id:string,s:Spec,p:Pause){
     const dir=path(id),base=s.mode==='trial'?dir:spirit(s.name)
     const letter=s.mode==='letter'?mail.open(id):undefined
-    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.toolEdition?[s.toolEdition]:[]),...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[]),...(s.inbox?[s.inbox]:[])])
+    return checkpoint(dir,base,p,[s.model,s.effort,s.mode,s.name,s.people,s.toolAccess,s.confirmTools,letter,...(s.toolEdition?[s.toolEdition]:[]),...(s.project?[s.project]:[]),...(s.environment?[s.environment]:[]),...(s.inbox?[s.inbox]:[]),...(s.stage?.sandbox?[s.stage.sandbox,s.stage.scope]:[])])
   }
   function mindTool(command:PausedEdit){
     const dir=path(command.id),file=join(dir,'行动.json')
@@ -402,6 +416,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     if(manual().includes(s.name)||!rosterAvailable(s)||
        origin(s.name)!==read(join(dir,'原点.md'))||stamp(id,s,p)!==s.seal)throw Error('暂停现场、原点或名单已变动，未续发')
     const model=modelFor(s)
+    checkTarget(s)
     if(s.project)verifyProject(s.project)
     const next={...p,steps:budget(steps),text,started:Date.now()}
     put(file,JSON.stringify({...s,interactive:true,segments:[...s.segments??[],next],status:'running',error:undefined,ended:undefined}))
@@ -494,6 +509,8 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     const heart=history.find(h=>h.title===(requests.at(-1)?.thought??initial))?.heart
     const system=hasSystem?read(join(dir,'系统提示词.txt')):heart?.base
     const last=receipts.at(-1)
+    const counts=usage(requestFiles.length,receipts)
+    const calls=last?.items.filter(t=>t.type==='function_call').map(t=>[t.namespace,t.name].filter(Boolean).join('.')||'function_call')??[]
     const final=last?.items.filter(t=>t.type==='message').flatMap(t=>t.content?.map(c=>c.text)??[]).join('\n')??''
     const status:Status=spec?.status==='running'&&active!==id?'interrupted':spec?.status??(final?'done':'unknown')
     const missingResult=status!=='running'&&requestFiles.length>receipts.length&&resultPending(dir,requestFiles.length)
@@ -505,10 +522,10 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       resultPending:missingResult,error:missingResult?[spec?.error,'末轮已有模型完成或工具执行记录，但缺少回执。已保留现场并停止重试。'].filter(Boolean).join('\n'):spec?.error,
       started:spec?.started??parseInt(id.replaceAll('-','').slice(0,12),16),
       model:spec?.model??last?.model,effort:spec?.effort??last?.effort,system,elapsed:last?.elapsed_ms,
-      rounds:receipts.length,total:requestFiles.length<=receipts.length&&receipts.length&&receipts.every(r=>r.usage)?receipts.reduce((a,r)=>a+r.usage!.total_tokens,0):null,
-      final}
+      rounds:receipts.length,total:counts.received&&!counts.unknown?counts.total:null,
+      counts,calls,final}
     const events=includeEvents?requests.map((_,i)=>rows(dir,i+1)):[]
-    if(includeEvents)for(const file of ['授权.jsonl','交互.jsonl','补丁.jsonl','构思.jsonl']){
+    if(includeEvents)for(const file of actionLogs){
       if(!list.includes(file))continue
       for(const row of lines(join(dir,file)) as {round:number,event:unknown[]}[]){
         const group=events[row.round-1]
@@ -587,7 +604,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
         const s=detail(id,current?.id,false).summary
         if(!current&&s.status==='done')summaries.set(id,s)
         return s
-      }catch{return {id,unread:0,questions:0,messages:0,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
+      }catch{return {id,unread:0,questions:0,messages:0,status:'unknown' as const,name:'记录异常',bodyAt:0,model:'',effort:'',mode:'trial' as const,rounds:0,total:null,counts:undefined,calls:[],final:'',started:0,error:'记录读取失败',system:undefined,elapsed:undefined}}
     })
     records.sort((a,b)=>b.started-a.started)
     const people=names().map(name=>({name,domain:birth(origin(name)).domain}))
@@ -679,15 +696,23 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   }
   function authorize(live:Live,tool:keyof ToolAccess,to?:string){
     const dir=path(live.id),spec=json<Spec>(join(dir,'行动.json'))
+    checkTarget(spec)
     if(live.stopping||spec.status!=='running'||spec.name!==live.name||spec.toolAccess?.[tool]==='off'||
        ((tool==='terminal'||tool==='web_search'||tool==='http_request'||tool==='environment')&&!spec.toolAccess?.[tool])||
        ((tool==='request_input'||tool==='clock_wait'||tool==='notify')&&!spec.toolAccess?.[tool])||
-       ((permission(tool)==='files'||permission(tool)==='write_file')&&(!spec.project||!spec.toolAccess?.[tool]))||
+       ((permission(tool)==='files'||permission(tool)==='write_file')&&(!(target||spec.project)||!spec.toolAccess?.[tool]))||
        (tool==='send_letter'&&(!to||!spec.people.includes(to))))throw Error('本次行动无权使用该工具或收件人')
     const request=json<Request>(join(dir,'请求-'+String(live.round).padStart(2,'0')+'.json'))
     if(!request.tools?.visible.includes(tool))throw Error('本次请求没有声明该工具')
     const confirm=spec.confirmTools?.includes(permission(tool))
-    return {thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(request.at??spec.segments?.at(-1)?.started??spec.started)+90_000}
+    return {target,scope:spec.stage?.scope,thread:request.thread_id,model:spec.model,workspace:spec.project,variables:spec.environment?.overrides,confirm:!!confirm,expires:(request.at??spec.segments?.at(-1)?.started??spec.started)+90_000}
+  }
+  function saveBoxScope(live:Live,scope:BoxScope){
+    const file=join(path(live.id),'行动.json'),spec=json<Spec>(file)
+    checkTarget(spec)
+    if(!target||!spec.stage||spec.status!=='running'||live.stopping)throw Error('沙箱行动已失效')
+    spec.stage.scope=scope
+    put(file,JSON.stringify(spec))
   }
   function completed(name:string,id:string){
     const dir=path(id),s=json<Spec>(join(dir,'行动.json'))
@@ -762,7 +787,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
   function stageRun(name:string,thought:string,model:Model,system:string,people:string[],stage:SceneInput){
     if(!branch)throw Error('仅允许在场次内启动')
     initializeMind(spirit(name),thought)
-    const id=record(randomUUIDv7(),name,'wake',modelFor(model),origin(name),system,undefined,90,undefined,accessFor(name),[],10,undefined,[],undefined,{thought,stage,people})
+    const id=record(randomUUIDv7(),name,'wake',modelFor(model),origin(name),system,undefined,90,undefined,stageAccess(name,stage.dialogue,!!target),[],10,undefined,[],undefined,{thought,stage:{...stage,sandbox:target},people})
     return {id,name,thought,...model,mode:'wake' as const}
   }
   // Keep the failed action and its evidence intact. A retry starts with the exact
@@ -776,6 +801,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       d.origin==null||d.summary.system==null||d.images.length||
       !events.includes('failed'))
       throw Error('失败请求与当前思维或记录不符，未重发')
+    checkTarget(old)
     if(old.project)verifyProject(old.project)
     const model=modelFor(old),thought=req.thought
     const stage=old.stage
@@ -843,7 +869,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
       if(text===undefined)throw Error('未找到已投递给本灵的来信')
       return {text}
     }
-    return heart.apply(args,now,stage)
+    return heart.apply(args,now,live.mode==='trial'?'trial':stage)
   }
   function pausedThoughts(){
     const paused=new Set<string>()
@@ -868,7 +894,7 @@ export function storage(root:string,assets:string,searchTransport?:SearchTranspo
     }
     return paused
   }
-  return {root,assets,names,mindTool,stageRun,stageRetry,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
+  return {root,assets,boxes,saveBoxScope,names,receiveTools,receiveModel,manual,mindTool,stageRun,stageRetry,history,enforce,structure,part,impressions,trail,linkedFile,space,savedDeliveries,configureHeart,participants,wake,scope,compose,pausedThoughts,interact,takeInput,terminalScope,environmentFor,http,search,terminal,timer,resume,requestPause,patchEvent,toolEvent,authorize,state,profile,create,prepare,retry,variant,compare,requestStop,finish,detail,mail,receive,pending,configure,saveSystem,systemFor}
 }
 export type Store=ReturnType<typeof storage>
 export type State=ReturnType<Store['state']>

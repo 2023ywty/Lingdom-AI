@@ -115,7 +115,7 @@ impl Selector {
                 } else { line }
             }).collect::<Vec<_>>().join("\n");
             description.push_str("\n- `document` 的 path 也可填本场已交付给自己的信件地址原文，按需读取正文。信件只读。");
-        } else if self.available.parts.keys().any(|key| key.starts_with("../../往来/信件/")) {
+        } else if self.access["incoming"] == true || self.available.parts.keys().any(|key| key.starts_with("../../往来/信件/")) {
             description.push_str("\n- 来信链接的目标路径是正文的材料编号。");
         }
         DynamicToolFunctionSpec {

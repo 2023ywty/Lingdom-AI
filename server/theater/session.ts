@@ -1,21 +1,22 @@
-import {randomUUIDv7 as uuid} from 'node:crypto'
+import {expression} from './dialogue.ts'
+import {binding,opening,planAction} from './plan.ts'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {actions,type WorkerFactory} from '../actions.ts'
 import {storage,presets,type Store,type Model} from '../store.ts'
 import {period} from '../heart.ts'
-import {allowed,integer,select,settings} from './config.ts'
-import {actor,address,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice,type Post} from './ensemble.ts'
+import {allowed,integer,settings} from './config.ts'
+import {actor,branchRoot,letterBody,letterPath,minds,nextHeart,post,read,reconcileAppends,save,type State,type Job,type Run,type Notice,type Post} from './ensemble.ts'
 import {advance,define,guide,nextChange,nextWake} from './props.ts'
 import {officeView,officeAct,officeGuide,officeNext,officeTick} from './office.ts'
 import {readDesk} from './office-data.ts'
 import {blockedSource,counts,recovery} from './recovery.ts'
-import {usage} from './usage.ts'
+import {usage} from '../usage.ts'
 import type {Cast,Performance,TheaterCommand} from './contract.ts'
 
 const running=(s:State)=>s.phase==='opening'||s.phase==='running'
-export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'|'root'>){
+export function session(dir:string,s:State,assets:string,core:string,worker?:WorkerFactory,now=Date.now,services?:Pick<Store,'http'|'terminal'|'search'|'root'|'boxes'>){
   const stores=new Map<string,Store>(),controls=new Map<string,ReturnType<typeof actions>>()
   const tasks=new Map(Object.entries(s.jobs))
   const blocked=new Set(s.phase==='ended'?[]:s.blocked.map(j=>blockedSource(s,j)))
@@ -36,9 +37,15 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     }
   }
   const outbox=s.outbox??=[]
-  const office=s.office
+  const dialogue=s.script.dialogue
+  const starters=dialogue?s.cast.slice(0,1):s.cast
+  const spoke=()=>s.events.some(e=>e.kind==='dialogue'&&e.tick===s.tick)
+  const office=s.office,box=s.sandbox
+  if(box&&!services)throw Error('本场缺少沙箱服务')
+  const shared=box?{...services!,target:binding(s)}:services
+  let stopping:Promise<void>|undefined
   const sight=(c:Cast)=>officeView(office!,s.cast.indexOf(c),s.tick)
-  const linkFor=(id:string)=>office?'信件/'+id+'/正文.md':letterPath(dir,id)
+  const linkFor=(id:string)=>office||box?'信件/'+id+'/正文.md':letterPath(dir,id)
   const delivered=(l:Post,id:string)=>l.due<=s.tick&&l.recipients.some(r=>r.actor===id)
   const reference=(l:Post)=>({来自:l.from,留言:l.summary,地址:l.deliveryLink??l.link})
   // A judgment covers a batch. Its sources neither assert that each letter was read
@@ -70,6 +77,11 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     s.reason=reason
     event('pause',reason)
     flush()
+    if(box)pauseWorkers()
+  }
+  function pauseWorkers(){
+    for(const control of controls.values())for(const live of control.running())
+      if(!live.stopping&&!live.pausing)control.act({op:'pause',id:live.id})
   }
   function guard(run:()=>void){
     try{run()}catch(e){if(s.phase!=='ended')suspend(String(e));else console.error(e)}
@@ -77,7 +89,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   const active=()=>s.runs.filter(r=>r.status==='running')
   const targets=(c:Cast)=>minds(stores.get(c.id)!,c,s)
   function team(c:Cast){
-    const store=storage(branchRoot(dir,c.id),assets,undefined,true,services)
+    const store=storage(branchRoot(dir,c.id),assets,undefined,true,shared)
     stores.set(c.id,store)
     const control=actions(store,core,worker,now,{
       shared:!!services,
@@ -97,10 +109,11 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       },
       send(_,letter,source){
         if(s.phase==='ended'||closing)throw Error('本场已结束')
+        if(dialogue)throw Error(dialogue==='native'?'本场以最终回答交流':'轮流对话请使用 scene.speak')
         const item=post(dir,s,c,letter,source,now(),stores)
         event('sent',c.address+' → '+letter.to+' · '+letter.summary,false,c.id,'run' in source?source.run:undefined)
         flush()
-        return office?{...item,link:linkFor(item.id)}:item
+        return office||box?{...item,link:linkFor(item.id)}:item
       },
       tool(live,input){
         if(live.stopping)throw Error('行动已停止')
@@ -115,8 +128,26 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   function tool(c:Cast,title:string,spec:Model,run:string|undefined,raw:unknown){
     if(closing||s.phase==='ended')throw Error('行动已结束')
     const a=raw as Record<string,any>,p=s.prefs[c.id]
+    if(dialogue&&!['observe','settings',dialogue==='native'?'silence':'speak'].includes(a?.op))throw Error('轮流对话不安排其他唤醒')
     switch(a?.op){
-      case 'observe':return {tick:s.tick,scene:office?sight(c):s.script.scene,address:c.address,
+      case 'silence':{
+        if(dialogue!=='native'||!run||tasks.get(run)?.actor!==c.id)throw Error('仅当前原生对话行动可选择沉默')
+        event('silence',c.address+' 选择沉默',false,c.id,run)
+        flush()
+        return {silence:true}
+      }
+      case 'speak':{
+        if(!dialogue||s.phase==='ready'||c.id!==s.cast[s.tick%2].id||typeof a.text!=='string'||!a.text.trim())
+          throw Error('仅本次对话的发言者可以发送非空文字')
+        event('dialogue',a.text,true,c.id,run)
+        flush()
+        return {发言已记录:true,对方:s.cast[1-s.tick%2].address}
+      }
+      case 'observe':
+        if(dialogue==='native')return {tick:s.tick,address:c.address,settings:p,models:presets,
+          events:s.events.filter(e=>e.public&&e.kind==='dialogue')
+            .map(e=>({tick:e.tick,from:s.cast.find(a=>a.id===e.actor)?.address,text:e.text}))}
+        return {tick:s.tick,scene:office?sight(c):s.script.scene,address:c.address,
         events:s.events.filter(e=>e.public&&(!office||e.kind==='letter'||e.kind==='prop'))
           .map(e=>office?{tick:e.tick,kind:e.kind,from:s.cast.find(a=>a.id===e.actor)?.address,text:e.text}:e),
         props:s.props.map(p=>p.owner===c.address?p:{name:p.name,owner:p.owner,state:p.state}),format:guide,
@@ -165,7 +196,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     flush()
   }
   function dispatch(job:Job){
-    const c=actor(s,job.actor),store=stores.get(c.id)!,p=s.prefs[c.id]
+    const c=actor(s,job.actor),store=stores.get(c.id)!
     // launchBatch has persisted the wake. A restart before launch can safely
     // acknowledge it again by the original reminder ids and matter hashes.
     if(job.ack){
@@ -180,32 +211,13 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       const input=store.stageRetry(c.name,run,round).write()
       return launch(job,input,{retryOf:run,retryRound:round,branches:source.branches?.slice()},'重发第 '+round+' 次请求')
     }
-    const temporary=job.kind==='mail'
-    const mother=job.thought,thought=temporary?uuid():mother
-    const parent=s.runs.findLast(r=>r.actor===c.id&&r.kind!=='mail'&&r.status==='done'&&(r.thought===mother||r.branches?.includes(mother))&&r.round)??s.prior[c.id+'/'+mother]
-    if(temporary&&!parent){
-      forwardFailure(job,{错误:'目标缺少已完成的母行动',思维:mother})
-      event('failure','目标缺少已完成的母行动，交给持续性思维',false,c.id)
+    const plan=planAction(s,c,job,targets)
+    if(!plan.create){
+      forwardFailure(job,{错误:plan.reason,思维:job.thought})
+      event('failure',plan.failure+'，交给持续性思维',false,c.id)
       return
     }
-    let choice:Model
-    try{choice=job.choice??select(p,thought,s.script.model,temporary?parent:undefined)}
-    catch(e){
-      if(!temporary)throw e
-      forwardFailure(job,{错误:String(e),思维:mother})
-      event('failure','无法使用指定模型，交给持续性思维',false,c.id)
-      return
-    }
-    job.choice=choice
-    const people=['公开',...s.cast.flatMap(a=>targets(a).map(t=>address(a,t)))]
-    const context=JSON.stringify({场景:office?sight(c):s.script.scene,时点:s.tick,本灵:c.address,思维:thought,
-      操作:office?officeGuide(s.cast.indexOf(c))+' 每个时点为现场一分钟。send_letter 发往公开为公开发言，发往单个地址为私信，下一时点送达。':undefined,
-      入场:job.kind==='opening'?c.entry:undefined,事项:job.text,收件地址:people,
-      公开变化:s.events.filter(e=>e.public&&e.kind==='prop'&&(!parent||e.tick>=parent.tick)).map(e=>[e.tick,e.text])})
-    const input=store.stageRun(c.name,thought,choice,s.script.system,people,{
-      context,office:office?true:undefined,parent:parent?{id:parent.id,round:parent.round!,mode:'mode' in parent?parent.mode:undefined}:undefined,
-      judge:temporary?{targets:targets(c),retries:p.retries??s.script.retries}:undefined})
-    launch(job,input,{},({opening:'入场唤醒',mail:'临时判断',wake:'唤醒'})[job.kind])
+    launch(job,plan.create(store),{},plan.action)
   }
   function launch(job:Job,input:ReturnType<Store['stageRun']>,retry:Pick<Run,'retryOf'|'retryRound'|'branches'>,label:string){
     const c=actor(s,job.actor)
@@ -248,6 +260,11 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         event('judgment',c.address+' → '+result.target+' · '+result.judgment,false,c.id,id)
       }
     }
+    if(dialogue==='native'&&run.status==='done'){
+      const silent=s.events.some(e=>e.kind==='silence'&&e.run===id)
+      const text=silent?'':expression(d.receipts.at(-1))
+      if(text)event('dialogue',text,true,c.id,id)
+    }
     event('result',c.address+' · '+run.status+(run.error?' · '+run.error:''),false,c.id,id)
     if(run.status!=='done'&&!(run.status==='stopped'&&job.interrupt)){
       const retries=s.prefs[c.id].retries??s.script.retries
@@ -265,6 +282,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }
     }
     flush()
+    if(dialogue&&s.phase==='paused'&&run.status==='done'&&!spoke())return end('未发言，对话停止')
     if(running(s))settle()
   }
   function resumeRun(r:Run){
@@ -330,6 +348,21 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   }
   function step(){
     if(!s.opened)throw Error('开幕尚未完成')
+    if(dialogue){
+      if(!spoke())return end('未发言，对话停止')
+      if(s.script.endTick&&s.tick+1>=s.script.endTick)return end('到达指定落幕时点')
+      const c=s.cast[(s.tick+1)%2]
+      stores.get(c.id)!.enforce()
+      const job=opening(c)
+      s.tick++
+      if(s.tick>1)job.kind='wake'
+      outbox.push(job)
+      s.phase='running'
+      delete s.reason
+      event('tick','第 '+s.tick+' 时点')
+      launchBatch()
+      return
+    }
     const next=nextTick()
     const tick=s.skipIdle&&active().length===0&&Number.isFinite(next)?next:s.tick+1
     const {groups,events}=mail(tick)
@@ -373,14 +406,20 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     // A decorative change cannot keep a show alive. While it is alive, it must still be applied.
     return Number.isFinite(next)?Math.min(next,nextChange(s.props,s.tick,events)??Infinity,s.script.endTick??Infinity):Infinity
   }
-  const openedAll=()=>s.cast.every(c=>s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&r.status==='done'))
+  const openedAll=()=>starters.every(c=>s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&r.status==='done'))
   function settle(){
     if(!running(s)||outbox.length)return
     if(!s.opened){
       if(active().length||s.blocked.length)return
       if(!openedAll())return suspend('开幕仍有未完成的分支，请核对行动记录')
       s.opened=true;s.phase='running'
-      event('ready','全部入场行动已结束')
+      if(!dialogue)event('ready','全部入场行动已结束')
+    }
+    if(dialogue){
+      if(active().length)return
+      if(!spoke())return end('未发言，对话停止')
+      if(s.script.endTick&&s.tick+1>=s.script.endTick)return end('到达指定落幕时点')
+      return suspend('等待下一步 · '+s.cast[1-s.tick%2].address+' 接话')
     }
     if(!active().length&&!Number.isFinite(nextTick())){end('集体沉默，无后续唤醒');return}
     if(s.next!==undefined){flush();return}
@@ -393,10 +432,15 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   function end(reason:string){
     clearTimeout(timer)
     delete s.next
+    const started=s.phase!=='ready'
     s.phase='ended';s.reason=reason
     event('finish',reason,true)
     flush()
     for(const control of controls.values())for(const l of control.running())if(!l.stopping)control.act({op:'stop',id:l.id})
+    if(box&&started)stopping=services!.boxes.stopOnEnd(box.id,s.id).catch(e=>{
+      event('failure','沙箱停机未确认 · '+String(e))
+      flush()
+    }).finally(()=>{stopping=undefined})
   }
   function initialize(){for(const c of s.cast)if(!controls.has(c.id))team(c)}
   function recover(){
@@ -417,7 +461,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
       }
     }
     if(s.phase!=='ended'&&!s.opened){
-      for(const c of s.cast)if(!s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&(r.status==='done'||r.status==='paused'))
+      for(const c of starters)if(!s.runs.some(r=>r.actor===c.id&&r.kind==='opening'&&(r.status==='done'||r.status==='paused'))
           &&![...outbox,...s.blocked].some(j=>j.actor===c.id&&j.kind==='opening'))
         s.blocked.push({actor:c.id,thought:'启蒙',kind:'opening',attempt:0,text:''})
     }
@@ -425,6 +469,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
   }
   function command(input:TheaterCommand){
     if(s.phase==='ended')throw Error('本场已落幕')
+    if(box&&(input.do==='open'||input.do==='resume'||input.do==='step'))services!.boxes.requireRunning(box.id)
     initialize()
     switch(input.do){
       case 'tool':{
@@ -438,7 +483,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         s.phase='opening'
         event('open',s.script.scene||s.title,true)
         guard(()=>{
-          for(const c of s.cast)outbox.push({actor:c.id,thought:'启蒙',kind:'opening',text:'',attempt:0})
+          for(const c of starters)outbox.push(opening(c))
           launchBatch()
           settle()
         })
@@ -461,8 +506,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         if(!running(s))throw Error('当前未运行')
         suspend('手动暂停推进')
         // Pause Core at the next request boundary too. In-flight work can still settle.
-        if(office)for(const control of controls.values())for(const live of control.running())
-          if(!live.stopping&&!live.pausing)control.act({op:'pause',id:live.id})
+        if(office||dialogue)pauseWorkers()
         break
       case 'idle':
         if(typeof input.skip!=='boolean')throw Error('无效的空闲设置')
@@ -476,7 +520,7 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
         break
       case 'resume':{
         if(s.phase!=='paused'||s.runs.some(r=>r.pending))throw Error('请先处理待答复的问题或核对场次状态')
-        if(office&&active().length)throw Error('请等在途行动停稳')
+        if((office||box)&&active().length)throw Error('请等在途行动停稳')
         if(s.blocked.length&&input.retryInterrupted!==true)throw Error('请核对已发生的操作，再明确重试未完成行动')
         const {retryRequests,retryBlocked}=recovery(s)
         if(retryBlocked)throw Error(retryBlocked)
@@ -515,9 +559,12 @@ export function session(dir:string,s:State,assets:string,core:string,worker?:Wor
     initialize()
     return stores.get(r.actor)!.detail(id,controls.get(r.actor)!.active(id)?.id)
   }
-  return {recover,command,inspect,detail,busy:()=>active().length>0||running(s),async close(){
+  function disconnect(){
+    if(running(s))suspend('共享沙箱已断开，启动原沙箱后可继续')
+  }
+  return {recover,command,inspect,detail,disconnect,cleaning:()=>!!stopping,busy:()=>active().length>0||running(s),async close(){
     closing=true;clearTimeout(timer)
     if(running(s))suspend('服务关闭，等待手动继续')
-    await Promise.all([...controls.values()].map(control=>control.close()))
+    await Promise.all([stopping,...[...controls.values()].map(control=>control.close())])
   }}
 }

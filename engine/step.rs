@@ -13,6 +13,20 @@ use futures::StreamExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+// Preserve absent telemetry separately from a reported empty transformation list.
+pub fn removal_counts(counts: Option<&BTreeMap<ReasoningRemovalReason, i64>>) -> Option<BTreeMap<&'static str, i64>> {
+    counts.map(|values| values.iter().map(|(reason, n)| (reason.as_str(), *n)).collect())
+}
+
+#[test]
+fn removal_statistics_preserve_missing_empty_and_counts() {
+    use serde_json::json;
+    assert_eq!(json!(removal_counts(None)), json!(null));
+    assert_eq!(json!(removal_counts(Some(&BTreeMap::new()))), json!({}));
+    let counts = BTreeMap::from([(ReasoningRemovalReason::PrefixMismatch, 2), (ReasoningRemovalReason::Other, 1)]);
+    assert_eq!(json!(removal_counts(Some(&counts))), json!({"prefix_mismatch":2,"other":1}));
+}
+
 pub struct Step<'a> {
     pub model: &'a ModelInfo,
     pub effort: ReasoningEffort,

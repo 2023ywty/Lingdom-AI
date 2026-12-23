@@ -442,3 +442,60 @@ for(const delivery of ['append','interrupt'] as const)test('busy target wakes on
     assert.deepEqual(JSON.parse(JSON.parse(spec.stage.context).事项).消息,[judgment,judgment])
   }finally{await scene.close()}
 })
+test('双灵由发言交接，手动单步，正文不交接，沉默停止',async t=>{
+  const {dir,state,id}=fixture(t,['甲','乙'])
+  state.script.dialogue=true
+  const specs:any[]=[]
+  const scene=session(dir,state,root,'',(_,args,home)=>{
+    const folder=join(home!,'行动','唤醒-'+args[1])
+    specs.push(read<any>(join(folder,'行动.json')))
+    writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[]}))
+    writeFileSync(join(folder,'回执-01.json'),JSON.stringify({items:[{type:'message',content:[{text:'仅自己可见'}]}]}))
+    return spawn(process.execPath,['-e',specs.length===3?'':`
+      console.log('request=1')
+      console.log('tool='+JSON.stringify({call:'turn',tool:'speak',args:{text:'发言'+process.argv[1]}}))
+      process.stdin.once('data',()=>process.exit(0))
+    `,String(specs.length)],{windowsHide:true,timeout:3000})
+  })
+  try{
+    for(let i=0;i<3;i++){
+      scene.command({op:'theater',do:i?'step':'open',id})
+      assert.throws(()=>scene.command({op:'theater',do:'step',id}))
+      for(let j=0;j<200&&scene.busy();j++)await wait(20)
+      assert.equal(state.phase,i===2?'ended':'paused',JSON.stringify(state.events))
+      assert.equal(state.next,undefined)
+      assert.equal(specs.length,i+1)
+      assert.equal(specs[i].name,i===1?'乙':'甲')
+      const context=JSON.parse(specs[i].stage.context)
+      assert.deepEqual(context.对话.对方发言,i?['发言'+i]:[])
+      assert.equal(specs[i].stage.parent?.id,i===2?state.runs[0].id:undefined)
+    }
+    assert.deepEqual(state.events.filter(e=>e.kind==='dialogue'&&e.public).map(e=>e.text),['发言1','发言2'])
+  }finally{await scene.close()}
+})
+test('删除只移走待开幕和已落幕场次，重启后列表与回收站一致',async t=>{
+  const {base,id:original}=fixture(t)
+  const stage=theater(base,'',()=>assert.fail('不启动模型'))
+  const script=stage.act({op:'theater',do:'save',script:{title:'回收',scene:'',system:'',model:presets[0],seconds:1,retries:0,skipIdle:false}})
+  const prepare=()=>stage.act({op:'theater',do:'prepare',script,seats:[{name:'甲',fields:{}}]})
+  const a=prepare(),b=prepare(),c=prepare()
+  const remove=(id:string)=>stage.act({op:'theater',do:'delete',id})
+  assert.throws(()=>remove('../场次'))
+  stage.act({op:'theater',do:'end',id:b})
+  for(const id of [a,b]){
+    remove(id)
+    assert.throws(()=>remove(id))
+    assert.equal(read<State>(join(base.root,'小剧场','回收站',id,'场次.json')).id,id)
+  }
+  await stage.close()
+  const dir=join(base.root,'小剧场','场次',c)
+  const state=read<State>(join(dir,'场次.json'))
+  state.phase='paused'
+  save(dir,state)
+  const reload=theater(base,'')
+  try{
+    assert.throws(()=>reload.act({op:'theater',do:'delete',id:c}),/先落幕/)
+    assert.deepEqual(reload.view().shows.map(s=>s.id),[c,original])
+    assert.equal(reload.view().scripts[0].id,script)
+  }finally{await reload.close()}
+})

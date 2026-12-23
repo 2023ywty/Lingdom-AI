@@ -8,6 +8,7 @@ export function usage(round:number,receipts:readonly Receipt[]):Counts{
     const value=receipt.usage?.total_tokens
     if(value!=null&&Number.isSafeInteger(value)&&value>=0){total+=value;known++}
   }
+  round=Math.max(round,receipts.length)
   return {round,received:receipts.length,unknown:round-known,total}
 }
 

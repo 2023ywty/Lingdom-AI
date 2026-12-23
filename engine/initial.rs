@@ -22,8 +22,9 @@ fn event(e: &ResponseEvent) -> Value {
             response_id,
             token_usage,
             end_turn,
+            reasoning_removals,
             ..
-        } => json!(["completed", response_id, token_usage, end_turn]),
+        } => json!(["completed", response_id, token_usage, end_turn, lingyu_step::removal_counts(reasoning_removals.as_ref())]),
         ResponseEvent::ReasoningSummaryDone { text, .. } => json!(["summary", text]),
         _ => Value::Null,
     }
@@ -102,6 +103,11 @@ fn save(path: &Path, value: &Value) -> Result<()> {
 mod segment;
 use segment::Segment;
 
+enum Target<'a> {
+    Live(&'a ModelClient, &'a SessionTelemetry, &'a CodexResponsesMetadata),
+    Preview(Value),
+}
+
 impl Initial {
     pub fn open(args: &[String], id: ThreadId) -> Result<Self> {
         let stage_root = std::env::var_os("LINGYU_STAGE_ROOT").map(PathBuf::from);
@@ -139,19 +145,14 @@ impl Initial {
             )
             .map_err(|_| "invalid action")?;
             weave = spec["weave"] == true;
-            access = spec["toolAccess"].clone();
-            if spec["toolEdition"] == "lingyu" && access.is_object() {
-                access["lingyu"] = json!(true);
-            }
+            access = lingyu_step::tools::action_access(
+                spec["toolAccess"].clone(), spec["toolEdition"] == "lingyu", &spec["stage"],
+            );
             if stage_root.is_some() || spec.get("stage").is_some() {
                 if stage_root.is_none() || spec["mode"] != "wake" || !spec["stage"].is_object() || !access.is_object() {
                     return Err("wrong scene scope");
                 }
                 stage = Some(stage::Stage::open(&base, key, &spec)?);
-                access["stage_action"] = json!("initial");
-                if spec["stage"]["office"] == true { access["office"] = json!(true); }
-            } else if let Some(modes) = access.as_object_mut() {
-                modes.remove("stage_action");
             }
             if spec["pause"]["after"].is_number()
                 && spec["environment"]["attachedAfter"] == spec["pause"]["after"] {
@@ -287,11 +288,24 @@ impl Initial {
         telemetry: &SessionTelemetry,
         meta: &CodexResponsesMetadata,
     ) -> Result<()> {
-        let vision = info.input_modalities.contains(&codex_protocol::openai_models::InputModality::Image);
-        let mut access = self.access;
-        if !vision && access.is_object() {
-            access["view_image"] = json!("off");
+        self.execute(info, effort, Target::Live(client, telemetry, meta)).await
+    }
+
+    pub async fn preview_opening(self, info: &ModelInfo, effort: ReasoningEffort) -> Result<()> {
+        if !self.weave || self.segment.after != 0 || self.baseline.is_some()
+            || self.stage.as_ref().is_none_or(|s| s.schema.is_some()) {
+            return Err("expected a fresh scene opening");
         }
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|_| "missing preview frame")?;
+        let frame: Value = serde_json::from_str(&line).map_err(|_| "invalid preview frame")?;
+        if !frame["tick"].is_u64() { return Err("missing preview tick"); }
+        self.execute(info, effort, Target::Preview(frame)).await
+    }
+
+    async fn execute(self, info: &ModelInfo, effort: ReasoningEffort, target: Target<'_>) -> Result<()> {
+        let vision = info.input_modalities.contains(&codex_protocol::openai_models::InputModality::Image);
+        let access = lingyu_step::tools::model_access(self.access, vision);
         let mut mind = Thinking::open_with_access(&self.dir, self.people, self.letter, access)
             .map_err(|_| "open thought")?;
         if self.planned && self.segment.after == 0 && self.baseline.is_none() {
@@ -307,7 +321,7 @@ impl Initial {
             mind.attach_images(serde_json::from_slice(&data).map_err(|_| "invalid images")?)
                 .map_err(|_| "attach images")?;
         }
-        let mut session = client.new_session();
+        let mut session = None;
         let mut seen = std::collections::HashSet::new();
         let start = Instant::now();
         let stop = self.path.join("停止.json");
@@ -319,8 +333,11 @@ impl Initial {
             if stop.exists() { return Err("stopped before request"); }
             let mut tick = None;
             if self.weave && (self.baseline.is_none() || self.variant || n > 1) {
-                let frame = exchange("heart", json!({"round":n,"thought":mind.path().file_name().unwrap().to_string_lossy()}))
-                    .map_err(|_| "heart boundary failed")?;
+                let frame = match &target {
+                    Target::Preview(value) => value.clone(),
+                    Target::Live(..) => exchange("heart", json!({"round":n,"thought":mind.path().file_name().unwrap().to_string_lossy()}))
+                        .map_err(|_| "heart boundary failed")?,
+                };
                 if let Some(error) = frame["error"].as_str() {
                     eprintln!("{error}");
                     return Err("heart unavailable");
@@ -413,6 +430,10 @@ impl Initial {
                     }
                 }
             }
+            let Target::Live(client, telemetry, meta) = target else {
+                println!("{request}");
+                return Ok(());
+            };
             save(&self.path.join(format!("请求-{n:02}.json")), &request)?;
             let mut file = fs::File::create(self.path.join(format!("事件-{n:02}.jsonl")))
                 .map_err(|_| "event file")?;
@@ -444,7 +465,7 @@ impl Initial {
                 action.run(
                     info,
                     effort.clone(),
-                    &mut session,
+                    session.get_or_insert_with(|| client.new_session()),
                     telemetry,
                     meta,
                     &trace,
@@ -483,7 +504,8 @@ impl Initial {
             })?;
             let report = json!({"at":now(),"elapsed_ms":segment.elapsed + start.elapsed().as_millis(),"duration_ms":since.elapsed().as_millis(),
                 "model":info.slug,"server_model":reply.server_model,"effort":effort,"response_id":reply.response_id,
-                "end_turn":reply.end_turn,"usage":reply.usage,"items":reply.items});
+                "end_turn":reply.end_turn,"usage":reply.usage,"items":reply.items,
+                "reasoning_removals":lingyu_step::removal_counts(reply.reasoning_removals.as_ref())});
             save(&self.path.join(format!("回执-{n:02}.json")), &report)?;
             record(json!(["receipt_saved"]));
             if failed.get() {
@@ -500,7 +522,12 @@ impl Initial {
             }
             if stop.exists() { return Err("stopped before tools"); }
             let mut activation = None;
+            let mut silent = false;
             let result = mind.dispatch(&reply, Some(&mut host_tool), &mut |event| {
+                if event[0] == "tool_end" && event[2] == "stage_action" && event[3] == true
+                    && event[4]["silence"] == true {
+                    silent = true;
+                }
                 if event[0] == "tool_end" && event[2] == "environment" && event[3] == true
                     && event[4]["activated"].is_object() {
                     activation = Some(event[4]["activated"].clone());
@@ -521,6 +548,7 @@ impl Initial {
                 eprintln!("{e}");
                 "compose failed"
             })? {
+                Some(_) if silent => return Ok(()),
                 Some(next) => (next, segment.pause(&self.path, n)),
                 None if schema.is_some() => {
                     let Some(reason) = stage.as_mut().unwrap().verdict(&self.path, &reply.items)? else {

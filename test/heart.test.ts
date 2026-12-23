@@ -34,7 +34,7 @@ async function until(fn:()=>boolean){
   assert.ok(fn())
 }
 
-test('每刻校正初始意象，只补缺失的结构，保留个人内容与启蒙资格',t=>{
+test('每刻校正世界意象，只补缺失的结构，保留个人内容与启蒙资格',t=>{
   const {dir,store,name,write,schedule}=setup(t)
   store.create('另一位',{})
   const shared=store.profile('默认').images
@@ -45,23 +45,23 @@ test('每刻校正初始意象，只补缺失的结构，保留个人内容与�
   assert.deepEqual(JSON.parse(read('思维/启蒙/心中.json')),{pending:[]})
   assert.equal(read('思维/梳理印象/脑海.json').trim(),'null')
   assert.throws(()=>write('念头/一.md','不创建'))
-  write('意象/初始意象.md','临时改动')
+  write('意象/世界意象.md','临时改动')
   write('意象/意象.md','个人补充')
   write('自我.md','我的自我')
-  const other=join(dir,'灵','另一位','意象/初始意象.md')
+  const other=join(dir,'灵','另一位','意象/世界意象.md')
   rmSync(other)
   schedule(11)
-  assert.equal(read('意象/初始意象.md'),shared)
+  assert.equal(read('意象/世界意象.md'),shared)
   assert.equal(readFileSync(other,'utf8'),shared)
-  write('意象/初始意象.md','再次改动')
+  write('意象/世界意象.md','再次改动')
   schedule(12)
-  assert.equal(read('意象/初始意象.md'),shared)
+  assert.equal(read('意象/世界意象.md'),shared)
   const reopened=storage(dir,root)
   assert.equal(read('意象/意象.md'),'个人补充')
   assert.equal(read('自我.md'),'我的自我')
   const trial=reopened.prepare({name,origin:reopened.profile(name).origin,mode:'trial',model:'gpt-6-luna',effort:'low',system:''})
   const copy=join(dir,'行动','启蒙-'+trial)
-  assert.equal(readFileSync(join(copy,'意象/初始意象.md'),'utf8'),shared)
+  assert.equal(readFileSync(join(copy,'意象/世界意象.md'),'utf8'),shared)
   assert.equal(readFileSync(join(copy,'意象/意象.md'),'utf8'),'个人补充')
   assert.equal(readFileSync(join(copy,'自我.md'),'utf8'),'我的自我')
   writeFileSync(join(copy,'意象/意象.md'),'试跑')
@@ -104,6 +104,46 @@ test('经历按行动独立留存，只读且可选入心中，记忆没有文�
 })
 
 const review='梳理印象'
+test('提醒回执反映目标调度状态，独立试跑不承诺自动唤醒',t=>{
+  const {name,store,dir,run,enroll}=setup(t)
+  const remind={op:'remind',target:'启蒙',text:'检查测试结果'} as const
+  const waiting=run(remind)
+  assert.ok('queued' in waiting&&waiting.queued&&waiting.schedule==='未接入刻度')
+  enroll()
+  const queued=run(remind)
+  assert.ok('queued' in queued&&queued.schedule==='已接入刻度'&&queued.tick===11)
+  const id=store.prepare({name,origin:store.profile(name).origin,mode:'trial',model:'gpt-6-luna',effort:'low',system:''})
+  const req={thought:'启蒙',tools:{visible:['inspect_heart','remind']}}
+  writeFileSync(join(dir,'行动','启蒙-'+id,'请求-01.json'),JSON.stringify(req))
+  const live={id,name,mode:'trial',thought:'启蒙',round:1,text:'',stopping:false} as const
+  for(const input of [remind,{op:'heart'}] as const){
+    const result=store.compose(live,input,10*period)
+    assert.ok('schedule' in result&&result.schedule==='独立试跑，不自动唤醒')
+  }
+  assert.equal(store.space(name,'启蒙').view(10*period).pending.length,2)
+  store.finish(id,'stopped')
+})
+
+test('工具请求本身属于思考，暂停时的手动构思随经历和行动脉络保存',t=>{
+  const f=setup(t)
+  const {store,name,dir}=f
+  const {id}=store.wake(name,'启蒙',{tick:1,events:[],messages:[]})
+  const folder=join(dir,'行动','唤醒-'+id)
+  const log=JSON.stringify({round:1,at:1,event:['mind_tool','inspect_context','applied']})+'\n'
+  writeFileSync(join(folder,'构思.jsonl'),log)
+  writeFileSync(join(folder,'请求-01.json'),JSON.stringify({thought:'启蒙',input:[],keys:[]}))
+  writeFileSync(join(folder,'回执-01.json'),JSON.stringify({items:[{type:'function_call',namespace:'workspace',name:'terminal'}]}))
+  store.finish(id,'stopped')
+  const d=store.detail(id)
+  assert.equal(d.summary.rounds,1)
+  assert.equal(d.summary.final,'')
+  assert.deepEqual(d.summary.calls,['workspace.terminal'])
+  assert.ok(JSON.stringify(d.events).includes('mind_tool'))
+  assert.ok(store.impressions(name).rows.some(row=>row.text.includes('构思.jsonl')))
+  writeFileSync(join(folder,'构思.jsonl'),'')
+  assert.equal(store.part(name,'经历/'+id+'/构思.jsonl'),log)
+})
+
 function complete(f:ReturnType<typeof setup>,status:'failed'|'stopped'|'done'='done',title='启蒙'){
   const {name,store,dir,clock:{tick}}=f
   const {id}=store.wake(name,title,{tick,events:[],messages:[]})

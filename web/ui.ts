@@ -1,4 +1,5 @@
 import { icon, type Icon } from './marks'
+import {destinations} from './destinations'
 export const el=<T extends HTMLElement=HTMLElement>(s:string)=>document.getElementById(s) as T
 export const n=(x?:number)=>x==null?'—':x.toLocaleString('zh-CN',{maximumFractionDigits:2})
 export const time=(x:number)=>new Date(x).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
@@ -15,6 +16,41 @@ export const sep='<div class="sep"></div>'
 export const item=(op:string,glyph:Icon,title:string,meta:string,id='')=>'<button type="button" class="item" data-do="'+op+'" data-id="'+esc(id)+'">'+icon(glyph,19)+'<div><strong>'+esc(title)+'</strong><small>'+esc(meta)+'</small></div>'+icon('chevron',16)+'</button>'
 export const problem=(e:unknown)=>e instanceof Error?e.message:String(e)
 const popup=el<HTMLDialogElement>('popup')
+function jump(){
+  if(document.querySelector('dialog[open]'))return
+  modal('快速前往','<div id="jump"><input type="search" autocomplete="off" aria-label="查找页面" placeholder="查找页面或功能"><section></section><small>↑ ↓ 选择　　　 Enter 在新标签页打开　　　 Esc 关闭</small></div>')
+  const panel=el('jump'),box=panel.querySelector('input')!,list=panel.querySelector('section')!
+  let index=0
+  function point(i:number){
+    const items=list.querySelectorAll('a')
+    if(!items.length)return
+    items[index]?.removeAttribute('aria-current')
+    index=(i+items.length)%items.length
+    items[index].setAttribute('aria-current','true')
+    items[index].scrollIntoView({block:'nearest'})
+  }
+  function draw(){
+    const q=box.value.trim().toLowerCase()
+    list.innerHTML=destinations.filter(x=>(x.title+x.info+x.href).toLowerCase().includes(q)).map(({title,info,href})=>
+      '<a href="'+href+'" target="_blank" rel="noopener"><b>'+title+'</b><span>'+info+'</span>'+icon('open',16)+'</a>').join('')||'<p>没有匹配的入口</p>'
+    point(0)
+  }
+  box.oninput=draw
+  list.onclick=e=>{if((e.target as Element).closest('a'))popup.close()}
+  box.onkeydown=e=>{
+    if(e.isComposing||!['Enter','ArrowDown','ArrowUp'].includes(e.key))return
+    e.preventDefault()
+    if(e.key==='Enter')list.querySelector<HTMLAnchorElement>('[aria-current]')?.click()
+    else point(index+(e.key==='ArrowUp'?-1:1))
+  }
+  draw()
+}
+document.addEventListener('click',e=>{if((e.target as Element).closest('[data-jump]'))jump()})
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.altKey||e.isComposing||!document.querySelector('[data-jump]')||document.querySelector('dialog[open]'))return
+  if((e.ctrlKey||e.metaKey)?e.key.toLowerCase()!=='k'||el('atlas'):e.key!=='/'||(e.target as Element).closest('input,textarea,select,[contenteditable]'))return
+  e.preventDefault();jump()
+})
 popup.addEventListener('close',()=>{if(!popup.open)popup.replaceChildren()})
 let timer:number|undefined
 export function notify(text:string){

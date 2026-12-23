@@ -51,6 +51,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     crate::environment::TOOL,
     crate::notify::TOOL,
     crate::stage_action::TOOL,
+    crate::speak::TOOL,
 ];
 
 pub(crate) struct Call<'a, 'b> {
@@ -74,6 +75,18 @@ pub fn registered() -> Vec<&'static str> {
 }
 
 impl Tool {
+    pub(crate) fn description(&self, menu: &Selector) -> &'static str {
+        if menu.access["sandbox"] == true {
+            match self.name {
+                "terminal" => return "共享 Linux 沙箱，当前行动目录内运行一次 Bash 命令。op=start，command 为命令。返回标准输出、错误输出和退出码。最长 60 秒，输出各 256 KiB。没有交互输入或主机进程管理。",
+                "environment" => return "本场 Linux 沙箱。status 查工作目录，devices 查设备，variables 查变量（names 指定或 all=true），wait 等待目录。change 用 directory 切换 /workspace 内的目录，或用 variables 设置本行动后续命令的环境，省略 value 恢复继承。",
+                "http_request" => return "从沙箱请求其中的回环服务，如 http://127.0.0.1:8000/。url 必填，默认 GET，headers 为 name/value 数组，body 默认 UTF-8 或指定 bodyEncoding=base64。不跟随跳转。不能访问外网或 Windows 服务。",
+                _ => (),
+            }
+        }
+        self.label
+    }
+
     pub(crate) fn mode(&self, menu: &Selector) -> &'static str {
         if !(self.enabled)(menu) {
             return "off";
@@ -92,21 +105,101 @@ impl Tool {
     }
 }
 
-pub fn inventory(menu: &Selector, input: &Snapshot) -> Value {
-    let tools = TOOLS
-        .iter()
-        .filter(|t| t.name != crate::stage_action::NAME || (t.enabled)(menu));
-    let mut registered: Vec<_> = tools.clone().map(|t| t.name).collect();
+fn modes(menu: &Selector, tools: impl Iterator<Item = &'static Tool>) -> serde_json::Map<String, Value> {
     let mut modes: serde_json::Map<String, Value> = tools
         .map(|t| (t.name.into(), json!(t.mode(menu))))
         .collect();
-    if abilities::active(menu){
-        for name in abilities::operations(){
-            registered.push(name);
-            modes.insert(name.into(),json!("initial"));
+    if abilities::active(menu) {
+        for name in abilities::operations() {
+            modes.insert(name.into(), json!("initial"));
         }
     }
-    json!({"registered":registered,"visible":visible(input.context()),"access":modes})
+    modes
+}
+
+pub fn inventory(menu: &Selector, input: &Snapshot) -> Value {
+    let tools = TOOLS.iter().filter(|t| {
+        (t.name != crate::stage_action::NAME && t.name != crate::speak::NAME) || (t.enabled)(menu)
+    });
+    let mut registered: Vec<_> = tools.clone().map(|t| t.name).collect();
+    if abilities::active(menu) {
+        registered.extend(abilities::operations());
+    }
+    json!({"registered":registered,"visible":visible(input.context()),"access":modes(menu, tools)})
+}
+
+pub fn action_access(mut access: Value, lingyu: bool, stage: &Value) -> Value {
+    if let Some(modes) = access.as_object_mut() {
+        if lingyu {
+            modes.insert("lingyu".into(), json!(true));
+        }
+        modes.remove(crate::stage_action::NAME);
+        if stage.is_object() {
+            modes.insert(crate::stage_action::NAME.into(), json!("initial"));
+            if stage["sandbox"].is_object() { modes.insert("sandbox".into(), json!(true)); }
+            if stage["dialogue"] == "native" { modes.insert("native_dialogue".into(), json!(true)); }
+            if stage["dialogue"] == true { modes.insert("dialogue".into(), json!(true)); }
+            if stage["office"] == true { modes.insert("office".into(), json!(true)); }
+        }
+    }
+    access
+}
+
+pub fn model_access(mut access: Value, vision: bool) -> Value {
+    if !vision && access.is_object() {
+        access["view_image"] = json!("off");
+    }
+    access
+}
+
+// Same declarations as an initial request and individual ability.load results.
+// No spirit or thought directory is opened. Include unavailable tools for the editor.
+pub fn preview(mut req: Value) -> Result<Value, &'static str> {
+    if !req["access"].is_object() {
+        return Err("missing tool access");
+    }
+    let vision = req["vision"].as_bool().ok_or("missing vision setting")?;
+    let mut menu = Selector::default();
+    menu.people = serde_json::from_value(req["people"].take()).map_err(|_| "invalid recipients")?;
+    let modes_for_action = action_access(req["access"].take(), true, &req["stage"]);
+    menu.access = model_access(modes_for_action, vision);
+    menu.access["incoming"] = json!(req["incoming"] == true);
+    let access = modes(&menu, TOOLS.iter());
+    let initial = declaration(&menu).map_err(|_| "invalid initial declaration")?;
+    let mut members = serde_json::Map::new();
+    for t in TOOLS.iter().filter(|t| access[t.name] != "off") {
+        let item = member(&menu, t).map_err(|_| "invalid tool declaration")?;
+        members.insert(t.name.into(), json!(item));
+    }
+    Ok(json!({"initial":initial, "members":members, "access":access}))
+}
+
+#[cfg(test)]
+#[test]
+fn preview_matches_initial_and_loaded_tools() {
+    let access = json!({"view_image":"initial","terminal":"deferred","send_letter":"initial"});
+    let mut menu = Selector::default();
+    menu.access = access.clone();
+    menu.access["lingyu"] = json!(true);
+    let report = preview(json!({"access":access,"people":[],"vision":true})).unwrap();
+    assert_eq!(report["initial"], json!(menu.lite_declaration().unwrap()));
+    assert_eq!(report["access"]["send_letter"], "off");
+    assert_eq!(report["access"]["speak"], "off");
+    assert_eq!(report["access"]["view_image"], "initial");
+    let current = menu.initial().unwrap();
+    let Effect::Append(_, additions, _) =
+        discover(&menu, current.context(), Some(vec!["terminal"])).unwrap()
+    else { panic!("load did not append") };
+    assert_eq!(report["members"]["terminal"], json!(additions.parts["tool/terminal"].items[0]));
+    let other = preview(json!({"access":access,"people":["乙"],"vision":false})).unwrap();
+    assert_eq!(other["access"]["send_letter"], "initial");
+    assert_eq!(other["access"]["view_image"], "off");
+    assert!(other["members"].get("view_image").is_none());
+    assert_eq!(other["members"]["send_letter"]["tools"][0]["tools"][0]["parameters"]["properties"]["to"]["enum"], json!(["乙"]));
+    let stage = preview(json!({"access":access,"people":[],"vision":true,"stage":{"dialogue":true,"sandbox":{}}})).unwrap();
+    assert_eq!(stage["access"]["speak"], "initial");
+    assert_eq!(stage["access"]["stage_action"], "initial");
+    assert_ne!(stage["members"]["terminal"], report["members"]["terminal"]);
 }
 
 pub(crate) fn discover(
@@ -137,7 +230,7 @@ pub(crate) fn discover(
         let catalog: serde_json::Map<String, Value> = TOOLS
             .iter()
             .filter(|t| t.mode(menu) != "off")
-            .map(|t| (t.name.into(), json!(t.label)))
+            .map(|t| (t.name.into(), json!(t.description(menu))))
             .collect();
         json!({"available":catalog,"loaded":loaded})
     };

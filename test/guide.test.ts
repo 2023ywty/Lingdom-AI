@@ -8,7 +8,7 @@ const guide=read('server/README.md')
 const names=(text:string,pattern:RegExp)=>Array.from(text.matchAll(pattern),m=>m[1]).sort()
 
 test('使用说明中的请求路径与操作表覆盖本机服务',()=>{
-  const routes=names(read('server/host.ts'),/['"](\/(?:health|api\/[a-z_]+))['"]/g)
+  const routes=names(read('server/host.ts'),/['"](\/(?:health|api\/[a-z0-9_-]+))['"]/g)
   const doc=names(guide,/^\| (?:GET|POST) (\/[^? ]+)/gm)
   assert.ok(routes.length)
   assert.deepEqual(doc,[...new Set(routes)])

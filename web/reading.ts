@@ -30,3 +30,45 @@ export function reading(text:string){
   }
   return '<div class="reading">'+blocks.join('')+'</div>'
 }
+
+export function documentBody(text:string,heading:string,options:{
+  link?:(href:string,label:string)=>string|undefined,terms?:Record<string,string>,gaps?:boolean
+}={}){
+  // Process links only in escaped text nodes, never as HTML or external navigation.
+  const linked=(html:string)=>html.replace(/<pre>[\s\S]*?<\/pre>|<code>[\s\S]*?<\/code>|(?<!!)\[([^\]<>\n]+)\]\(([^)<>\n]+)\)/g,(full,label,href)=>{
+    if(!href)return full
+    return options.link?.(href,label)??full
+  })
+  const source=text.split(/\r?\n/)
+  if(source[0].trim()==='# '+heading)source.shift()
+  const rows:string[]=[],plain:string[]=[]
+  const flush=()=>{
+    const body=plain.splice(0).join('\n')
+    if(body.trim())rows.push(linked(reading(body)))
+  }
+  let fenced=false
+  for(let i=0;i<source.length;i++){
+    const line=source[i]
+    if(line.startsWith('```'))fenced=!fenced
+    if(fenced||!line.trim().startsWith('|')||!/^\s*\|\s*:?-+/.test(source[i+1]??'')){plain.push(line);continue}
+    flush()
+    const cells=(s:string,tag:string)=>s.trim().replace(/^\||\|$/g,'').split('|').map((v,n)=>{
+      const term=v.trim()
+      const link=options.terms&&!n&&tag==='td'&&Object.hasOwn(options.terms,term)
+      const cell=link?'<button class="term-link" title="查看技术说明" data-term="'+esc(term)+'">'+esc(term)+'</button>':linked(esc(term))
+      return '<'+tag+'>'+cell+'</'+tag+'>'
+    }).join('')
+    rows.push('<div class="table"><table><thead><tr>'+cells(line,'th')+'</tr></thead><tbody>')
+    i++
+    while(source[i+1]?.trim().startsWith('|')){
+      rows.push('<tr>'+cells(source[++i],'td')+'</tr>')
+      if(options.gaps&&source[i+1]===''&&source[i+2]?.startsWith('|')){
+        rows.push('<tr aria-hidden="true" class="term-gap"><td colspan="2">&nbsp;</td></tr>')
+        i++
+      }
+    }
+    rows.push('</tbody></table></div>')
+  }
+  flush()
+  return rows.join('')
+}

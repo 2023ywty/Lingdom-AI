@@ -1,6 +1,7 @@
 import {icon} from './marks'
 import type {Profile,State,ToolAccess} from '../server/store.ts'
 import {reading} from './reading'
+import {lastOutput} from './response'
 import {btn,el,esc,help,opt,sep,time} from './ui'
 import {fold,model,pre,isLaunch,runType} from './mind'
 import {bindPictures,pictureFields} from './pictures'
@@ -81,7 +82,7 @@ function references(a:Draft,state:State,name:string){
       '<div class="line"><span class="hint">'+r.rounds+' 次思考 · '+(r.total?.toLocaleString('zh-CN')??'—')+' Token</span>'+
       btn('detail','打开详情','under','open',r.id)+'</div><h3>当时的系统上下文</h3>'+
       (r.system==null?help('未记录'):pre(r.system||'（空）'))+'<h3>最后输出</h3>'+
-      (r.final?reading(r.final):help(r.error||'暂无输出'))
+      (r.final?reading(r.final):help(r.error||lastOutput(r)))
     panel.querySelector('select')!.onchange=e=>{a.reference=(e.target as HTMLSelectElement).value;draw()}
   }
   function show(ref:boolean){

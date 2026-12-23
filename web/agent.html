@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="./sigil.svg">
+<title>Agent 范式 · 灵域</title>
+</head>
+<body>
+<main id="agent">
+  <header>
+    <a href="/" class="brand"><img src="./sigil.svg" alt="">灵域</a><h1>Agent 范式</h1>
+    <select id="source" aria-label="实录来源"></select>
+    <select id="run" aria-label="选择行动"></select>
+    <span class="spacer"></span>
+    <a href="/agent?mode=design" class="navlink" style="color:var(--mint)">设计工作台</a>
+    <button data-jump aria-label="快速前往" title="快速前往 /">前往 /</button>
+    <a href="/structure" class="navlink">灵的结构</a>
+    <button id="reload" title="刷新记录" aria-label="刷新记录"></button>
+    <button id="full" title="全屏" aria-label="全屏"></button>
+  </header>
+  <div id="turns"></div>
+  <div id="summary"></div>
+  <div id="stage">
+    <section id="left">
+      <div class="section"><h2>行动路径</h2><small id="scope"></small><span class="spacer"></span><div id="controls"></div></div>
+      <div id="flow"></div>
+    </section>
+    <div class="divider" role="separator" aria-orientation="vertical" aria-label="调整路径与实录宽度" tabindex="0"></div>
+    <section id="right">
+      <div class="section"><h2 id="heading">上下文拼装</h2><span class="spacer"></span><nav id="tabs"></nav></div>
+      <div id="inspect"></div>
+    </section>
+  </div>
+  <footer><span id="foot"></span><span class="spacer"></span>← → 切换请求　 ·　只读查看</footer>
+</main>
+<dialog id="popup" aria-labelledby="popup-title"></dialog>
+<div id="notice" role="status"></div>
+<script type="module" src="./agent/entry.ts"></script>
+</body></html>

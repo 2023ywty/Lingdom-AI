@@ -2,6 +2,7 @@
   color-scheme:dark;--bg:#08141e;--pane:clamp(440px,45vw,52vw);--bar:clamp(54px,4vw,66px);--pad:clamp(24px,4.8vw,140px);--gold:#e6c494;--line:rgba(166,219,224,.16);--mint:#99ebd7;
   --muted:#9db5c0;--muter:#809ba9;--text:#e9f5f3;--warning:#ffd5a6;--bad:#ffaaa1;
   --serif:"Noto Serif SC","Songti SC","STSong","SimSun","Source Han Serif SC",serif;
+  --ink:#09151b;--surface:#0e1f27;--rule:#29404a;--type:clamp(14px,.84vw,20px);--fine:clamp(12px,.74vw,17px);
   --ui:Inter,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
   font:clamp(14px,1vw,21px)/1.6 var(--ui);color:var(--text);background:var(--bg);
   text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased
@@ -80,7 +81,19 @@ svg{flex-shrink:0;vertical-align:middle}
 .empty>svg{color:#8bcabb;margin-bottom:12px}
 .empty h3{font-size:15px!important;margin:0 0 7px!important}
 #sheet pre,#popup pre{white-space:pre-wrap;font:clamp(12px,.83vw,18px)/1.6 Consolas,"Microsoft YaHei UI",monospace;overflow-wrap:anywhere;padding:12px;margin:6px 0 8px;background:#06101791;border-radius:8px}
-#popup{padding:0;border-radius:22px;width:clamp(470px,34vw,860px);max-height:90vh;color:var(--text);background:linear-gradient(140deg,#122731,#0a1720);border:1px solid #c2edf138;box-shadow:0 22px 112px #0009;overflow:hidden}
+#popup{padding:0;border-radius:13px;width:clamp(470px,34vw,860px);max-height:90vh;color:var(--text);background:linear-gradient(140deg,#122731,#0a1720);border:1px solid #c2edf138;box-shadow:0 22px 112px #0009;overflow:hidden}
+#popup:has(#jump){width:clamp(540px,38vw,920px)}
+#jump section{max-height:55vh;overflow:auto;margin:12px 0}
+#jump a{display:flex;align-items:center;gap:1em;padding:.75em .9em;text-decoration:none;color:inherit;border-bottom:1px solid var(--line);font-size:var(--type)}
+#jump a b{font-weight:500}
+#jump a span,#jump small{color:var(--muted);font-size:var(--fine)}
+#jump a svg{margin-left:auto}
+#jump a:is([aria-current],:hover){color:var(--mint);background:#82ebd916}
+#notice:empty{display:none}
+:where(main) :is(code,kbd,pre){font-family:Consolas,var(--ui)}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
 #monitor .interaction{margin-top:10px;overflow-wrap:anywhere}
 .interaction .line{color:var(--mint);margin:0}
 .interaction .line small{color:var(--muted)}

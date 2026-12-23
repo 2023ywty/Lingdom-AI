@@ -2,6 +2,8 @@ import {createServer} from 'node:http'
 import {readFileSync,existsSync} from 'node:fs'
 import {join,extname} from 'node:path'
 import {theater} from './theater/index.ts'
+import {domainStructure} from './structure.ts'
+import {designTools} from './design-tools.ts'
 import {actions} from './actions.ts'
 import {storage,type Store,type Live} from './store.ts'
 import {core,data,root,host,port,url,sign,valid} from './entry.ts'
@@ -9,6 +11,7 @@ import {core,data,root,host,port,url,sign,valid} from './entry.ts'
 const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript'}
 export function query(store:Store,live:Live|undefined,path:string,id:string,against='',running?:Live[],part=''){
   switch(path){
+    case '/api/domain':return domainStructure(store.assets)
     case '/api/http':return id?store.http.read(id):store.http.recent()
     case '/api/search':return id?store.search.read(id):store.search.recent()
     case '/api/state':return store.state(live,running)
@@ -37,7 +40,7 @@ export async function serve(key:string){
       const {pathname,searchParams}=new URL(req.url!,url)
       const get=req.method==='GET'
       if(get&&pathname==='/health')return reply(200,{service:'lingyu-core'})
-      const page=pathname.match(/^\/(debug|structure|theater)\/?$/)?.[1]
+      const page=/^\/domain\/?$/.test(pathname)?'structure':pathname.match(/^\/(debug|structure|theater|agent)\/?$/)?.[1]
       if(get&&(page||/^\/(?:sigil\.svg|assets\/[\w.-]+\.(?:js|css|svg))?$/.test(pathname))){
         const file=join(root,'dist',page?page+'.html':pathname==='/'?'index.html':pathname.slice(1))
         if(!existsSync(file))return reply(404,{error:'文件不存在'})
@@ -49,8 +52,13 @@ export async function serve(key:string){
       if(!get&&pathname==='/api/pair'&&valid(key,req.headers.authorization?.slice(7)??''))return reply(200,{value:bearer.slice(7)})
       if(req.headers.authorization!==bearer)return reply(401,{error:'请双击新版灵域.cmd，在本机配对'})
       if(get){
+        if(pathname==='/api/design-tools')return reply(200,{value:searchParams.has('shows')
+          ?stage.branches().map(({id,title,created})=>({id,title,created}))
+          :await designTools(store,stage,JSON.parse(searchParams.get('setup')??'{}'))})
+        if(pathname==='/api/agent-example')return reply(200,{value:JSON.parse(readFileSync(join(root,'test/fixtures',searchParams.get('mode')==='native'?'dialogue.json':'clock.json'),'utf8'))})
         const id=searchParams.get('id')??'',part=searchParams.get('path')??''
         if(pathname==='/api/theater'){
+          if(searchParams.get('preview')==='opening')return reply(200,{value:await stage.preview(id)})
           const run=searchParams.get('run')
           return reply(200,{value:run?stage.detail(id,run):stage.view(id)})
         }

@@ -6,7 +6,7 @@ import type {BranchSummary,BranchAction} from '../server/theater/contract.ts'
 
 const storageKey='lingyu.core.access'
 const ticket=new URLSearchParams(location.hash.slice(1)).get('token')
-if(ticket)history.replaceState(null,'',location.pathname+location.search)
+if(ticket)history.replaceState(null,'',location.pathname+location.search+(new URLSearchParams(location.hash.slice(1)).has('sandbox')?'#sandbox':''))
 let access=localStorage.getItem(storageKey)??''
 
 export async function request<T>(path:string,input?:unknown,key=access,signal?:AbortSignal):Promise<T>{
@@ -38,7 +38,7 @@ export const impressions=(name:string)=>request<ReturnType<Store['impressions']>
 export const trail=(id:string)=>request<ReturnType<Store['trail']>>('trail?id='+encodeURIComponent(id))
 export const linkedFile=(link:string)=>request<string>('trail?id='+encodeURIComponent(link))
 export const detail=(key:string)=>request<Detail>('run?id='+encodeURIComponent(key))
-export const act=(action:Exclude<Command,HeartCommand|FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand|MindToolCommand>)=>request<string>('action',action)
+export const act=(action:Exclude<Command,HeartCommand|FileCommand|PatchCommand|ImageCommand|TerminalCommand|SearchCommand|HttpCommand|EnvironmentCommand|MindToolCommand|import('../server/actions.ts').SandboxCommand>)=>request<string>('action',action)
 export const mindTool=<T>(input:MindToolCommand)=>request<{version:string,result:T}>('action',input)
 export const heartAction=(input:HeartCommand)=>request<ReturnType<ReturnType<Store['space']>['apply']>>('action',input)
 export const inspectEnvironment=(input:EnvironmentCommand,signal:AbortSignal)=>request<Awaited<ReturnType<Store['environmentFor']>>>('action',input,access,signal)

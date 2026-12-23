@@ -1,0 +1,75 @@
+#sandbox{
+  border:0;margin:0;padding:0;min-width:0;min-height:0;width:100%;height:100%;
+  display:flex;flex-direction:column;--mono:Consolas,"Microsoft YaHei UI",monospace
+}
+#sandbox .head{flex-wrap:wrap;min-height:50px;height:auto;padding-block:8px}
+#sandbox #boxSelect{width:clamp(140px,30%,320px);min-width:0}
+#sandbox #boxStatus,#boxMeta,#boxNote,#sandbox small,.bx-hint,#boxRest span{font-size:13px;color:var(--muted)}
+#sandbox .error,#sandbox #boxNote.error{color:var(--bad)}
+#boxStatus i{margin-right:4px}
+#boxNote,#boxMeta{padding:6px 16px;border-block:1px solid var(--line);background:var(--panel);overflow-wrap:anywhere}
+#boxNote{max-height:90px;overflow:auto}
+#boxNote:empty,#boxMeta:empty{display:none}
+#boxEmpty,#boxRest{display:grid;align-content:center;justify-items:center;flex:1;text-align:center;min-height:160px}
+#boxEmpty h2,#boxRest h2{font:550 18px var(--ui);margin:10px auto}
+#boxEmpty svg,#boxRest svg,#boxConsole>.bx-toolbar svg{color:var(--mint)}
+#boxEmpty p{color:var(--muted)}
+#boxEmpty{overflow:auto;min-height:300px}
+.bx-roots{display:flex;justify-content:center;gap:22px;padding:15px 0 30px}
+.bx-roots svg{margin-right:7px}
+#boxWork{display:grid;grid-template-columns:clamp(234px,25%,390px) minmax(330px,1fr);flex:1;min-height:0;overflow:auto}
+#boxExplorer,#boxRight,#boxEdit,#boxConsole{display:flex;flex-direction:column;min-height:0;min-width:0}
+#boxExplorer{border-right:1px solid var(--line);background:var(--panel)}
+#boxRight{overflow:auto}
+.bx-toolbar{display:flex;align-items:center;gap:8px;padding:5px 12px;min-height:42px;font-size:13px;
+  border-bottom:1px solid var(--line);color:var(--muted);background:#111d27;flex-shrink:0}
+.bx-toolbar b{font-weight:550;color:var(--text)}
+#boxExplorer .bx-toolbar{gap:2px;padding-inline:6px}
+#boxExplorer .bx-toolbar:first-child button{flex:1;padding:5px;white-space:nowrap}
+#boxExplorer .bx-toolbar [aria-pressed=true],#boxExplorer .bx-line[aria-pressed=true]{color:var(--mint);background:var(--focus)}
+#boxExplorer .bx-toolbar [aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
+#boxCrumb{text-align:start;font:13px var(--mono)}
+#boxCrumb:hover{color:var(--mint)}
+#boxList,#boxOutput{flex:1;min-height:0;overflow:auto}
+#boxList{padding:5px 6px}
+.bx-line{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;text-align:left;border-radius:3px;overflow-wrap:anywhere}
+.bx-line:hover{background:var(--hover)}
+.bx-line svg{color:var(--muted)}
+.bx-line[data-box=dir]>svg{color:var(--gold)}
+.bx-truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bx-log{padding:9px 7px;overflow-wrap:anywhere;font-size:13px;border-bottom:1px solid var(--line)}
+.bx-log .bx-cmd{white-space:pre-wrap}
+.bx-log .row{margin-bottom:2px}
+.bx-log small{display:block}
+.bx-actor{display:flex;align-items:baseline;gap:8px;color:var(--gold);margin-bottom:2px}
+.bx-actor a{white-space:nowrap;color:var(--mint);text-decoration:none}
+.bx-actor a:hover{text-decoration:underline}
+.bx-hint{padding:16px 12px;line-height:1.9}
+#boxDirty{color:var(--gold)}
+#boxTitle{color:var(--text);font:14px var(--mono)}
+#boxEdit{min-height:180px;flex:3;border-bottom:1px solid var(--line)}
+#boxConsole{min-height:185px;flex:2}
+#boxOutput{padding:0 14px;background:#0a131b;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 var(--mono)}
+#boxOutput .bx-hint{font-family:var(--ui);padding-inline:0}
+#boxOutput>div{padding-block:10px;border-bottom:1px solid var(--line)}
+#boxOutput b{display:block;font-weight:500;color:var(--mint);margin-bottom:4px}
+#boxOutput small{display:block;margin-top:5px}
+#boxPrompt{display:flex;align-items:start;gap:10px;padding:10px 13px;background:var(--panel);border-top:1px solid var(--line)}
+#sandbox #boxText,#sandbox #boxCommand{resize:none;font:14px/1.55 var(--mono);tab-size:2}
+#sandbox #boxText{flex:1;background:#101921;border:0;padding:12px 16px;border-radius:0}
+#sandbox #boxText:focus{box-shadow:inset 2px 0 var(--accent)}
+#sandbox #boxCommand{flex:1}
+#sandbox [data-box=exec]{min-width:82px;height:100%}
+#sandbox:disabled{cursor:progress}
+#popup:has(#boxTools){width:clamp(560px,48vw,860px)}
+#popup #boxArgs,#boxScope{font:14px/1.55 Consolas,"Microsoft YaHei UI",monospace}
+#boxScope{color:var(--mint);margin-bottom:10px;overflow-wrap:anywhere}
+#boxRisk{font-size:13px;color:var(--gold);overflow-wrap:anywhere}
+#boxResult:not(:empty){margin-top:14px;max-height:30vh;overflow:auto}
+#boxResult img{max-width:100%;max-height:24vh}
+@container(max-width:745px){
+  #sandbox .head{gap:5px;padding-inline:8px}
+  #boxWork{grid-template-columns:211px minmax(298px,1fr)}
+  #boxExplorer .bx-toolbar:first-child svg{display:none}
+  #boxConsole .bx-toolbar .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}

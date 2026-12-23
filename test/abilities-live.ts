@@ -88,6 +88,13 @@ try{
     assert.deepEqual(wire.input.slice(1),request.input)
     assert.equal(wire.model,'gpt-6-luna')
     assert.equal(wire.reasoning.effort,'low')
+    const receipt=out.receipts[i]
+    const completed=out.events[i].map((e:any)=>e.event).find(e=>e[0]==='completed')
+    assert.ok(Object.hasOwn(receipt,'reasoning_removals'))
+    assert.deepEqual(completed[4],receipt.reasoning_removals)
+    assert.ok(!request.tools?.visible.includes('stage_action'))
+    console.log('request',i+1,'reasoning items in/out',request.input.filter(r=>r.type==='reasoning').length,
+      receipt.items.filter(r=>r.type==='reasoning').length,'removals',receipt.reasoning_removals,'tokens',receipt.usage?.total_tokens)
   }
   console.log(clock?'wire, deferred loading and live clock verified':'wire, pause, resume and both document references verified')
 }finally{await c.close()}

@@ -1,4 +1,5 @@
 import {reading} from './reading'
+import {lastOutput,reasoningReport} from './response'
 import {bindTrace,traceCount} from './trace'
 import type {State,Detail,Entry,Live,Usage,Request} from '../server/store.ts'
 import {btn,el,esc,help,json,n,time} from './ui'
@@ -14,10 +15,9 @@ import type {Preview} from '../server/patch.ts'
 import {messages,choices} from './interactions'
 import {waitView} from './clock'
 import {icon} from './marks'
-import {model,fold,pre,prose,entries,tool,toolTitle,meta,heart,runType} from './mind'
-export {model,fold,pre,prose,showMinds} from './mind'
+import {model,fold,pre,prose,entries,tool,toolTitle,meta,heart,runType,status} from './mind'
+export {model,fold,pre,prose,showMinds,status} from './mind'
 
-export const status={running:'运行中',paused:'已暂停 · 待续发',done:'已结束',stopped:'已停止',limited:'达到轮次上限',repeated:'输入重复，已停止',failed:'失败',interrupted:'已中断',unknown:'状态未知'}
 export const seconds=(ms?:number)=>ms==null?'—':n(ms/1000)+' 秒'
 const metrics=(values:Record<string,string>)=>`<div class="measure">${Object.entries(values).map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`
 type RecordRow=State['records'][number]
@@ -50,7 +50,7 @@ function list(rows:RecordRow[],ordinals:Map<string,number>){
     <span class="ordinal">${String(ordinals.get(r.id)).padStart(2,'0')}</span>
     <span class="grow"><span class="row"><strong>${esc(model(r.model))} · ${esc(r.effort)}</strong>
     <small>${r.started?time(r.started):''}</small></span>
-    <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||status[r.status])}</span>
+    <span class="excerpt">${esc(r.final?.replace(/\*\*/g,'')||r.error||lastOutput(r))}</span>
     <span class="hint">${runType(r)} · ${r.rounds} 次思考 · ${r.total==null?'用量未知':n(r.total)+' Token'}${r.status==='done'?' · 回执累计 '+seconds(r.elapsed):' · '+status[r.status]}</span></span>${icon('chevron',15)}</button>`).join('')
 }
 type Row={at:number,ms?:number,event:unknown[]}
@@ -299,7 +299,10 @@ export function bindReport(d:Detail,live?:Live){
     const lastHeart=!req&&i===d.receipts.length-1?d.history.find(m=>m.thoughts.at(-1)?.response_id===out?.response_id)?.heart:null
     const input=req?meta('Core 调用前 · '+req.thought+(req.tick!=null?' · 刻度 '+req.tick:''))+meta('系统上下文')+prose(req.base)+materials(req)+fold('请求 JSON',json(req)):
       lastHeart?help('来自这段思维最后保存的脑海。')+heart(lastHeart):help('当时未单独留存这一轮的请求。')
+    const wire=(d.events[i] as Row[]|undefined)?.findLast(row=>row.event[0]==='wire')?.event[3] as {input?:Entry[]}|undefined
+    const report=reasoningReport(wire?.input,out)
     return `<div class="hint">${timeLabel?timeLabel+' · ':''}${seconds(ms)}${out?.usage?' · '+n(out.usage.total_tokens)+' Token':''}</div>
+      ${report?meta(report):''}
       ${out?usage(out.usage):help(live?'等待回执':'未收到完整回执')}
       <div class="line focusTitle"><strong>${out?.items.some(x=>x.type==='function_call')?'模型请求':'模型输出'}</strong></div>
       ${out?entries(out.items.filter(x=>x.type!=='reasoning'),true):''}

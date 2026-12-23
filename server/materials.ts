@@ -1,7 +1,7 @@
 import type {Request,Entry} from './store.ts'
 
 // Offsets refer to the input before Core encoding. Invalid spans cannot prove a change.
-export function groupMaterials({parts,keys,input}:Request){
+export function groupMaterials({parts,keys,input}:Pick<Request,'parts'|'keys'|'input'>){
   if(!Array.isArray(parts)||!Array.isArray(keys)||!Array.isArray(input)||parts.length!==keys.length)return null
   const groups=new Map<string,{source:string,start:number,items:Entry[]}>()
   let start=0

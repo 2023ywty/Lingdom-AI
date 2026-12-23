@@ -4,7 +4,8 @@ import {join} from 'node:path'
 import type {Entry,Receipt,Request} from './store.ts'
 
 // Files are indexed by their real round numbers, including an incomplete final round.
-const document=/^(?:行动\.json|原点\.md|系统提示词\.txt|图像\.json|停止\.json|暂停-\d+\.json|(?:授权|交互|补丁)\.jsonl|(?:请求|回执)-\d+\.json|事件-\d+\.jsonl)$/
+export const actionLogs=['授权.jsonl','交互.jsonl','补丁.jsonl','构思.jsonl'] as const
+const document=(file:string)=>actionLogs.some(log=>log===file)||/^(?:行动\.json|原点\.md|系统提示词\.txt|图像\.json|停止\.json|暂停-\d+\.json|(?:请求|回执)-\d+\.json|事件-\d+\.jsonl)$/.test(file)
 const roundFile=/^(请求|回执|事件)-(\d+)\./
 export type Trail={id:string,files:string[],rounds:{round:number,request?:string,receipt?:string,events?:string}[]}
 export type FinishedAction={status:string,ended:number,trail:Trail,last:{round:number,thought:string,output:Entry[]}}
@@ -18,7 +19,7 @@ export function saveExperience(base:string,id:string,dir:string){
   const stage=mkdtempSync(join(root,'.new-'))
   try{
     for(const entry of readdirSync(dir,{withFileTypes:true})){
-      if(!entry.isFile()||!document.test(entry.name))continue
+      if(!entry.isFile()||!document(entry.name))continue
       const file=join(stage,entry.name)
       copyFileSync(join(dir,entry.name),file)
       chmodSync(file,0o444)
@@ -31,7 +32,7 @@ export function actionTrail(id:string,dir:string):Trail{
   const rounds=new Map<number,Trail['rounds'][number]>()
   const files:string[]=[]
   for(const item of readdirSync(dir,{withFileTypes:true})){
-    if(!item.isFile()||!document.test(item.name))continue
+    if(!item.isFile()||!document(item.name))continue
     const link='行动/'+id+'/'+item.name
     const match=roundFile.exec(item.name)
     if(!match){files.push(link);continue}
@@ -45,7 +46,7 @@ export function actionTrail(id:string,dir:string):Trail{
 }
 
 export function readActionFile(dir:string,file:string){
-  if(!document.test(file))throw Error('行动脉络中没有这份文件')
+  if(!document(file))throw Error('行动脉络中没有这份文件')
   const p=join(dir,file)
   if(!lstatSync(p).isFile())throw Error('行动记录不可用')
   return readFileSync(p,'utf8')

@@ -159,7 +159,7 @@ fn catalog(menu: &Selector, current: &Context) -> Value {
     let native = TOOLS
         .iter()
         .filter(|t| t.mode(menu) != "off")
-        .map(|t| row(t.name, t.label));
+        .map(|t| row(t.name, t.description(menu)));
     json!({"能力":ops.chain(native).collect::<Vec<_>>()})
 }
 fn host_args(name: &str, a: &Value) -> Result<Value, String> {
@@ -333,7 +333,7 @@ pub(crate) fn run(menu: &Selector, name: &str, call: Call<'_, '_>) -> Result<Eff
                 return Ok(Effect::Failed(r));
             }
             if name == "inspect_heart" {
-                json!({"思维":r["title"],"版本":r["revision"],"思绪":r["rows"],"固定":r["fixed"],"新事件位置":r["plan"]["events"],"时点":r["tick"],"文档":r["catalog"],"可提醒":r["thoughts"]})
+                json!({"思维":r["title"],"版本":r["revision"],"思绪":r["rows"],"固定":r["fixed"],"新事件位置":r["plan"]["events"],"时点":r["tick"],"调度":r["schedule"],"文档":r["catalog"],"可提醒":r["thoughts"]})
             } else {
                 r
             }
@@ -350,6 +350,23 @@ mod tests {
         let mut menu = Selector::default();
         menu.access = json!({"lingyu":true,"terminal":"off"});
         menu
+    }
+    #[test]
+    fn sandbox_discovery_matches_the_declared_guest_tools() {
+        let mut menu = modern();
+        menu.access = json!({"lingyu":true,"sandbox":true,"terminal":"initial","environment":"deferred","http_request":"deferred"});
+        let list = catalog(&menu, menu.initial().unwrap().context());
+        for t in TOOLS.iter().filter(|t| matches!(t.name, "terminal" | "environment" | "http_request")) {
+            let def = (t.declare)(&menu);
+            let row = list["能力"].as_array().unwrap().iter().find(|r| r["名称"] == t.name).unwrap();
+            assert_eq!(row["简介"], def.description);
+            assert!(def.description.contains("沙箱"));
+            if t.name == "terminal" {
+                assert_eq!(def.input_schema["properties"]["op"]["enum"], json!(["start"]));
+            } else if t.name == "http_request" {
+                assert!(def.input_schema["properties"].get("key").is_none());
+            }
+        }
     }
     #[test]
     fn letter_aliases_require_delivery_and_make_one_group() {
@@ -408,6 +425,7 @@ mod tests {
             assert!(actual.contains(&(group(name).unwrap(), name)))
         }
         assert!(!tools::visible(ctx.context()).contains(&"select_context"));
+        assert!(!actual.iter().any(|(group, name)| *group == "scene" || *name == "stage_action"));
     }
     #[test]
     fn load_is_not_a_grant_to_other_calls_in_the_same_response() {

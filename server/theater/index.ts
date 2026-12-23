@@ -1,5 +1,5 @@
 import {randomUUIDv7 as uuid} from 'node:crypto'
-import {existsSync,mkdirSync,readdirSync,mkdtempSync,rmSync,lstatSync} from 'node:fs'
+import {existsSync,mkdirSync,readdirSync,mkdtempSync,rmSync,lstatSync,renameSync} from 'node:fs'
 import {join} from 'node:path'
 import {presets,put,validName,type Store} from '../store.ts'
 import {excerpts,outline,readPart} from '../structure.ts'
@@ -7,8 +7,10 @@ import {publishDirectory} from '../publish.ts'
 import type {WorkerFactory} from '../actions.ts'
 import {script} from './config.ts'
 import type {BranchAction,BranchSummary,Production,TheaterCommand,TheaterView} from './contract.ts'
-import {branchRoot,createShow,read,save,summary,uuidPattern,type State} from './ensemble.ts'
+import {branchRoot,createShow,minds,officeSeats,read,save,summary,uuidPattern,type State} from './ensemble.ts'
+import {recipients} from './plan.ts'
 import {session} from './session.ts'
+import {previewOpening} from './preview.ts'
 import {office} from './office.ts'
 import {people} from './office-data.ts'
 
@@ -21,11 +23,15 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
   for(const dir of [root,scripts,shows])mkdirSync(dir,{recursive:true})
   const sessions=new Map<string,ReturnType<typeof session>>()
   const states=new Map<string,State>()
+  const unsubscribe=base.boxes.onStop(id=>{
+    for(const s of states.values())if(s.sandbox?.id===id)sessions.get(s.id)?.disconnect()
+  })
   function load(id:string){
     const dir=join(shows,check(id))
     if(!lstatSync(dir).isDirectory())throw Error('无效的场次目录')
     const s=read<State>(join(dir,'场次.json'))
-    if(s.id!==id||s.cast.some(c=>!uuidPattern.test(c.id)))throw Error('场次信息不一致')
+    if(s.id!==id||s.cast.some(c=>!uuidPattern.test(c.id))||
+       (s.sandbox!==undefined&&!uuidPattern.test(s.sandbox?.id)))throw Error('场次信息不一致')
     if(s.phase==='running'||s.phase==='opening'||s.runs.some(r=>r.status==='running')){
       const restored=session(dir,s,base.assets,core,worker,now,base)
       restored.recover()
@@ -53,6 +59,11 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
     return {...p,id}
   }
   const listed=()=>[...states.values()].sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id))
+  function toolScene(id:string){
+    const s=find(id),dir=join(shows,id)
+    return {dialogue:s.script.dialogue,office:!!s.office,sandbox:!!s.sandbox,
+      people:recipients(s,c=>minds({root:branchRoot(dir,c.id)},c,s))}
+  }
   const branches=():BranchSummary[]=>listed().map(s=>({...summary(s),office:!!s.office,cast:s.cast.map(({id,name,address})=>({id,name,address}))}))
   // A structural inspection must not initialize a store or resume the show.
   function structure(show:string,actor:string,name:string,path=''){
@@ -90,8 +101,21 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
       put(join(scripts,id+'.json'),JSON.stringify({...script(cmd.script),id}))
       return id
     }
+    if(cmd.do==='delete'){
+      const s=find(cmd.id),live=sessions.get(s.id)
+      if(!['ready','ended'].includes(s.phase)||s.runs.some(r=>r.status==='running')||live?.cleaning())
+        throw Error('请先落幕并等待行动与沙箱停稳')
+      const dir=join(shows,s.id),trash=join(root,'回收站')
+      mkdirSync(trash,{recursive:true})
+      if(![shows,dir,trash].every(p=>lstatSync(p).isDirectory()))throw Error('场次目录异常')
+      renameSync(dir,join(trash,s.id))
+      sessions.delete(s.id)
+      states.delete(s.id)
+      return s.id
+    }
     const first=cmd.do==='office'
     if(cmd.do==='prepare'||first){
+      const sandbox=!first&&cmd.sandbox!==undefined?base.boxes.binding(cmd.sandbox):undefined
       const id=uuid()
       const p:Production=first?{
         id:uuid(),title:'第一场 · 灵域科技',system:'',model:presets[0],retries:2,seconds:10,skipIdle:true,
@@ -101,10 +125,13 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
       const stage=mkdtempSync(join(shows,'.prepare-'))
       try{
         const state=createShow(stage,id,p,seats,base,now())
-        if(first){
+        if(sandbox){
+          state.sandbox=sandbox
+          save(stage,state)
+        }else if(first){
           state.office=office()
           state.cast.forEach((c,i)=>{
-            c.address='甲乙丙丁'[i]
+            c.address=officeSeats[i]
             put(join(branchRoot(stage,c.id),'灵',c.name,'自我.md'),people[i].self)
           })
           save(stage,state)
@@ -114,9 +141,15 @@ export function theater(base:Store,core:string,worker?:WorkerFactory,now=Date.no
       }finally{if(existsSync(stage))rmSync(stage,{force:true,recursive:true})}
       return id
     }
+    if(['open','resume','step'].includes(cmd.do)){
+      const id=find(cmd.id).sandbox?.id
+      if(id&&listed().some(other=>other.id!==cmd.id&&other.sandbox?.id===id&&other.phase!=='ready'&&other.phase!=='ended'))
+        throw Error('这个沙箱已有一场尚未结束，请先落幕')
+    }
     return open(cmd.id).command(cmd)
   }
-  return {view,act,branches,structure,detail:(id:string,run:string)=>open(id).detail(run),
+  const preview=(id:string)=>previewOpening(base,core,join(shows,check(id)),find(id))
+  return {view,act,preview,branches,toolScene,structure,detail:(id:string,run:string)=>open(id).detail(run),
     busy:()=>[...sessions.values()].some(x=>x.busy()),
-    close:()=>Promise.all([...sessions.values()].map(x=>x.close()))}
+    close:()=>{unsubscribe();return Promise.all([...sessions.values()].map(x=>x.close()))}}
 }

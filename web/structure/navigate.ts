@@ -42,7 +42,7 @@ export function finder(open:(path:string)=>void){
   box.onkeydown=e=>{
     if(e.isComposing)return
     if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();mark(current+(e.key==='ArrowUp'?-1:1))}
-    if(e.key==='Enter')list.querySelector<HTMLButtonElement>('.highlight')?.click()
+    if(e.key==='Enter'){e.preventDefault();list.querySelector<HTMLButtonElement>('.highlight')?.click()}
   }
   list.onclick=e=>{
     const path=(e.target as Element).closest('button')?.dataset.pick
@@ -50,8 +50,10 @@ export function finder(open:(path:string)=>void){
   }
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
   return (m:Model)=>{
-    items=[...Object.keys(m.terms).map(name=>({name,path:'@'+name,detail:m.terms[name]})),
-      ...Object.keys(steps).filter(n=>!m.terms[n]).map(name=>({name,path:'@'+name,detail:steps[name].slice(0,2).join(' · ')})),
+    items=m.notes?[...m.items.map(i=>({name:m.label(i.path),path:i.path,detail:i.path+' · '+m.meaning(i.path)})),
+      ...Object.keys(m.notes).map(name=>({name,path:'@'+name,detail:'域的结构 · 设计说明'}))]:
+      [...Object.keys(m.terms).map(name=>({name,path:'@'+name,detail:m.terms[name]})),
+      ...Object.keys(steps).filter(n=>!m.terms[n]&&n!==(m.stage?'收信':'临时收信')).map(name=>({name,path:'@'+name,detail:steps[name].slice(0,2).join(' · ')})),
       ...m.items.map(i=>({name:m.alias(i.path)||base(i.path),path:i.path,detail:i.path}))]
     dialog.showModal()
     box.value='';box.dispatchEvent(new Event('input'));box.focus()

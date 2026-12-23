@@ -229,6 +229,10 @@ impl Thinking {
         self.current = ctx.snapshot();
     }
 
+    pub fn dialogue_input(&mut self, id: &str, text: &str) {
+        self.append_material(format!("inbox/dialogue/{id}"), Part::text("对方发言", "user", text));
+    }
+
     pub fn stage_context(&mut self, id: &str, text: &str) {
         self.append_material(format!("stage/{id}"), Part::text("小剧场", "developer", text));
     }

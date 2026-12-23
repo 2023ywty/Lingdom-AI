@@ -5,6 +5,7 @@ use codex_protocol::models::ContentItem;
 pub(super) struct Stage {
     key: String,
     context: String,
+    peer: Option<String>,
     parent: Option<(String, Value, Value)>,
     pub schema: Option<Value>,
     remaining: u64,
@@ -65,7 +66,11 @@ impl Stage {
                 "delivery":{"type":"string","enum":["wait","append","interrupt"]}
             },"required":["target","judgment","delivery"],"additionalProperties":false}))
         } else { None };
-        Ok(Self { key:key.into(), parent, context, schema, remaining })
+        let peer = if stage["dialogue"] == "native" {
+            stage.get("peer").map(|v| v.as_str().filter(|s| !s.trim().is_empty())
+                .map(str::to_owned).ok_or("invalid peer message")).transpose()?
+        } else { None };
+        Ok(Self { key:key.into(), parent, context, peer, schema, remaining })
     }
 
     pub fn ancestry(&self) -> Result<Option<(ThreadId,ThreadId)>> {
@@ -84,6 +89,9 @@ impl Stage {
         }
         if !self.context.is_empty() {
             mind.stage_context(&self.key, &self.context);
+        }
+        if let Some(text) = &self.peer {
+            mind.dialogue_input(&self.key, text);
         }
         Ok(())
     }

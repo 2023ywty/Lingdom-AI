@@ -1,6 +1,6 @@
 import {icon,type Icon} from '../marks'
 import {esc,opt} from '../ui'
-import {base,images,origin,parent,type Model} from './model'
+import {base,origin,parent,type Model} from './model'
 import './overview.css'
 
 // Labels here describe the implementation. The original definitions always come from the observed spirit.
@@ -8,7 +8,7 @@ const groups:[string,string,[string,Icon,string,string?][]][]=[
   ['gold','诞生与自我',[
     ['原点','lotus','诞生时封存，启蒙首轮带入',origin],
     ['自我','person','每次请求都带入正文','自我.md'],
-    ['意象','stars','共用初始意象，各自补充','意象'],
+    ['意象','stars','共用世界意象，各自补充','意象'],
     ['脉络','nodes','由所有索引构成'],
     ['启蒙','play','诞生时的第一段思维','思维/启蒙']]],
   ['lilac','经历与认识',[
@@ -24,8 +24,8 @@ const groups:[string,string,[string,Icon,string,string?][]][]=[
     ['思绪','tree','从 a00 到 z99 排列'],
     ['构思','settings','自主取舍、组织上下文'],
     ['脑海','aperture','每段思维保留最新一份','/脑海.json'],
-    ['行动','play','一次调用，可含多轮请求'],
-    ['思考','pulse','每次模型返回，逐次留存','/思考']]],
+    ['行动','play','一次行动可包含多次思考'],
+    ['思考','pulse','按轮查看请求与回执','/思考']]],
   ['blue','联系与创造',[
     ['关系','link','与其他存在的关联','关系'],
     ['往来','mail','信件与消息历史','往来'],
@@ -61,10 +61,40 @@ function seal(){
   </svg>`
 }
 const emblem=seal()
+// Each mark is a shortcut to the same item on a wing. Keep the visible list
+// as the primary keyboard path, with a matching highlight in either direction.
+export function orbit(board:HTMLElement){
+  const hub=board.querySelector<HTMLElement>('.emblem')!
+  const ring=document.createElement('div')
+  ring.className='orbit-guide'
+  hub.replaceWith(ring)
+  ring.append(hub)
+  board.querySelectorAll<HTMLElement>('.wing section').forEach((section,i)=>{
+    const rows=section.querySelectorAll<HTMLButtonElement>('.idea button:first-child')
+    rows.forEach((row,j)=>{
+      const theta=(i<2?-1:1)*Math.PI/180*(10+(i%2)*84+76*(j+.5)/rows.length)
+      const dot=document.createElement('button')
+      dot.tabIndex=-1
+      dot.title=row.querySelector('b')!.textContent!
+      dot.setAttribute('aria-label',dot.title)
+      dot.dataset.dot=row.dataset.open
+      dot.dataset.color=section.dataset.color
+      dot.style.left=50+48*Math.sin(theta)+'%'
+      dot.style.top=50-48*Math.cos(theta)+'%'
+      const light=(active:boolean)=>{row.classList.toggle('pointed',active);dot.classList.toggle('pointed',active)}
+      for(const item of [row,dot]){
+        item.onpointerenter=item.onfocus=()=>light(true)
+        item.onpointerleave=item.onblur=()=>light(false)
+      }
+      ring.append(dot)
+    })
+  })
+}
 export function overview(m:Model,mind:string){
   const link=(path:string,label:string,mark:Icon)=>'<button data-open="'+esc(path)+'">'+icon(mark,16)+label+'</button>'
   const group=([tone,heading,rows]:typeof groups[number])=>'<section data-color="'+tone+'"><h2>'+heading+'</h2>'+
     rows.map(([word,mark,hint,ref])=>{
+      if(word==='思考'&&m.terms[word])hint=esc(m.terms[word])
       if(m.stage&&word==='原点')hint=m.office?'入场时不自动带入':'按启蒙状态决定是否带入'
       if(m.stage&&word==='往来')hint='本场来信另存于剧场信件库'
       if(m.stage&&word==='意象')hint='入场时保留的意象原件'
@@ -88,7 +118,7 @@ export function overview(m:Model,mind:string){
   const number=(n:number,text:string)=>'<button data-open="@'+text+'"><strong>'+n+'</strong>'+text+'</button>'
   const center='<div class="portrait"><button class="emblem" data-open="'+origin+'" title="打开原点">'+emblem+'</button>'+
     '<h2>'+esc(m.name==='默认'?'默认灵':m.name)+'</h2><div class="totals" title="按当前目录统计">'+number(thoughts.length,'思维')+number(outputs.length,'思考')+number(m.children('经历').filter(i=>i.dir).length,'经历')+'</div>'+
-    '<div class="originals">'+link(origin,'原点','lotus')+link(images,'初始意象','book')+'</div>'+
+    '<div class="originals">'+link(origin,'原点','lotus')+link(m.images,'世界意象','book')+'</div>'+
     '<div class="per-mind">'+choice+'<div>'+(['心中.json','脑海.json','思考'].map(f=>{
       const p=mind+'/'+f
       return m.byPath.has(p)?link(p,f.split('.')[0],f==='思考'?'folder':'paper'):''

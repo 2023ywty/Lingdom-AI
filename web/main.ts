@@ -8,9 +8,10 @@ import {traceRoute} from './trace'
 import './style.css'
 import {actions,pairing,people,selected,selection} from './session'
 import {header as renderHeader,keepView,workspace,inspector,setup,restoreTabs,rememberRound,collapseSide,getTab,closeTab,type Page} from './debug/workspace'
-import {overview,resources,bindResources} from './debug/overview'
+import {overview,bindOverview,resources,bindResources} from './debug/overview'
 import {experiment,bindExperiment,compareWithPrevious} from './debug/experiment'
 import {updateDock} from './debug/dock'
+import {openSandbox} from './debug/sandbox'
 import {inbox,interact} from './interactions'
 import {openHttp} from './http'
 import {openSearch} from './search'
@@ -24,6 +25,7 @@ import {area,blank,btn,el,esc,help,modal,notify,problem,round,sep} from './ui'
 import {act,detail,enter,spirit,sync} from './client'
 import {create,images,origin} from './spirit'
 import {launch,bindLaunch,stepBudget,type Draft} from './launch'
+import {launchAccess} from './access'
 import {mailbox,openLetter,refreshLetter,compose,configure} from './mail'
 import {model,filtersView,bindRecords,bindReport,pre,report,showMinds} from './records'
 import type {State,Profile,Detail} from '../server/store.ts'
@@ -61,7 +63,14 @@ function show(view:Page){
   page=view
   const restore=workspace(view,p.name,state,view==='detail'?d?.summary.id:'')
   header()
-  if(view==='overview')panel('总览','全部灵 · '+state.records.length+' 次行动',overview(state,p.name))
+  if(view==='overview'){
+    panel('总览','本体与试跑 · '+state.records.length+' 次行动',overview(state,p.name))
+    bindOverview(state,p.name)
+  }
+  if(view==='sandbox'){
+    document.querySelector<HTMLButtonElement>('#dock [data-tab=terminal][aria-expanded=true]')?.click()
+    openSandbox(sheet)
+  }
   if(view==='resources'){
     panel('资源用量','按灵、模型与思考强度筛选',resources(state,p.name))
     bindResources(state,p.name)
@@ -159,12 +168,7 @@ async function inspect(id:string){
   if(state.active)schedulePoll()
 }
 function launchScope(){
-  const a=draft(),toolAccess={...a.toolAccess}
-  delete toolAccess.apply_patch;delete toolAccess.view_image
-  if(!a.directory){
-    if(toolAccess.files==='initial')delete toolAccess.files
-    if(toolAccess.write_file==='initial')delete toolAccess.write_file
-  }
+  const a=draft(),toolAccess=launchAccess(a.toolAccess,!!a.directory)
   return {name:p.name,directory:a.directory,toolAccess,confirmTools:a.confirmTools}
 }
 async function run(){
@@ -185,7 +189,10 @@ async function doAction(op:string,id:string){
   if(state.manual.includes(p.name)&&['launch','records','experiment','filesHome'].includes(op))return show('mail')
   switch(op){
     case 'structure':window.open('/structure?spirit='+encodeURIComponent(p.name),'_blank','noopener');return
-    case 'overview':case 'origin':case 'launch':case 'experiment':case 'resources':case 'system':case 'mail':case 'records':
+    case 'domain':window.open('/domain','_blank','noopener');return
+    case 'agent':window.open('/agent'+(page==='detail'&&d?'?run='+encodeURIComponent(d.summary.id):''),'_blank','noopener');return
+    case 'design':window.open('/agent?mode=design','_blank','noopener');return
+    case 'sandbox':case 'overview':case 'origin':case 'launch':case 'experiment':case 'resources':case 'system':case 'mail':case 'records':
       ++revision;show(op);return
     case 'sidebar':collapseSide();return
     case 'panel':el('dock-toggle').click();return
@@ -379,6 +386,7 @@ async function doAction(op:string,id:string){
 }
 window.addEventListener('popstate',()=>{
   if(!state)return
+  if(location.hash==='#sandbox'){++revision;show('sandbox');return}
   const route=traceRoute()
   if(route&&(route.id!==d?.summary.id||page!=='detail')){
     if(state.records.some(r=>r.id===route.id))void inspect(route.id).catch(e=>notify(problem(e)))
@@ -469,6 +477,7 @@ async function init(){
     const waiting=state.running.find(l=>l.pending)
     const recordId=target??traceRoute()?.id??(requested?undefined:previous?.id??waiting?.id)
     if(target||requested)history.replaceState(null,'',location.pathname+location.hash)
+    if(location.hash==='#sandbox'&&!target&&!requested){show('sandbox');schedulePoll(750);return}
     if(recordId&&state.records.some(r=>r.id===recordId))await inspect(recordId)
     else if(!requested&&!previous&&state.active&&reload)await inspect(state.active.id)
     else show(!requested&&previous&&previous.page!=='detail'?previous.page:'overview')

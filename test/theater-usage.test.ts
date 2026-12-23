@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {sumUsage,usage} from '../server/theater/usage.ts'
+import {sumUsage,usage} from '../server/usage.ts'
 
 const receipt=(total_tokens:number)=>({usage:{total_tokens}})
 

@@ -1,4 +1,6 @@
 import {cadence} from './cadence.ts'
+import {stageFrame} from './theater/plan.ts'
+import type {BoxCommand} from './sandbox/contract.ts'
 import {period,type HeartInput,type StageHeart} from './heart.ts'
 import type {HttpArgs} from './http.ts'
 import type {SearchArgs} from './search.ts'
@@ -29,7 +31,8 @@ export type SearchCommand={op:'web_search',model?:string,session?:string,args:Se
 export type HttpCommand={op:'http_request',args:HttpArgs}
 export type EnvironmentCommand={op:'environment',args:Parameters<Store['environmentFor']>[0]}&Parameters<Store['environmentFor']>[2]
 export type HeartCommand={op:'select_context',name:string,thought:string,args:HeartInput}
-export type Command=MindToolCommand|HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
+export type SandboxCommand={op:'sandbox'}&BoxCommand
+export type Command=SandboxCommand|MindToolCommand|HeartCommand|EnvironmentCommand|HttpCommand|SearchCommand|TerminalCommand|ImageCommand|ImageRun|FileCommand|PatchCommand|NormalCommand
 type NormalCommand=
   | {op:'experiment',name:string,thought:string,on:boolean}
   | {op:'create',name:string,fields:Record<string,string>}
@@ -65,6 +68,7 @@ function launch(core:string,args:string[],stageRoot?:string){
 export function actions(store:Store,core:string,workerFactory=launch,now=Date.now,stage?:StageHooks){
   type Job={live:Live,tools:ReturnType<typeof execution>,stop:()=>void,done:Promise<void>}
   const jobs=new Map<string,Job>()
+  const boxes=stage?undefined:store.boxes
   const running=()=>Array.from(jobs.values(),j=>j.live)
   const {tick,occupied,gate,cancel,requested,branch}=cadence(store,now,running,start)
   let timer:NodeJS.Timeout|undefined,closing=false
@@ -118,11 +122,9 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         if(round!==(live.round||live.after||0)+1)throw Error('剧场请求次序不一致')
         follow(thought)
         live.thought=thought
-        const {heart}=store.scope(live),tick=stage.tick()
-        // The office opens mid-life. A fresh branch has no previous brain yet.
-        const frame=heart.frame(tick*period,undefined,undefined,round===1,!stage.perception&&round===1&&heart.needsOrigin())
+        const frame=stageFrame(store,live,stage.tick(),round)
         const scene=stage.perception&&JSON.stringify(stage.perception())
-        answer({...frame,tick,scene_update:round>1&&scene!==lastScene?scene:undefined})
+        answer({...frame,scene_update:round>1&&scene!==lastScene?scene:undefined})
         lastScene=scene
       }catch(e){answer({error:String(e)})}
     }:gate(live,answer)
@@ -150,9 +152,9 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
         const raw=line.slice(5)
         let req
         try{req=JSON.parse(raw)}catch{ /* execution reports malformed input */ }
-        if(stage&&req?.tool==='stage_action'){
+        if(stage&&(req?.tool==='stage_action'||req?.tool==='speak')){
           const {tool,call,args}=req
-          try{answer({tool,call,result:stage.tool(live,args)})}
+          try{answer({tool,call,result:stage.tool(live,tool==='speak'?{op:tool,text:args?.text}:args)})}
           catch(e){answer({tool,call,result:{error:String(e)}})}
         }else if(req?.tool==='select_context'){
           const {tool,call,args}=req
@@ -215,6 +217,7 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     try{log('applied')}catch{throw Error('补丁已落盘，完成记录写入失败，请核对文件')}
     return {...preview,applied:true}
   }
+  function act(input:SandboxCommand,signal?:AbortSignal):ReturnType<Store['boxes']['act']>
   function act(input:MindToolCommand):ReturnType<Store['mindTool']>
   function act(input:HeartCommand):ReturnType<ReturnType<Store['space']>['apply']>
   function act(input:EnvironmentCommand,signal?:AbortSignal):ReturnType<Store['environmentFor']>
@@ -232,6 +235,9 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     abort.throwIfAborted()
     const job='id' in input&&input.id?jobs.get(input.id):undefined
     switch(input.op){
+      case 'sandbox':
+        if(!boxes)throw Error('场次尚未接入沙箱')
+        return boxes.act(input,abort)
       case 'mind_tool':return store.mindTool(input)
       case 'select_context':return store.space(input.name,input.thought).apply(input.args,now())
       case 'experiment':
@@ -310,6 +316,6 @@ export function actions(store:Store,core:string,workerFactory=launch,now=Date.no
     clearTimeout(timer)
     for(const job of jobs.values())job.stop()
     const resources=stage?.shared?[]:[store.terminal.close(),store.search.drain(),store.http.drain()]
-    await Promise.all([...Array.from(jobs.values(),j=>j.done),...resources])
+    await Promise.all([...Array.from(jobs.values(),j=>j.done),...resources,boxes?.close().catch(e=>console.error('沙箱停机状态待核对',e))])
   }}
 }

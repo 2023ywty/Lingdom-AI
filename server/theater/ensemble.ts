@@ -25,8 +25,11 @@ export const actor=(s:State,id:string)=>{
   if(!person)throw Error('本场无此分支')
   return person
 }
+export const seatAddress=(name:string,i:number)=>name+'·'+(i+1)
+export const officeSeats=Array.from('甲乙丙丁')
 export function createShow(dir:string,id:string,script:Production,seats:Seat[],base:Store,created:number){
   if(!Array.isArray(seats)||!seats.length)throw Error('至少需要一位灵')
+  if(script.dialogue&&seats.length!==2)throw Error('轮流对话需要两位灵，第一位先开口')
   const s:State={id,title:script.title,script,cast:[],created,phase:'ready',tick:0,runs:[],events:[],prefs:{},notices:[],letters:[],props:[],queued:0,skipIdle:script.skipIdle,jobs:{},prior:{},blocked:[],opened:false,cursor:0}
   for(const [i,entry] of seats.entries()){
     const item=seat(entry),branch=uuid(),root=branchRoot(dir,branch)
@@ -49,7 +52,7 @@ export function createShow(dir:string,id:string,script:Production,seats:Seat[],b
         s.prior[key]={id:folder.slice(3),mode:spec.mode,round,tick:-1,ended:spec.ended,model:spec.model,effort:spec.effort}
       }
     }
-    const address=item.name+'·'+(i+1)
+    const address=seatAddress(item.name,i)
     s.cast.push({...item,id:branch,address})
     s.prefs[branch]={base:item.model,thoughts:{},disturb:{}}
     // Original-world reservations and deadlines do not own the new clock.
@@ -66,7 +69,7 @@ export function createShow(dir:string,id:string,script:Production,seats:Seat[],b
   save(dir,s)
   return s
 }
-export function minds(store:Store,c:Cast,s:State){
+export function minds(store:Pick<Store,'root'>,c:Cast,s:State){
   const temporary=new Set(s.runs.filter(r=>r.actor===c.id&&r.kind==='mail').flatMap(r=>[r.thought,...r.branches??[]]))
   return readdirSync(join(store.root,'灵',c.name,'思维')).filter(t=>!temporary.has(t)&&(t==='启蒙'||uuidPattern.test(t)))
 }

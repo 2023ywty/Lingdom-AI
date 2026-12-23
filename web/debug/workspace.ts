@@ -5,6 +5,7 @@ import {model} from '../records'
 import {traceRoute} from '../trace'
 
 const pages={
+  sandbox:['沙箱','box'],
   overview:['总览','aperture'],origin:['原点','lotus'],launch:['启蒙','stars'],records:['运行记录','clock'],
   detail:['行动','pulse'],experiment:['实验对比','cycle'],mail:['信件','mail'],resources:['资源用量','pulse'],system:['系统','settings']
 } as const
@@ -74,7 +75,7 @@ export function keepView(focus=true){
 }
 
 export function workspace(page:Page,name:string,state:State,id=''){
-  const next:Tab={page,name:['overview','system','resources'].includes(page)?'':name,id}
+  const next:Tab={page,name:['overview','system','resources','sandbox'].includes(page)?'':name,id}
   const key=keyOf(next),prev=tabs.get(active)
   if(prev&&active!==key)prev.restore=keepView(false)
   const t=tabs.get(key)??next
@@ -82,6 +83,8 @@ export function workspace(page:Page,name:string,state:State,id=''){
   t.restore=undefined
   active=key
   tabs.set(key,t)
+  if(page==='sandbox')history.replaceState(null,'',location.pathname+location.search+'#sandbox')
+  else if(location.hash==='#sandbox')history.replaceState(null,'',location.pathname)
   if(location.hash.startsWith('#trace/')&&traceRoute()?.id!==id)history.replaceState(null,'',location.pathname)
   if(id&&traceRoute()?.id!==id&&t.hash)history.replaceState(null,'',t.hash)
   desk.dataset.view=page
@@ -118,9 +121,9 @@ export function header(page:Page,name:string,state:State,online:boolean,d?:Detai
     last.set(id,html)
     el(id).innerHTML=html
   }
-  update('navigation',section('工作台')+link('overview')+link('resources')+nav('inbox','交互', 'chat',pending)+
+  update('navigation',section('工作台')+link('overview')+nav('design','设计工作台','nodes')+nav('agent','Agent 实录','pulse')+nav('domain','域的结构','aperture')+link('resources')+nav('inbox','交互', 'chat',pending)+
     section('当前灵')+link('origin')+nav('structure','灵的结构','network')+(manual?'':link('launch')+link('records',records.length)+link('experiment'))+link('mail')+
-    section('工具')+nav('terminal','终端','terminal',state.terminalCount)+nav('web_search','网络搜索','search',state.searchCount)+
+    section('工具')+link('sandbox')+nav('terminal','本机终端','terminal',state.terminalCount)+nav('web_search','网络搜索','search',state.searchCount)+
     nav('http_request','网络通信','network',state.httpCount)+nav('environment','执行环境','box')+
     (manual?'':nav('filesHome','项目文件','link'))+section('本机')+link('system'))
   update('account','<button class="status" data-do="'+(live?'live':'status')+'"><i class="dot '+(!online?'alert':live?'busy':'live')+'"></i>'+text+'</button>'+
@@ -139,7 +142,7 @@ export function collapseSide(){
 }
 export function setup(){
   desk.classList.toggle('compact',localStorage.getItem('lingyu.debug.compact')==='true')
-  el('omnibox').innerHTML=icon('search',15)+'<span>查找页面、灵和记录</span><kbd>Ctrl K</kbd>'
+  el('omnibox').innerHTML=icon('search',15)+'<span>查找页面、灵和记录</span><kbd>/　Ctrl K</kbd>'
   el('corner').innerHTML=btn('people','切换灵','', 'person')+round('create','新建灵','add')
   const strip=el('tabs')
   strip.onwheel=e=>{if(!e.deltaX)strip.scrollLeft+=e.deltaY}

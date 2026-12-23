@@ -105,6 +105,8 @@ test('场内构思只读已交付给本分支的信、只提醒常规思维，�
     assert.equal(readFileSync(join(moved,'往来','信件',real.id,'正文.md'),'utf8'),'已交付')
     const restored=storage(branchRoot(moved,b.id),root,undefined,true,base)
     assert.equal(accepted.tick,3)
+    assert.equal(accepted.schedule,'场内时点')
+    assert.equal(accepted.queued,true)
     assert.deepEqual(restored.space(b.name,temporary).inspect(2*period).pending,[])
     const original=restored.space(b.name,'启蒙').view(2*period)
     assert.equal(original.next,3*period)
@@ -231,17 +233,17 @@ test('临时思维在续发和暂停点产生的分支仍然不接受寄信或�
   }finally{await scene.close()}
 })
 
-test('重新打开落幕场次的行动详情时不覆盖历史分支的初始意象',async t=>{
+test('重新打开落幕场次的行动详情时不覆盖历史分支的世界意象',async t=>{
   const {dir,model,base,s,c,home,store}=fixture(t)
   const job=store.stageRun(c.name,'启蒙',model,'',[c.address],{context:'测试'})
   store.finish(job.id,'done')
   s.runs.push({...model,actor:c.id,id:job.id,thought:'启蒙',kind:'opening',tick:0,status:'done',attempt:0})
   s.phase='ended'
-  const file=join(home,'灵',c.name,'意象','初始意象.md')
-  writeFileSync(file,'旧版初始意象')
+  const file=join(home,'灵',c.name,'意象','世界意象.md')
+  writeFileSync(file,'旧版世界意象')
   const replay=session(dir,s,root,'',undefined,Date.now,base)
   try{
     assert.equal(replay.detail(job.id).summary.status,'done')
-    assert.equal(readFileSync(file,'utf8'),'旧版初始意象')
+    assert.equal(readFileSync(file,'utf8'),'旧版世界意象')
   }finally{await replay.close()}
 })

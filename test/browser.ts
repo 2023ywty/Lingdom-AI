@@ -8,25 +8,47 @@ import {storage,presets} from '../server/store.ts'
 import {actions} from '../server/actions.ts'
 import {query} from '../server/host.ts'
 import {theater as theaterService} from '../server/theater/index.ts'
-import {runtime,secret,ticket,url,root} from '../server/entry.ts'
+import {runtime,secret,ticket,url,root,core} from '../server/entry.ts'
+import type {OpeningPreview} from '../server/theater/contract.ts'
 
 async function probeTheater(theater:Page,dir:string,errors:string[]){
-  // All changes below use the real theater handlers on disposable files. No worker can start.
-  const stage=theaterService(storage(join(dir,'剧场测试'),root),dir,()=>{throw Error('unexpected worker')})
+  // Use disposable shows. Simulate the sandbox binding at the API boundary without contacting Docker.
+  const base=storage(join(dir,'剧场测试'),root)
+  const stage=theaterService(base,core,()=>{throw Error('unexpected worker')})
   theater.on('pageerror',err=>errors.push(err.message))
   theater.setDefaultTimeout(9000)
   let offline=false,screen:'ready'|'paused'|'ended'='ready'
+  const box={id:'aabbccdd-0000-4000-8000-000000000000',name:'双灵验证'}
+  base.boxes.binding=id=>{assert.equal(id,box.id);return box}
+  const previews:OpeningPreview[]=[]
+  let bound='',missing=false
   await theater.route(url+'api/**',async route=>{
     const req=route.request(),u=new URL(req.url())
     if(u.pathname==='/api/action'){
-      const cmd=req.postDataJSON()
-      assert.ok(['save','prepare','tool'].includes(cmd.do))
-      const value=stage.act(cmd)
+      const {sandbox,...cmd}=req.postDataJSON()
+      if(cmd.op==='sandbox'){
+        assert.equal(cmd.do,'list')
+        const boxes=[{id:'other',name:'其他环境',status:'running'}]
+        if(!missing)boxes.push({...box,status:'stopped'})
+        return route.fulfill({json:{value:{boxes}}})
+      }
+      assert.ok(['save','prepare','tool','delete'].includes(cmd.do))
+      const value=await stage.act({...cmd,sandbox})
+      if(sandbox!==undefined){
+        assert.equal(cmd.do,'prepare')
+        assert.equal(sandbox,box.id)
+        bound=value
+      }
       if(cmd.do==='save')offline=true
       return route.fulfill({json:{value}})
     }
     assert.equal(u.pathname,'/api/theater')
     if(offline){offline=false;return route.abort()}
+    if(u.searchParams.get('preview')==='opening'){
+      const value=await stage.preview(u.searchParams.get('id')!)
+      previews.push(value)
+      return route.fulfill({json:{value}})
+    }
     const value=stage.view(u.searchParams.get('id')??undefined),s=value.show
     if(s&&screen!=='ready'){
       s.phase=screen
@@ -53,6 +75,8 @@ async function probeTheater(theater:Page,dir:string,errors:string[]){
   }
   await t('[data-do=prepare]').click()
   await t('#tabs [data-id=logs]').click()
+  assert.equal(bound,'')
+  assert.match(await t('#title').innerText(),/本机/)
   await t('[data-do=tools]').click()
   const operation=t('#toolbox [name=op]'),actor=t('#toolbox [name=actor]'),body=t('#tool-form [name=text]')
   await operation.selectOption('prop')
@@ -92,6 +116,101 @@ async function probeTheater(theater:Page,dir:string,errors:string[]){
   await t('#title').getByText(/已落幕/).waitFor()
   await t('#tabs [data-id=logs]').click()
   assert.equal(await t('[data-do=answer],[data-do=tools],[data-do=resume]').count(),0)
+  screen='ready'
+  await t('[data-do=reuse]').click()
+  assert.equal(await t('#stageMode').inputValue(),'host')
+  await t('#stageMode').selectOption('sandbox')
+  await t('#stageBox:enabled').waitFor()
+  assert.ok(await t('[data-do=prepare]').isDisabled())
+  await t('#stageBox').selectOption(box.id)
+  await t('.seat [data-do=seat]').first().click()
+  await t('#seat-editor [name=entry]').fill('入场补充')
+  await submit()
+  assert.equal(await t('#stageBox').inputValue(),box.id)
+  await t('[data-do=prepare]').click()
+  await t('#title .stage-box-link').waitFor()
+  assert.equal(new URL(theater.url()).searchParams.get('id'),bound)
+  assert.equal(await t('#title .stage-box-link').getAttribute('href'),'/debug?box='+box.id+'#sandbox')
+  await t('#tabs [data-id=preview]').click()
+  const panes=t('#opening .op-pane')
+  await panes.nth(1).locator('.op-part.system').waitFor()
+  assert.equal(await panes.first().locator('.op-part.system pre').textContent(),'\n首行留空')
+  assert.match(await panes.first().innerText(),/入场补充/)
+  assert.doesNotMatch(await panes.nth(1).innerText(),/入场补充/)
+  await theater.screenshot({path:join(runtime,'opening-compare.png')})
+  const jump=panes.first().locator('.op-stats select')
+  await jump.selectOption({index:await jump.locator('option').count()-1})
+  assert.ok(await panes.first().locator('[data-page=parts]').evaluate(e=>e.scrollTop>0))
+  assert.equal(await panes.nth(1).locator('[data-page=parts]').evaluate(e=>e.scrollTop),0)
+  await t('[data-op=tools]').click()
+  assert.match(await panes.first().innerText(),/按需加载/)
+  assert.match(await panes.first().textContent()??'',/Bash/)
+  await t('[data-op=json]').click()
+  for(const [i,seat] of previews[0].seats.entries()){
+    const shown=await panes.nth(i).locator('[data-page=json] pre').textContent()
+    assert.deepEqual(JSON.parse(shown!),seat.request)
+  }
+  await t('[data-op=pair]').click()
+  assert.equal(await panes.count(),1)
+  await panes.first().locator('header select').selectOption('1')
+  assert.equal(await panes.first().getAttribute('data-seat'),previews[0].seats[1].actor)
+  await t('[data-op=pair]').click()
+  await t('[data-op=parts]').click()
+  await t('[data-op=focus]').click()
+  await t('#opening:fullscreen').waitFor()
+  await t('[data-op=focus]').click()
+  await t('#opening:not(:fullscreen)').waitFor()
+  assert.equal(previews.length,1)
+  await t('[data-op=refresh]').click()
+  await panes.nth(1).locator('.op-part.system').waitFor()
+  assert.equal(previews.length,2)
+  assert.equal(stage.view(bound).show!.runs.length,0)
+  await t('[data-do=open]').click()
+  assert.match(await t('#popup').innerText(),/共享 \/workspace/)
+  assert.doesNotMatch(await t('#popup').innerText(),/本机终端/)
+  await t('#popup [data-do=close]').first().click()
+  await t('[data-do=reuse]').click()
+  await t('#stageBox:enabled').waitFor()
+  assert.equal(await t('#stageBox').inputValue(),box.id)
+  missing=true
+  await t('#stageBinding button').click()
+  await t('#stageBinding').getByText(/原沙箱不可用/).waitFor()
+  assert.equal(await t('#stageMode').inputValue(),'sandbox')
+  assert.ok(await t('[data-do=prepare]').isDisabled())
+  await theater.goto(url+'theater')
+  await t('#library [data-do=dialogue]').click()
+  assert.equal(await t('#script [name=mode]').inputValue(),'native')
+  assert.ok(await t('#script [name=seconds]').isHidden())
+  assert.match(await t('#background-label').innerText(),/共同背景/)
+  await t('#script [name=mode]').selectOption('dialogue')
+  assert.match(await t('#mode-hint').innerText(),/发言工具/)
+  await t('#script [name=mode]').selectOption('native')
+  await t('#script [name=title]').fill('双灵离线')
+  await t('#script button[type=submit]').click()
+  await t('#desk [data-do=refresh]').click()
+  for(const name of ['甲','乙']){
+    assert.ok(await t('[data-do=prepare]').isDisabled())
+    await t('[data-do=seat]').first().click()
+    await t('#fields [name=name]').fill(name)
+    await submit()
+  }
+  await t('[data-do=prepare]').click()
+  await t('#title').getByText('开始对话').waitFor()
+  await t('#tabs [data-id=preview]').click()
+  await t('.op-grid').waitFor()
+  assert.match(await t('#content').innerText(),/尚不含第一位/)
+  assert.equal(previews.at(-1)?.seats.length,2)
+  for(const seat of previews.at(-1)!.seats){
+    assert.ok(seat.request?.tools?.visible.includes('stage_action'))
+    assert.ok(!seat.request?.tools?.visible.includes('speak'))
+  }
+  const current=new URL(theater.url()).searchParams.get('id')!
+  await t('#library [data-do=delete][data-id="'+current+'"]').click()
+  await submit()
+  await t('#library [data-do=show][data-id="'+current+'"]').waitFor({state:'detached'})
+  assert.ok(!stage.view().shows.some(s=>s.id===current))
+  await theater.goto(url+'theater?mode=dialogue')
+  assert.equal(await t('#script [name=mode]').inputValue(),'native')
   await stage.close()
 }
 
@@ -119,6 +238,8 @@ try{
   await page.locator('#account [data-do=people]').waitFor()
   assert.equal(page.url(),url)
   await page.reload()
+  await page.locator('#landmarks [data-portal=design]').waitFor()
+  await click('origin','#welcome')
   await page.locator('#map .birth').waitFor()
   assert.equal(await page.locator('#desk, [data-do=launch]').count(),0)
   assert.match(await page.locator('#account a').getAttribute('href')??'',/^\/debug/)
@@ -198,6 +319,7 @@ try{
   }
   write('思维/启蒙/脑海.json',{...presets[1],base:'示例文字',parts:[]})
   store.finish(testId,'done')
+  const archive=theaterService(store,dir,()=>{throw Error('fixture cannot start a worker')})
   let parallel:import('../server/store.ts').Live[]=[]
   await page.route(url+'api/**',async route=>{
     const req=route.request(),u=new URL(req.url())
@@ -205,6 +327,7 @@ try{
       const id=u.searchParams.get('id')??'',runs=parallel.length?parallel:control.running()
       const current=u.pathname==='/api/run'?runs.find(l=>l.id===id):runs[0]
       const value=req.method()==='POST'&&u.pathname==='/api/action'?await control.act(req.postDataJSON()):
+        u.pathname==='/api/theater'?archive.view(id):
         query(store,current,u.pathname,id,u.searchParams.get('against')??'',runs,u.searchParams.get('path')??'')
       assert.notEqual(value,undefined)
       await route.fulfill({json:{value}})
@@ -265,7 +388,7 @@ try{
     await page.locator('#heartEvents').fill('a01')
     page.once('dialog',dialog=>dialog.accept())
     await use('toggle')
-    await heart.getByText('格林童话 · 已接入',{exact:true}).waitFor()
+    await heart.getByText('已接入刻度',{exact:true}).waitFor()
     await page.locator('#popup button[type=submit]').click()
     await heart.waitFor({state:'hidden'})
     const view=store.space('甲','启蒙').view(Date.now())
@@ -632,6 +755,7 @@ try{
   await page.locator('#popup [data-id="'+hero+'"]').click()
   await page.locator('#account').getByText(hero,{exact:true}).waitFor()
   assert.equal(await page.locator('#sheet [data-do=heart], #sheet [data-do=impressions]').count(),0)
+  await archive.close()
   assert.deepEqual(errors,[])
   console.log('Edge: paired, reload, origin, read-only origin, Markdown fields, workbench timers, terminal reconnect and TTY keyboard, project files, patch preview and apply, duplicate rejection, images, current mind, '+count+' records, mail, compose, receive settings, detail, reuse, desktop layouts OK')
 }finally{await browser.close();await shutdown?.();rmSync(dir,{recursive:true,force:true})}

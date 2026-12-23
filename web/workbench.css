@@ -87,10 +87,11 @@
 #plot .viz-toolbar,#commands{font-variant-numeric:tabular-nums}
 #popup:has(#commands){width:clamp(520px,44vw,970px)}
 #matches{overflow:auto;max-height:50vh;margin:1em 0;scrollbar-width:thin}
-#commands button{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:1em;padding:.7em;border-top:1px solid var(--line)}
-#commands button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#commands small{color:var(--muted);white-space:nowrap}
-#commands button[aria-current],#commands button:hover{background:#88e8d710;color:var(--mint)}
+#commands button{width:100%;display:grid;grid-template-columns:5em 1fr 42%;align-items:center;text-align:left;gap:.7em;padding:.7em;border-top:1px solid var(--line)}
+#commands button :is(span,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#commands small{color:var(--muted)}
+#commands button small:last-child{text-align:right}
+#commands button[aria-selected=true],#commands button:hover{background:#88e8d710;color:var(--mint)}
 @media(max-width:1350px){
   #monitor .measure{display:grid;grid-template-columns:repeat(5,auto);row-gap:2px}
 }

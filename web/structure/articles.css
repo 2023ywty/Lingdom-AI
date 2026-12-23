@@ -5,28 +5,37 @@
 #atlas .term-quote button{margin-bottom:4px}
 .guide-label{color:var(--mint)}
 #pages .guide-label+h3{margin-top:4px;font-size:18px}
-#pages .fields{margin:16px 0 22px;font:14px/1.85 var(--ui)}
+#pages .fields{margin:16px 0 22px;font:inherit;line-height:1.85}
 #pages .fields>div{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--stroke)}
-#pages .fields dt{color:var(--muted);font-size:13px;line-height:1.95}
+#pages .fields dt{color:var(--muted);font-size:var(--small);line-height:1.95}
 #pages .fields dd{margin:0}
 #pages .selected-files>div{grid-template-columns:2.8em minmax(0,1fr);padding:6px 0}
 #pages .selected-files dt{font:13px/2 Consolas,monospace;color:var(--mint)}
 #pages .selected-files small{color:var(--dim);margin-right:5px}
 #pages .topics{display:flex;flex-wrap:wrap;gap:6px 9px;margin:6px 0 18px}
-#atlas .topics .topic{font-size:13px;padding:4px 8px;color:var(--tone);border-radius:5px;background:color-mix(in srgb,var(--tone) 6%,transparent)}
+#atlas .topics .topic{font-size:var(--small);padding:4px 8px;color:var(--tone);border-radius:5px;background:color-mix(in srgb,var(--tone) 6%,transparent)}
 #atlas .topic:hover{box-shadow:inset 0 0 0 1px var(--tone)}
 #atlas .jump span,#atlas article .ref,#atlas .topics button{white-space:normal;text-align:left;overflow-wrap:anywhere}
 #atlas article .jump svg,#atlas article .topic svg{flex-shrink:0}
 #pages .op-list>div{padding:10px 0;border-top:1px solid var(--stroke)}
 #pages .op-list :is(b,.topic){font-size:14px;font-weight:500;margin-right:10px}
 #atlas .op-list .topic{color:var(--tone);border-bottom:1px dotted var(--tone);border-radius:0}
-#pages .op-list samp{font:13px/1.7 Consolas,monospace;color:var(--mint)}
-#pages .op-list p,#pages .guide summary{font-size:13px}
+#pages .op-list samp{font:var(--small)/1.7 Consolas,var(--ui);color:var(--mint)}
+#pages .op-list p,#pages .guide summary{font-size:var(--small)}
 #pages .op-list p{color:var(--muted);margin:3px 0}
 #pages .guide details+details{margin-top:0}
 #pages .guide .snippet[open]{padding-bottom:12px}
 #pages .guide .snippet>div{max-width:100%}
 #pages .term-gap td{height:12px;padding:0;border:0;background:transparent;font-size:0}
+@container article (max-width:520px){
+  #pages .wide :is(tbody,tr){display:block}
+  #pages .wide tr{border-bottom:1px solid var(--stroke)}
+  #pages .wide:has(td) thead{display:none}
+  #pages .wide th{display:inline-block;padding:7px 10px;font-size:var(--small);border:0}
+  #pages .wide td{display:grid;grid-template-columns:minmax(5em,26%) 1fr;gap:8px;white-space:normal;width:100%;padding:5px 0;border:0;color:inherit}
+  #pages .wide td:before{content:attr(data-field);color:var(--dim)}
+  #pages .wide td:empty:after{content:'—'}
+}
 @container article (max-width:370px){
   #pages .fields:not(.selected-files)>div{grid-template-columns:minmax(0,1fr);gap:1px}
   #pages .fields:not(.selected-files) dt{color:var(--mint)}

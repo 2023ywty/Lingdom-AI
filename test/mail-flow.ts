@@ -103,6 +103,9 @@ try{
     const names=events.map(row=>(row as {event:string[]}).event[0])
     assert.equal(names[0],'prepared')
     assert.ok(names.includes('completed'))
+    const completion=(events[names.indexOf('completed')] as {event:unknown[]}).event
+    assert.equal(completion[4],null)
+    assert.equal(first.receipts[i].reasoning_removals,null)
     assert.ok(names.includes('wire'),names.join(','))
     assert.ok(names.includes('wire_done'),names.join(','))
     const req=first.requests[i]

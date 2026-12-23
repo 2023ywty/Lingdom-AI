@@ -3,6 +3,7 @@ import {isLaunch,runType} from '../mind'
 import {detail} from '../client'
 import {model,seconds,status} from '../records'
 import {reading} from '../reading'
+import {lastOutput} from '../response'
 import {blank,btn,el,esc,n,opt,problem,time} from '../ui'
 import './experiment.css'
 
@@ -95,7 +96,7 @@ function compareRuns(runs:Detail[],state:State){
     if(rows.some(r=>r.onAttach))field('接入后 '+key,rows.map(r=>r.onAttach?modes[r.onAttach[key]]:undefined))
   }
   const result=rows.map(r=>(r.error?'<p class="error">'+esc(r.error)+'</p>':'')+
-    (r.final?reading(r.final)+'<details><summary>输出原文</summary><pre>'+esc(r.final)+'</pre></details>':'<span class="exp-sub">暂无文字输出</span>'))
+    (r.final?reading(r.final)+'<details><summary>输出原文</summary><pre>'+esc(r.final)+'</pre></details>':'<span class="exp-sub">'+esc(lastOutput(r))+'</span>'))
   return pair(links)+pair(stats)+
     '<details class="exp-settings" '+(settings.length?'open':'')+'><summary>行动设置 · '+(settings.length?settings.length+' 项不同':missing.length?'可比项无差异':'已记录项相同')+'</summary>'+
     settings.join('')+(missing.length?'<details><summary>记录不全 · '+missing.length+' 项</summary>'+missing.join('')+'</details>':'')+

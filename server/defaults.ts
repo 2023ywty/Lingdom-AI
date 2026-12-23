@@ -4,7 +4,7 @@ import layout from '../engine/thought.json' with {type:'json'}
 
 type Policy='missing'|'mirror'
 const spiritRules:Record<string,Policy>={
-  '意象/初始意象.md':'mirror',
+  '意象/世界意象.md':'mirror',
   '意象/意象.md':'missing',
   '自我.md':'missing'
 }

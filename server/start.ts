@@ -3,7 +3,7 @@ import {join} from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {data,root,access,secret,sign,ticket,url} from './entry.ts'
-import {build,buildWeb,webReady} from './build.ts'
+import {build,buildWeb,webCurrent} from './build.ts'
 
 const args=process.argv.slice(2)
 const [mode,extra]=args.filter(x=>x!=='--open')
@@ -35,8 +35,8 @@ async function start(){
     const info=await state.json()
     if(!state.ok||!Array.isArray(info?.value?.records))throw Error('服务身份或运行记录不可用')
     if(!mode||mode==='--check'){
-      if(!webReady()){
-        if(mode==='--check')throw Error('网页构建不完整，请重新启动灵域')
+      if(!webCurrent()){
+        if(mode==='--check')throw Error('网页构建不完整或已过期，请重新打开灵域启动器')
         buildWeb()
       }
       const page=await fetch(url,{headers:{connection:'close'},redirect:'error',signal:AbortSignal.timeout(2500)})
@@ -45,8 +45,12 @@ async function start(){
       if(!debug.ok||!(await debug.text()).includes('id="desk"'))throw Error('调试终端不可用，请重启灵域服务')
       const structure=await fetch(url+'structure',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!structure.ok||!(await structure.text()).includes('id="atlas"'))throw Error('结构页不可用，请重启灵域服务')
+      const domain=await fetch(url+'domain',{redirect:'error',signal:AbortSignal.timeout(2500)})
+      if(!domain.ok||!(await domain.text()).includes('id="atlas"'))throw Error('域的结构入口不可用，请重启灵域服务')
       const theater=await fetch(url+'theater',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!theater.ok||!(await theater.text()).includes('id="theater"'))throw Error('小剧场入口不可用，请重启灵域服务')
+      const agent=await fetch(url+'agent',{redirect:'error',signal:AbortSignal.timeout(2500)})
+      if(!agent.ok||!(await agent.text()).includes('id="agent"'))throw Error('Agent 范式入口不可用，请重启灵域服务')
       if(!mode)return show(key)
       return console.log('已核对网页、Core 身份与运行记录',url)
     }

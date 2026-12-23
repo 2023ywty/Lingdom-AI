@@ -51,8 +51,10 @@
 #board.narrow .sat span{max-width:var(--label)}
 #board:has(.sat:is(:hover,:focus-visible)) .sat:not(:hover,:focus-visible,.chosen){opacity:.72}
 #atlas .sat:focus-visible i{border-color:var(--tone)}
-#board.narrow .sat.annotated small{display:block}
+#board.narrow .sat.annotated small{display:block;white-space:normal;line-height:1.28;max-height:2.56em}
 
+#board .lines g.hovered path,#board .lines .edge:is(.lit,.hovered){opacity:1;stroke-width:2.3;stroke:var(--mint)}
+#board .lines:has(.hovered) :is(g,.edge):not(.hovered){opacity:.42}
 .tree{--indent:23px;--start:12px}
 .twigs{position:relative}
 .twigs:before{content:'';position:absolute;top:0;bottom:0;left:calc(var(--start) + 12px + var(--level)*var(--indent));width:1px;background:#2d4656;pointer-events:none}

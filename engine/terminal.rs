@@ -10,15 +10,18 @@ pub(crate) const TOOL: Tool = Tool {
     initial: false,
     batch: false,
     enabled: |menu| matches!(menu.access[NAME].as_str(), Some("initial" | "deferred")),
-    declare: |_| DynamicToolFunctionSpec {
+    declare: |menu| DynamicToolFunctionSpec {
         name: NAME.into(),
-        description: LABEL.into(),
-        input_schema: json!({"type":"object","properties":{
+        description: TOOL.description(menu).into(),
+        input_schema: if menu.access["sandbox"] == true {
+            json!({"type":"object","properties":{"op":{"type":"string","enum":["start"]},"command":{"type":"string"}},
+                "required":["op","command"],"additionalProperties":false})
+        } else { json!({"type":"object","properties":{
            "op":{"type":"string","enum":["start","list","read","write","close","stop"]},
            "command":{"type":"string"},"tty":{"type":"boolean"},"id":{"type":"string"},
            "text":{"type":"string"},"waitMs":{"type":"integer","minimum":0,"maximum":30000},
            "offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":16384}
-        },"required":["op"],"additionalProperties":false}),
+        },"required":["op"],"additionalProperties":false}) },
         output_schema: None,
         defer_loading: false,
     },

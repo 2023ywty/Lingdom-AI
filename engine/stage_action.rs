@@ -16,6 +16,14 @@ pub(crate) const TOOL: Tool = Tool {
     declare: |menu| {
         let mut ops = vec!["observe","settings","plan","prop"];
         let mut description = LABEL.to_owned();
+        if menu.access["dialogue"] == true {
+            ops.truncate(2);
+            description = "observe 查看公开对话、时点与自身设置。settings 修改运行参数，scope 为 default（灵）、thought（当前思维）或 next（下一次行动）。".into();
+        }
+        if menu.access["native_dialogue"] == true {
+            ops = vec!["observe","settings","silence"];
+            description = "observe 查看公开对话、时点与自身设置。settings 修改运行参数。最终回答直接交给对方，进度和工具结果不转交。若选择沉默并结束对话，单独调用 silence，无需正文。".into();
+        }
         if menu.access["office"] == true {
             ops.push("act");
             description.push_str("act 按现场可用操作执行动作，text 填动作 JSON 字符串。");
