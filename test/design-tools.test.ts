@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {existsSync,readFileSync,statSync} from 'node:fs'
+import {existsSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {designTools,type ToolBook,type ToolSetup} from '../server/design-tools.ts'
 import {binary,core,root} from '../server/entry.ts'
@@ -8,9 +8,8 @@ import {modelCatalog,presets} from '../server/store.ts'
 import {assemble,begin,step} from '../web/agent/plan.ts'
 
 // Only Core's offline encoder runs. No spirits, files or scenes are created.
-const exe=join(core,binary)
-const skip=!existsSync(exe)||[join(core,'subscription.rs'),join(root,'engine/tools.rs')].some(f=>existsSync(f)&&statSync(f).mtimeMs>statSync(exe).mtimeMs)
-  ?'需编译支持 --preview-tools 的 Core':!existsSync(modelCatalog)?'缺少本地模型目录':false
+// A restored checkout is newer than its verified binary. Let the actual encoder prove support.
+const skip=!existsSync(join(core,binary))?'缺少 Core 程序':!existsSync(modelCatalog)?'缺少本地模型目录':false
 const store={names:()=>['羽灵','甲'],manual:()=>['羽灵'],receiveModel:()=>presets[0],
   receiveTools:()=>({notify:'off',request_input:'confirm'} as const)}
 const scenes={toolScene(id:string){

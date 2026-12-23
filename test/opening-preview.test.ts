@@ -12,9 +12,7 @@ import {branchRoot} from '../server/theater/ensemble.ts'
 import {theater} from '../server/theater/index.ts'
 
 // Run the compiled offline assembler when present. This test never builds Core or initializes a client.
-const exe=join(core,binary)
-const skip=!existsSync(exe)||[join(core,'subscription.rs'),join(root,'engine/initial.rs')].some(f=>existsSync(f)&&statSync(f).mtimeMs>statSync(exe).mtimeMs)
-  ?'需编译支持 --preview-opening 的 Core':!existsSync(modelCatalog)?'缺少本地模型目录':false
+const skip=!existsSync(join(core,binary))?'缺少 Core 程序':!existsSync(modelCatalog)?'缺少本地模型目录':false
 
 function snapshot(dir:string){
   return readdirSync(dir,{recursive:true}).sort().map(path=>{
